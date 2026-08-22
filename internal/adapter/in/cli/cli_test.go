@@ -99,12 +99,21 @@ func TestDefaultToSearch(t *testing.T) {
 
 func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 	gw := &fakeGateway{}
+	state := "used"
+	listingType := "sell"
+	sortBy := "price"
+	sortOrder := "asc"
 	cmd := SearchCmd{
-		Keyword:   "audi a4",
-		Category:  intPtr(18),
-		PriceFrom: intPtr(1000),
-		PriceTo:   intPtr(5000),
-		Page:      2,
+		Keyword:     "audi a4",
+		Category:    intPtr(18),
+		PriceFrom:   intPtr(1000),
+		PriceTo:     intPtr(5000),
+		State:       &state,
+		ListingType: &listingType,
+		SortBy:      &sortBy,
+		SortOrder:   &sortOrder,
+		PerPage:     25,
+		Page:        2,
 	}
 
 	if err := cmd.Run(context.Background(), gw, &bytes.Buffer{}); err != nil {
@@ -124,6 +133,21 @@ func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 	if q.PriceTo == nil || *q.PriceTo != 5000 {
 		t.Errorf("price to = %v", q.PriceTo)
 	}
+	if q.State != "used" {
+		t.Errorf("state = %q", q.State)
+	}
+	if q.ListingType != "sell" {
+		t.Errorf("listing type = %q", q.ListingType)
+	}
+	if q.SortBy != "price" {
+		t.Errorf("sort by = %q", q.SortBy)
+	}
+	if q.SortOrder != "asc" {
+		t.Errorf("sort order = %q", q.SortOrder)
+	}
+	if q.PerPage != 25 {
+		t.Errorf("per page = %d", q.PerPage)
+	}
 	if q.Page != 2 {
 		t.Errorf("page = %d", q.Page)
 	}
@@ -132,7 +156,7 @@ func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 func TestSearchCmdPrintsResults(t *testing.T) {
 	gw := &fakeGateway{result: domain.SearchResult{
 		Ads: []domain.Ad{
-			{ID: 76710968, Title: "Lenovo ThinkPad P15", DisplayPrice: "1.850 KM", Date: 1787389065},
+			{ID: 76710968, Title: "Lenovo ThinkPad P15", State: "used", DisplayPrice: "1.850 KM", Date: 1787389065},
 		},
 		Meta: domain.SearchMeta{Total: 200, LastPage: 5, CurrentPage: 2, PerPage: 40},
 	}}
@@ -145,8 +169,8 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 
 	got := out.String()
 	for _, want := range []string{
-		"NAME", "PRICE", "LINK",
-		"Lenovo ThinkPad P15", "1.850 KM",
+		"NAME", "STATE", "PRICE", "LINK",
+		"Lenovo ThinkPad P15", "used", "1.850 KM",
 		"https://olx.ba/artikal/76710968",
 		"page 2/5 — 200 results",
 		"next page: olx search thinkpad -c 39 -p 3",

@@ -20,9 +20,9 @@ func printAds(w io.Writer, res domain.SearchResult, cmdLine string) {
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tPRICE\tLINK")
+	fmt.Fprintln(tw, "NAME\tSTATE\tPRICE\tLINK")
 	for _, ad := range res.Ads {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", truncate(ad.Title, maxNameWidth), ad.DisplayPrice, ad.URL())
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", truncate(ad.Title, maxNameWidth), ad.State, ad.DisplayPrice, ad.URL())
 	}
 	tw.Flush()
 

@@ -10,11 +10,21 @@ import (
 
 // buildSearchURL maps a domain search query to the OLX.ba search API URL.
 // Attribute filters are hex-encoded per the API's attr/attr_encoded scheme.
+//
+// Verified against the live API (2026-08): `order_by`/`order_direction` are
+// ignored, so sorting uses sort_by/sort_order; `brand_id`/`model_id`/
+// `canton_id`/`city_id` are also ignored — the plural forms below are the
+// live ones.
 func buildSearchURL(q domain.SearchQuery) string {
+	perPage := q.PerPage
+	if perPage <= 0 {
+		perPage = domain.DefaultPerPage
+	} else if perPage > domain.MaxPerPage {
+		perPage = domain.MaxPerPage
+	}
+
 	v := url.Values{
-		"per_page":        {"40"},
-		"order_by":        {"date"},
-		"order_direction": {"desc"},
+		"per_page": {strconv.Itoa(perPage)},
 	}
 
 	if q.Keyword != "" {
@@ -40,6 +50,18 @@ func buildSearchURL(q domain.SearchQuery) string {
 	}
 	if q.CityID != nil {
 		v.Set("cities", strconv.Itoa(*q.CityID))
+	}
+	if q.State != "" {
+		v.Set("state", q.State)
+	}
+	if q.ListingType != "" {
+		v.Set("listing_type", q.ListingType)
+	}
+	if q.SortBy != "" {
+		v.Set("sort_by", q.SortBy)
+	}
+	if q.SortOrder != "" {
+		v.Set("sort_order", q.SortOrder)
 	}
 	if q.Attributes != "" {
 		v.Set("attr", hex.EncodeToString([]byte(q.Attributes)))
