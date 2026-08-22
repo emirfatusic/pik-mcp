@@ -1,0 +1,359 @@
+package mcp
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	oauth2 "github.com/go-oauth2/oauth2/v4"
+	oauth2errors "github.com/go-oauth2/oauth2/v4/errors"
+	"github.com/go-oauth2/oauth2/v4/manage"
+	"github.com/go-oauth2/oauth2/v4/models"
+	oauthserver "github.com/go-oauth2/oauth2/v4/server"
+	"github.com/go-oauth2/oauth2/v4/store"
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+)
+
+const (
+	oauthAccessTokenExp  = 24 * time.Hour
+	oauthRefreshTokenExp = 30 * 24 * time.Hour
+	oauthCodeExp         = 10 * time.Minute
+)
+
+// oauthServer is an embedded OAuth 2.0 authorization server (authorization
+// code + PKCE, public clients via dynamic registration) fronting the MCP
+// endpoint. There is a single owner: the consent page is gated by the CLI
+// --token, and every grant gets the fixed user "owner".
+type oauthServer struct {
+	srv       *oauthserver.Server
+	issuer    string
+	gateToken string
+	clients   *fileClientStore
+}
+
+// newOAuthServer wires the authorization server. issuer is the public base
+// URL clients see (the tunnel URL, or the loopback address when serving
+// locally); gateToken is the token required on the consent page; dataDir
+// persists clients and tokens across restarts.
+func newOAuthServer(issuer, gateToken, dataDir string) (*oauthServer, error) {
+	mgr := manage.NewDefaultManager()
+	mgr.SetAuthorizeCodeExp(oauthCodeExp)
+	mgr.SetAuthorizeCodeTokenCfg(&manage.Config{
+		AccessTokenExp:    oauthAccessTokenExp,
+		RefreshTokenExp:   oauthRefreshTokenExp,
+		IsGenerateRefresh: true,
+	})
+
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, err
+	}
+	ts, err := store.NewFileTokenStore(filepath.Join(dataDir, "tokens.json"))
+	if err != nil {
+		return nil, fmt.Errorf("token store: %w", err)
+	}
+	mgr.MustTokenStorage(ts, err)
+
+	clients, err := newFileClientStore(filepath.Join(dataDir, "clients.json"))
+	if err != nil {
+		return nil, fmt.Errorf("client store: %w", err)
+	}
+	mgr.MapClientStorage(clients)
+
+	srv := oauthserver.NewServer(oauthserver.NewConfig(), mgr)
+	// Public clients authenticate either with HTTP Basic (empty secret) or by
+	// sending client_id in the token request body; accept both.
+	srv.ClientInfoHandler = func(r *http.Request) (string, string, error) {
+		if id, secret, ok := r.BasicAuth(); ok {
+			return id, secret, nil
+		}
+		id := r.FormValue("client_id")
+		if id == "" {
+			return "", "", oauth2errors.ErrInvalidClient
+		}
+		return id, r.FormValue("client_secret"), nil
+	}
+	srv.Config.AllowedResponseTypes = []oauth2.ResponseType{oauth2.Code}
+	srv.Config.AllowedGrantTypes = []oauth2.GrantType{oauth2.AuthorizationCode, oauth2.Refreshing}
+	srv.Config.AllowedCodeChallengeMethods = []oauth2.CodeChallengeMethod{
+		oauth2.CodeChallengeS256, oauth2.CodeChallengePlain,
+	}
+	srv.Config.ForcePKCE = true
+
+	o := &oauthServer{srv: srv, issuer: strings.TrimSuffix(issuer, "/"), gateToken: gateToken, clients: clients}
+	srv.SetUserAuthorizationHandler(func(w http.ResponseWriter, r *http.Request) (string, error) {
+		return o.consent(w, r)
+	})
+	return o, nil
+}
+
+// Handler returns the full HTTP routing: the MCP endpoint protected by OAuth
+// bearer-token validation, plus the OAuth endpoints (discovery, dynamic client
+// registration, authorize, token) that are public.
+func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
+	mux := http.NewServeMux()
+
+	// The middleware and PRM are built per request so they always reflect the
+	// current issuer (known only once the tunnel URL or test server exists).
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth.RequireBearerToken(o.verifier, &auth.RequireBearerTokenOptions{
+			ResourceMetadataURL: o.issuer + "/oauth/resource_metadata",
+		})(mcpHandler).ServeHTTP(w, r)
+	}))
+
+	mux.Handle("/oauth/resource_metadata", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+			Resource:               o.issuer + "/",
+			AuthorizationServers:   []string{o.issuer},
+			ResourceName:           "OLX.ba MCP",
+			BearerMethodsSupported: []string{"header"},
+		}).ServeHTTP(w, r)
+	}))
+
+	mux.HandleFunc("/.well-known/oauth-authorization-server", o.handleDiscovery)
+	mux.HandleFunc("/oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
+		if err := o.srv.HandleAuthorizeRequest(w, r); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+	})
+	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
+		if err := o.srv.HandleTokenRequest(w, r); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+	})
+	mux.HandleFunc("/oauth/register", o.handleRegister)
+	return mux
+}
+
+// verifier validates an OAuth bearer token against the authorization server.
+func (o *oauthServer) verifier(ctx context.Context, token string, req *http.Request) (*auth.TokenInfo, error) {
+	clone := req.Clone(ctx)
+	clone.Header.Set("Authorization", "Bearer "+token)
+	ti, err := o.srv.ValidationBearerToken(clone)
+	if err != nil {
+		return nil, auth.ErrInvalidToken
+	}
+	return &auth.TokenInfo{
+		Scopes:     strings.Fields(ti.GetScope()),
+		Expiration: ti.GetAccessCreateAt().Add(ti.GetAccessExpiresIn()),
+		UserID:     ti.GetUserID(),
+	}, nil
+}
+
+// consent is the UserAuthorizationHandler: the single-owner approval page.
+// GET renders the form; POST approves when the gate token matches.
+func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, error) {
+	switch r.Method {
+	case http.MethodGet:
+		o.consentPage(w, r, "")
+		return "", nil
+	case http.MethodPost:
+		got := r.FormValue("gate_token")
+		if !constEqual(got, o.gateToken) {
+			o.consentPage(w, r, "invalid access token")
+			return "", nil
+		}
+		return "owner", nil
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return "", nil
+	}
+}
+
+type consentData struct {
+	ClientName  string
+	RedirectURI string
+	Error       string
+	Fields      map[string]string // hidden echo of the authorize params
+}
+
+var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Authorize OLX MCP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem">
+<h1>Authorize OLX MCP</h1>
+{{if .Error}}<p style="color: #b00"><strong>{{.Error}}</strong></p>{{end}}
+<p><strong>{{.ClientName}}</strong> is requesting access to your OLX.ba MCP server.</p>
+<p>Redirect URI: <code>{{.RedirectURI}}</code></p>
+<form method="post" action="/oauth/authorize">
+{{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+<p><label for="gate_token">Access token (printed by the server at startup):<br>
+<input type="password" id="gate_token" name="gate_token" autocomplete="off" required style="width: 100%; padding: .5rem"></label></p>
+<p><button type="submit" style="padding: .5rem 1.5rem">Allow access</button></p>
+</form>
+</body></html>`))
+
+func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg string) {
+	name := r.FormValue("client_id")
+	if c, err := o.clients.GetByID(r.Context(), r.FormValue("client_id")); err == nil && c != nil {
+		if rc, ok := c.(*registeredClient); ok && rc.Name != "" {
+			name = rc.Name
+		}
+	}
+	fields := map[string]string{
+		"client_id":             r.FormValue("client_id"),
+		"redirect_uri":          r.FormValue("redirect_uri"),
+		"response_type":         r.FormValue("response_type"),
+		"scope":                 r.FormValue("scope"),
+		"state":                 r.FormValue("state"),
+		"code_challenge":        r.FormValue("code_challenge"),
+		"code_challenge_method": r.FormValue("code_challenge_method"),
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if err := consentTmpl.Execute(w, consentData{
+		ClientName:  name,
+		RedirectURI: r.FormValue("redirect_uri"),
+		Error:       errMsg,
+		Fields:      fields,
+	}); err != nil {
+		// Body already started; nothing useful to do.
+		return
+	}
+}
+
+// handleDiscovery serves RFC 8414 authorization server metadata.
+func (o *oauthServer) handleDiscovery(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck // response encoding
+		"issuer":                                o.issuer,
+		"authorization_endpoint":                o.issuer + "/oauth/authorize",
+		"token_endpoint":                        o.issuer + "/oauth/token",
+		"registration_endpoint":                 o.issuer + "/oauth/register",
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"token_endpoint_auth_methods_supported": []string{"none"},
+		"code_challenge_methods_supported":      []string{"S256", "plain"},
+	})
+}
+
+// dcrRequest is RFC 7591 dynamic client registration metadata.
+type dcrRequest struct {
+	ClientName        string   `json:"client_name"`
+	RedirectURIs      []string `json:"redirect_uris"`
+	TokenEndpointAuth string   `json:"token_endpoint_auth_method"`
+	ApplicationType   string   `json:"application_type"`
+}
+
+// handleRegister implements RFC 7591 for public clients only. Clients get no
+// secret; all authorization uses PKCE.
+func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var dcr dcrRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&dcr); err != nil {
+		http.Error(w, "invalid client metadata: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if dcr.TokenEndpointAuth != "" && dcr.TokenEndpointAuth != "none" {
+		http.Error(w, "only public clients (token_endpoint_auth_method: none) are supported", http.StatusBadRequest)
+		return
+	}
+	if len(dcr.RedirectURIs) == 0 {
+		http.Error(w, "redirect_uris is required", http.StatusBadRequest)
+		return
+	}
+	client, err := o.clients.Create(dcr.ClientName, dcr.RedirectURIs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck // response encoding
+		"client_id":                  client.ID,
+		"client_id_issued_at":        time.Now().Unix(),
+		"client_name":                client.Name,
+		"redirect_uris":              client.RedirectURIs,
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"token_endpoint_auth_method": "none",
+	})
+}
+
+func constEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// registeredClient is a DCR-registered public client, persisted to disk.
+type registeredClient struct {
+	models.Client
+	Name         string   `json:"name"`
+	RedirectURIs []string `json:"redirect_uris"`
+}
+
+// fileClientStore is an oauth2.ClientStore persisted to JSON; it also records
+// the registered redirect URIs and client names for the consent page.
+type fileClientStore struct {
+	mu   sync.Mutex
+	path string
+	byID map[string]*registeredClient
+}
+
+func newFileClientStore(path string) (*fileClientStore, error) {
+	s := &fileClientStore{path: path, byID: map[string]*registeredClient{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &s.byID); err != nil {
+			return nil, fmt.Errorf("corrupt client store %s: %w", path, err)
+		}
+	}
+	return s, nil
+}
+
+func (s *fileClientStore) GetByID(ctx context.Context, id string) (oauth2.ClientInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.byID[id]; ok {
+		return c, nil
+	}
+	return nil, errors.New("client not found")
+}
+
+func (s *fileClientStore) Create(name string, redirectURIs []string) (*registeredClient, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	c := &registeredClient{
+		Client:       models.Client{ID: hex.EncodeToString(b), Domain: redirectURIs[0], Public: true},
+		Name:         name,
+		RedirectURIs: redirectURIs,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byID[c.ID] = c
+	if err := s.saveLocked(); err != nil {
+		delete(s.byID, c.ID)
+		return nil, err
+	}
+	return c, nil
+}
+
+func (s *fileClientStore) saveLocked() error {
+	data, err := json.Marshal(s.byID)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.path, data, 0o600)
+}

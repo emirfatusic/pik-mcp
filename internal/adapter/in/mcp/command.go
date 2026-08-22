@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -28,15 +29,16 @@ import (
 type McpCmd struct {
 	HTTP   string `name:"http" help:"Serve streamable HTTP on this address (e.g. :8080) instead of stdio."`
 	Tunnel bool   `name:"tunnel" help:"Expose --http via a cloudflared quick tunnel (requires cloudflared in PATH)."`
-	Token  string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token."`
+	Token  string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
+	OAuth  bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; clients authorize in the browser."`
 }
 
 func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 	server := NewServer(gateway)
 
 	if c.HTTP == "" {
-		if c.Tunnel {
-			return errors.New("--tunnel requires --http")
+		if c.Tunnel || c.OAuth {
+			return errors.New("--tunnel and --oauth require --http")
 		}
 		if c.Token != "" {
 			return errors.New("--token requires --http")
@@ -44,17 +46,33 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		return server.Run(ctx, &mcpsdk.StdioTransport{})
 	}
 
-	// A public tunnel without a token lets anyone with the URL invoke the
-	// tools. Auto-generate one when the user asked for a tunnel but did not
-	// set --token.
+	// A public tunnel or OAuth consent gate without a token lets anyone
+	// approve access. Auto-generate one when the user asked for either but
+	// did not set --token.
 	token := c.Token
-	if c.Tunnel && token == "" {
+	if (c.Tunnel || c.OAuth) && token == "" {
 		var err error
 		token, err = randomToken()
 		if err != nil {
 			return fmt.Errorf("generating auth token: %w", err)
 		}
 		fmt.Fprintf(os.Stderr, "mcp: generated auth token: %s\n", token)
+	}
+
+	// Resolve the public base URL before building the handler: OAuth clients
+	// discover the server through it, and the tunnel URL is only known once
+	// cloudflared reports it.
+	publicURL := ""
+	if c.Tunnel {
+		target, err := localTarget(c.HTTP)
+		if err != nil {
+			return fmt.Errorf("--http %q is not a listen address: %w", c.HTTP, err)
+		}
+		publicURL, err = startQuickTunnel(ctx, target)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "mcp: tunnel URL: %s\n", publicURL)
 	}
 
 	// Stateless: no Mcp-Session-Id bookkeeping; the gateway holds no
@@ -65,11 +83,31 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 			Stateless: true,
 			// Tunneled requests arrive via loopback with the tunnel's public
 			// Host header, which the SDK's DNS rebinding protection would 403.
-			// The token check is the access control instead.
+			// The OAuth/token check is the access control instead.
 			DisableLocalhostProtection: c.Tunnel,
 		},
 	)
-	if token != "" {
+
+	if c.OAuth {
+		issuer := publicURL
+		if issuer == "" {
+			var err error
+			issuer, err = localTarget(c.HTTP)
+			if err != nil {
+				return fmt.Errorf("--http %q is not a listen address: %w", c.HTTP, err)
+			}
+		}
+		dataDir, err := oauthDataDir()
+		if err != nil {
+			return err
+		}
+		oa, err := newOAuthServer(issuer, token, dataDir)
+		if err != nil {
+			return fmt.Errorf("oauth: %w", err)
+		}
+		handler = oa.Handler(handler)
+		fmt.Fprintf(os.Stderr, "mcp: OAuth enabled, discovery at %s/.well-known/oauth-authorization-server\n", issuer)
+	} else if token != "" {
 		handler = requireToken(handler, token)
 	}
 
@@ -77,19 +115,6 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		Addr:              c.HTTP,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	if c.Tunnel {
-		target, err := localTarget(c.HTTP)
-		if err != nil {
-			return fmt.Errorf("--http %q is not a listen address: %w", c.HTTP, err)
-		}
-		url, err := startQuickTunnel(ctx, target)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "mcp: tunnel URL: %s\n", url)
-		fmt.Fprintln(os.Stderr, "mcp: authorize with header: Authorization: Bearer <token>")
 	}
 
 	go func() {
@@ -102,6 +127,20 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		return err
 	}
 	return nil
+}
+
+// oauthDataDir returns the directory that persists OAuth clients and tokens
+// (XDG config dir), creating it if needed.
+func oauthDataDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("oauth config dir: %w", err)
+	}
+	dir := filepath.Join(base, "olx-ba")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("oauth config dir: %w", err)
+	}
+	return dir, nil
 }
 
 // requireToken wraps h and rejects requests that do not carry the token via
