@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/alecthomas/kong"
 
@@ -22,12 +23,31 @@ type CLI struct {
 	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
 }
 
+// commands is the set of known subcommand names, used to detect when the
+// first argument is a search keyword instead.
+var commands = map[string]bool{
+	"search": true, "categories": true, "locations": true,
+	"cities": true, "brands": true, "models": true,
+}
+
+// defaultToSearch rewrites `pik <keyword> ...` to `pik search <keyword> ...`
+// when the first argument is neither a flag nor a known command.
+func defaultToSearch(args []string) []string {
+	if len(args) < 2 {
+		return args
+	}
+	if first := args[1]; strings.HasPrefix(first, "-") || commands[first] {
+		return args
+	}
+	return append([]string{args[0], "search"}, args[1:]...)
+}
+
 // Run parses args and executes the matched command. Returns process exit code.
 func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Writer) int {
 	var cli CLI
 	parser, err := kong.New(&cli,
 		kong.Name("pik"),
-		kong.Description("OLX.ba CLI — search listings from the terminal."),
+		kong.Description("OLX.ba CLI — search listings from the terminal.\n\n`pik <keyword>` is shorthand for `pik search <keyword>`."),
 		kong.UsageOnError(),
 		kong.BindTo(gateway, (*port.OlxGateway)(nil)),
 		kong.BindTo(out, (*io.Writer)(nil)),
@@ -37,7 +57,7 @@ func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Wri
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	kctx, err := parser.Parse(args[1:])
+	kctx, err := parser.Parse(defaultToSearch(args)[1:])
 	parser.FatalIfErrorf(err)
 	if err := kctx.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

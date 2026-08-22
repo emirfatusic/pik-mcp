@@ -4,33 +4,46 @@ import (
 	"fmt"
 	"io"
 	"text/tabwriter"
-	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
-// printAds renders one page of search results as aligned columns,
-// with the article URL indented under each ad.
-func printAds(w io.Writer, res domain.SearchResult) {
+const maxNameWidth = 60
+
+// printAds renders one page of search results as a table, followed by
+// pagination hints. cmdLine is the current invocation without -p, used
+// to build copy-pasteable next/prev commands.
+func printAds(w io.Writer, res domain.SearchResult, cmdLine string) {
 	if len(res.Ads) == 0 {
 		fmt.Fprintln(w, "no results")
 		return
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tPRICE\tLINK")
 	for _, ad := range res.Ads {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\n", ad.ID, ad.DisplayPrice, formatDate(ad.Date), ad.Title)
-		fmt.Fprintf(tw, "\t\t\t%s\n", ad.URL())
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", truncate(ad.Title, maxNameWidth), ad.DisplayPrice, ad.URL())
 	}
 	tw.Flush()
 
-	fmt.Fprintf(w, "\npage %d/%d — %d results\n",
-		res.Meta.CurrentPage, res.Meta.LastPage, res.Meta.Total)
+	meta := res.Meta
+	fmt.Fprintf(w, "\npage %d/%d — %d results\n", meta.CurrentPage, meta.LastPage, meta.Total)
+	if meta.CurrentPage < meta.LastPage {
+		fmt.Fprintf(w, "next page: %s -p %d\n", cmdLine, meta.CurrentPage+1)
+	}
+	if meta.CurrentPage > 1 {
+		fmt.Fprintf(w, "prev page: %s -p %d\n", cmdLine, meta.CurrentPage-1)
+	}
 }
 
-func formatDate(unix int64) string {
-	if unix == 0 {
-		return ""
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return time.Unix(unix, 0).Format("2006-01-02")
+	// Cut on rune boundary, not byte boundary.
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max-1]) + "…"
 }

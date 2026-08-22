@@ -49,6 +49,54 @@ func (f *fakeGateway) Models(context.Context, int, int) ([]domain.Model, error) 
 
 func intPtr(i int) *int { return &i }
 
+func TestDefaultToSearch(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "bare keyword becomes search",
+			args: []string{"olx", "audi"},
+			want: []string{"olx", "search", "audi"},
+		},
+		{
+			name: "keyword with flags becomes search",
+			args: []string{"olx", "audi", "--price-to", "5000"},
+			want: []string{"olx", "search", "audi", "--price-to", "5000"},
+		},
+		{
+			name: "known command untouched",
+			args: []string{"olx", "categories"},
+			want: []string{"olx", "categories"},
+		},
+		{
+			name: "explicit search untouched",
+			args: []string{"olx", "search", "audi"},
+			want: []string{"olx", "search", "audi"},
+		},
+		{
+			name: "flag first untouched",
+			args: []string{"olx", "--help"},
+			want: []string{"olx", "--help"},
+		},
+		{
+			name: "no args untouched",
+			args: []string{"olx"},
+			want: []string{"olx"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := defaultToSearch(tt.args)
+			if strings.Join(got, " ") != strings.Join(tt.want, " ") {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 	gw := &fakeGateway{}
 	cmd := SearchCmd{
@@ -90,19 +138,30 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 	}}
 	var out bytes.Buffer
 
-	if err := (&SearchCmd{Keyword: "thinkpad", Page: 2}).Run(context.Background(), gw, &out); err != nil {
+	cmd := &SearchCmd{Keyword: "thinkpad", Page: 2, Category: intPtr(39)}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
 	got := out.String()
 	for _, want := range []string{
-		"76710968", "1.850 KM", "Lenovo ThinkPad P15",
+		"NAME", "PRICE", "LINK",
+		"Lenovo ThinkPad P15", "1.850 KM",
 		"https://olx.ba/artikal/76710968",
 		"page 2/5 — 200 results",
+		"next page: olx search thinkpad -c 39 -p 3",
+		"prev page: olx search thinkpad -c 39 -p 1",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
+	}
+
+	// Column order: name before price before link.
+	row := strings.Split(strings.TrimSpace(got), "\n")[1]
+	if !(strings.Index(row, "Lenovo") < strings.Index(row, "1.850 KM") &&
+		strings.Index(row, "1.850 KM") < strings.Index(row, "https://")) {
+		t.Errorf("columns out of order: %q", row)
 	}
 }
 
