@@ -20,14 +20,14 @@ type SearchQuery struct {
 
 // SearchMeta describes the pagination state of a search result page.
 type SearchMeta struct {
-	Total       int
-	LastPage    int
-	CurrentPage int
-	PerPage     int
+	Total       int `json:"total"`
+	LastPage    int `json:"last_page"`
+	CurrentPage int `json:"current_page"`
+	PerPage     int `json:"per_page"`
 }
 
 // SearchResult is one page of ads plus pagination metadata.
 type SearchResult struct {
-	Ads  []Ad
-	Meta SearchMeta
+	Ads  []Ad       `json:"ads"`
+	Meta SearchMeta `json:"meta"`
 }

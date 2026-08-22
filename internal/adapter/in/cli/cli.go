@@ -9,6 +9,7 @@ import (
 
 	"github.com/alecthomas/kong"
 
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/mcp"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
@@ -21,13 +22,14 @@ type CLI struct {
 	Cities     CitiesCmd     `cmd:"" help:"List cities of a canton."`
 	Brands     BrandsCmd     `cmd:"" help:"List brands of a category."`
 	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
+	Mcp        mcp.McpCmd    `cmd:"" help:"Serve MCP (Model Context Protocol) over stdio for AI agents."`
 }
 
 // commands is the set of known subcommand names, used to detect when the
 // first argument is a search keyword instead.
 var commands = map[string]bool{
 	"search": true, "categories": true, "locations": true,
-	"cities": true, "brands": true, "models": true,
+	"cities": true, "brands": true, "models": true, "mcp": true,
 }
 
 // defaultToSearch rewrites `pik <keyword> ...` to `pik search <keyword> ...`
