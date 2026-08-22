@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/alecthomas/kong"
@@ -10,28 +11,26 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// GreetCmd prints the greeting.
-type GreetCmd struct{}
-
-func (c *GreetCmd) Run(ctx context.Context, greeter port.Greeter) error {
-	_, err := greeter.Greet(ctx)
-	return err
-}
-
 // CLI is the kong command tree (inbound adapter). Commands receive
 // core ports by injection — they never construct adapters themselves.
 type CLI struct {
-	Greet GreetCmd `cmd:"" default:"1" help:"Print the greeting."`
+	Search     SearchCmd     `cmd:"" help:"Search listings."`
+	Categories CategoriesCmd `cmd:"" help:"List the category tree."`
+	Locations  LocationsCmd  `cmd:"" help:"List countries and their cantons."`
+	Cities     CitiesCmd     `cmd:"" help:"List cities of a canton."`
+	Brands     BrandsCmd     `cmd:"" help:"List brands of a category."`
+	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
 }
 
 // Run parses args and executes the matched command. Returns process exit code.
-func Run(ctx context.Context, args []string, greeter port.Greeter) int {
+func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Writer) int {
 	var cli CLI
 	parser, err := kong.New(&cli,
 		kong.Name("pik"),
-		kong.Description("OLX.ba CLI"),
+		kong.Description("OLX.ba CLI — search listings from the terminal."),
 		kong.UsageOnError(),
-		kong.BindTo(greeter, (*port.Greeter)(nil)),
+		kong.BindTo(gateway, (*port.OlxGateway)(nil)),
+		kong.BindTo(out, (*io.Writer)(nil)),
 		kong.BindTo(ctx, (*context.Context)(nil)),
 	)
 	if err != nil {

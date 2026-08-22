@@ -5,14 +5,12 @@ import (
 	"os"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/cli"
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/console"
-	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
 )
 
 // main is the composition root: wire adapters to the core via ports.
 func main() {
-	writer := console.NewWriter(os.Stdout)
-	greeter := service.NewGreetingService(writer)
+	gateway := olx.NewClient()
 
-	os.Exit(cli.Run(context.Background(), os.Args, greeter))
+	os.Exit(cli.Run(context.Background(), os.Args, gateway, os.Stdout))
 }
