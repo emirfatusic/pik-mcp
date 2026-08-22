@@ -5,25 +5,42 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/alecthomas/kong"
+
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// CLI is an inbound (driving) adapter that invokes the core through ports.
+// GreetCmd prints the greeting.
+type GreetCmd struct{}
+
+func (c *GreetCmd) Run(ctx context.Context, greeter port.Greeter) error {
+	_, err := greeter.Greet(ctx)
+	return err
+}
+
+// CLI is the kong command tree (inbound adapter). Commands receive
+// core ports by injection — they never construct adapters themselves.
 type CLI struct {
-	greeter port.Greeter
+	Greet GreetCmd `cmd:"" default:"1" help:"Print the greeting."`
 }
 
-func New(greeter port.Greeter) *CLI {
-	return &CLI{greeter: greeter}
-}
-
-// Run executes the root command. Returns process exit code.
-func (c *CLI) Run(ctx context.Context, args []string) int {
-	if len(args) > 1 {
-		fmt.Fprintf(os.Stderr, "usage: %s\n", args[0])
-		return 2
+// Run parses args and executes the matched command. Returns process exit code.
+func Run(ctx context.Context, args []string, greeter port.Greeter) int {
+	var cli CLI
+	parser, err := kong.New(&cli,
+		kong.Name("pik"),
+		kong.Description("OLX.ba CLI"),
+		kong.UsageOnError(),
+		kong.BindTo(greeter, (*port.Greeter)(nil)),
+		kong.BindTo(ctx, (*context.Context)(nil)),
+	)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
 	}
-	if _, err := c.greeter.Greet(ctx); err != nil {
+	kctx, err := parser.Parse(args[1:])
+	parser.FatalIfErrorf(err)
+	if err := kctx.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}

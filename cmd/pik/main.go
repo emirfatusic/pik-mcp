@@ -13,7 +13,6 @@ import (
 func main() {
 	writer := console.NewWriter(os.Stdout)
 	greeter := service.NewGreetingService(writer)
-	app := cli.New(greeter)
 
-	os.Exit(app.Run(context.Background(), os.Args))
+	os.Exit(cli.Run(context.Background(), os.Args, greeter))
 }
