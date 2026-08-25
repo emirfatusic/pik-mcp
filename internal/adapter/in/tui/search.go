@@ -1,0 +1,698 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+)
+
+// searchState is the active sub-view of the Search tab.
+type searchState int
+
+const (
+	stateForm searchState = iota
+	statePicker
+	stateResults
+	stateDetail
+)
+
+// searchModel is the Search tab: a filter form, filter pickers, the results
+// list and the ad detail view.
+type searchModel struct {
+	ctx     context.Context
+	gateway port.OlxGateway
+	width   int
+	height  int
+
+	state   searchState
+	form    formModel
+	picker  pickerModel
+	results resultsModel
+	detail  detailModel
+
+	loading bool
+	err     string
+}
+
+func newSearchModel(ctx context.Context, gateway port.OlxGateway) searchModel {
+	return searchModel{
+		ctx:     ctx,
+		gateway: gateway,
+		state:   stateForm,
+		form:    newFormModel(),
+	}
+}
+
+// adsLoadedMsg carries one page of search results (or the failure) back to
+// the model. query is the query that produced the page.
+type adsLoadedMsg struct {
+	res   domain.SearchResult
+	query domain.SearchQuery
+	err   string
+}
+
+func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
+	switch msg := msg.(type) {
+	case adsLoadedMsg:
+		m.loading = false
+		if msg.err != "" {
+			m.err = msg.err
+			return m, nil
+		}
+		m.err = ""
+		m.results = newResults(msg.res, msg.query, m.width-2, m.height-2)
+		m.state = stateResults
+		return m, nil
+
+	case pickerSelectMsg:
+		m.form.setPicked(msg.kind, msg.id, msg.name)
+		m.state = stateForm
+		return m, nil
+	}
+
+	switch m.state {
+	case stateForm:
+		return m.updateForm(msg)
+	case statePicker:
+		return m.updatePicker(msg)
+	case stateResults:
+		return m.updateResults(msg)
+	case stateDetail:
+		return m.updateDetail(msg)
+	}
+	return m, nil
+}
+
+// ---- form ----
+
+func (m searchModel) updateForm(msg tea.Msg) (searchModel, tea.Cmd) {
+	if msg, ok := msg.(tea.KeyMsg); ok {
+		switch {
+		case key.Matches(msg, keys.searchNow):
+			return m.submitSearch()
+		case key.Matches(msg, keys.enter):
+			switch {
+			case m.form.focusedIsSubmit():
+				return m.submitSearch()
+			case m.form.focusedIsPicker():
+				kind, ok, reason := m.form.pickerForFocused()
+				if !ok {
+					m.err = reason
+					return m, nil
+				}
+				m.form.blurText()
+				m.picker = newPicker(m.ctx, m.gateway, kind,
+					m.form.categoryID, m.form.brandID, m.form.cantonID,
+					m.width-2, m.height-2)
+				m.state = statePicker
+				return m, m.picker.fetch()
+			default:
+				m.form.focusNext()
+				return m, m.form.blink()
+			}
+		case key.Matches(msg, keys.down):
+			m.form.focusNext()
+			return m, m.form.blink()
+		case key.Matches(msg, keys.up):
+			m.form.focusPrev()
+			return m, m.form.blink()
+		case key.Matches(msg, keys.left):
+			if m.form.cycleFocused(-1) {
+				return m, nil
+			}
+		case key.Matches(msg, keys.right):
+			if m.form.cycleFocused(1) {
+				return m, nil
+			}
+		case key.Matches(msg, keys.toggle):
+			if m.form.cycleFocused(1) {
+				return m, nil
+			}
+		}
+	}
+
+	var cmd tea.Cmd
+	m.form, cmd = m.form.Update(msg)
+	return m, cmd
+}
+
+func (m searchModel) submitSearch() (searchModel, tea.Cmd) {
+	q, errMsg := m.form.query()
+	if errMsg != "" {
+		m.err = errMsg
+		return m, nil
+	}
+	m.loading = true
+	m.err = ""
+	return m, func() tea.Msg {
+		res, err := m.gateway.SearchAds(m.ctx, q)
+		if err != nil {
+			return adsLoadedMsg{err: err.Error()}
+		}
+		return adsLoadedMsg{res: res, query: q}
+	}
+}
+
+func (m searchModel) fetchPage(page int) (searchModel, tea.Cmd) {
+	q := m.results.query
+	q.Page = page
+	m.loading = true
+	m.err = ""
+	return m, func() tea.Msg {
+		res, err := m.gateway.SearchAds(m.ctx, q)
+		if err != nil {
+			return adsLoadedMsg{err: err.Error()}
+		}
+		return adsLoadedMsg{res: res, query: q}
+	}
+}
+
+// ---- picker ----
+
+func (m searchModel) updatePicker(msg tea.Msg) (searchModel, tea.Cmd) {
+	if msg, ok := msg.(tea.KeyMsg); ok {
+		switch {
+		case key.Matches(msg, keys.enter) && !m.picker.list.SettingFilter():
+			return m.picker.selectCurrent(m)
+		case key.Matches(msg, keys.back) && !m.picker.list.SettingFilter():
+			m.state = stateForm
+			return m, nil
+		}
+	}
+
+	var cmd tea.Cmd
+	m.picker, cmd = m.picker.Update(msg)
+	return m, cmd
+}
+
+// ---- results ----
+
+func (m searchModel) updateResults(msg tea.Msg) (searchModel, tea.Cmd) {
+	if msg, ok := msg.(tea.KeyMsg); ok {
+		switch {
+		case key.Matches(msg, keys.enter):
+			if ad, ok := m.results.selectedAd(); ok {
+				m.detail = newDetail(ad, m.width-2, m.height-2)
+			}
+			return m, nil
+		case key.Matches(msg, keys.open):
+			if ad, ok := m.results.selectedAd(); ok {
+				if err := openURL(ad.URL()); err != nil {
+					m.err = "open: " + err.Error()
+				}
+			}
+			return m, nil
+		case key.Matches(msg, keys.filters):
+			m.state = stateForm
+			return m, nil
+		case key.Matches(msg, keys.nextPage):
+			if m.results.hasNextPage() {
+				return m.fetchPage(m.results.query.Page + 1)
+			}
+			return m, nil
+		case key.Matches(msg, keys.prevPage):
+			if m.results.hasPrevPage() {
+				return m.fetchPage(m.results.query.Page - 1)
+			}
+			return m, nil
+		}
+	}
+	var cmd tea.Cmd
+	m.results, cmd = m.results.Update(msg)
+	return m, cmd
+}
+
+// ---- detail ----
+
+func (m searchModel) updateDetail(msg tea.Msg) (searchModel, tea.Cmd) {
+	if msg, ok := msg.(tea.KeyMsg); ok {
+		switch {
+		case key.Matches(msg, keys.back):
+			m.state = stateResults
+			return m, nil
+		case key.Matches(msg, keys.open):
+			if err := openURL(m.detail.ad.URL()); err != nil {
+				m.err = "open: " + err.Error()
+			}
+			return m, nil
+		}
+	}
+	return m, nil
+}
+
+func (m *searchModel) resize(width, height int) {
+	m.width, m.height = width, height
+	if m.state == statePicker {
+		m.picker.resize(width-2, height-2)
+	}
+	if m.state == stateResults {
+		m.results.width, m.results.height = width-2, height-2
+	}
+	if m.state == stateDetail {
+		m.detail.width, m.detail.height = width-2, height-2
+	}
+}
+
+// quittable reports whether q may quit while the Search tab is active.
+func (m searchModel) quittable() bool {
+	switch m.state {
+	case stateForm:
+		return !m.form.textFocused()
+	case statePicker:
+		return !m.picker.list.SettingFilter()
+	default:
+		return true
+	}
+}
+
+func (m searchModel) hints() string {
+	switch m.state {
+	case stateForm:
+		return "↑/↓ move · ←/→ cycle · enter open · ctrl+s search · ? help"
+	case statePicker:
+		return "type to filter · enter pick · esc back · ? help"
+	case stateResults:
+		return "↑/↓ move · enter detail · o open · f filters · n/p page · ? help"
+	case stateDetail:
+		return "o open in browser · esc back · ? help"
+	}
+	return ""
+}
+
+func (m searchModel) status() string {
+	if m.err != "" {
+		return styleError.Render(truncateWidth(m.err, 100))
+	}
+	if m.loading {
+		return styleDim.Render("searching…")
+	}
+	if m.state == stateResults {
+		return m.results.pageInfo()
+	}
+	return ""
+}
+
+func (m searchModel) help() [][2]string {
+	return [][2]string{
+		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s or enter on Search button"},
+		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages"},
+		{"detail", "o open in browser · esc back"},
+	}
+}
+
+func (m searchModel) View(width, height int) string {
+	w := width - 2
+	switch m.state {
+	case stateForm:
+		return panel("Search", m.form.View(w), width, height, true)
+	case statePicker:
+		return panel(m.picker.kind.title(), m.picker.View(), width, height, true)
+	case stateResults:
+		return panel("Results", m.results.View(m.loading), width, height, true)
+	case stateDetail:
+		return panel("Details", m.detail.View(), width, height, true)
+	}
+	return ""
+}
+
+// ---- form model ----
+
+// formField identifies one row of the search form.
+type formField int
+
+const (
+	fieldKeyword formField = iota
+	fieldPriceFrom
+	fieldPriceTo
+	fieldCategory
+	fieldBrand
+	fieldModel
+	fieldCanton
+	fieldCity
+	fieldState
+	fieldListingType
+	fieldSortBy
+	fieldSortOrder
+	fieldAttributes
+	fieldSubmit
+	fieldCount
+)
+
+// formModel is the search filter form. Text rows use textinput components;
+// picker rows open a picker on enter; state/type/sort rows cycle on
+// left/right; the last row submits.
+type formModel struct {
+	focus formField
+
+	keyword    textinput.Model
+	priceFrom  textinput.Model
+	priceTo    textinput.Model
+	attributes textinput.Model
+
+	categoryID, brandID, modelID, cantonID, cityID           int
+	categoryName, brandName, modelName, cantonName, cityName string
+
+	state       string // "" | StateNew | StateUsed
+	listingType string // "" | sell | buy | rent
+	sortBy      string // "" | price | created_at | renewed_at
+	sortOrder   string // "" | asc | desc
+}
+
+func newFormModel() formModel {
+	f := formModel{}
+	f.keyword = textinput.New()
+	f.keyword.Placeholder = "e.g. audi a4"
+	f.keyword.CharLimit = 120
+	styleInput(&f.keyword)
+
+	f.priceFrom = textinput.New()
+	f.priceFrom.Placeholder = "min"
+	f.priceFrom.CharLimit = 9
+	f.priceFrom.Width = 8
+	styleInput(&f.priceFrom)
+
+	f.priceTo = textinput.New()
+	f.priceTo.Placeholder = "max"
+	f.priceTo.CharLimit = 9
+	f.priceTo.Width = 8
+	styleInput(&f.priceTo)
+
+	f.attributes = textinput.New()
+	f.attributes.Placeholder = `e.g. "Boja:Crvena;Godiste:2010-2020"`
+	f.attributes.CharLimit = 300
+	styleInput(&f.attributes)
+
+	f.keyword.Focus() //nolint:errcheck // blink cmd is cosmetic
+	return f
+}
+
+// textFocused reports whether the focused row is a text input.
+func (f formModel) textFocused() bool {
+	switch f.focus {
+	case fieldKeyword, fieldPriceFrom, fieldPriceTo, fieldAttributes:
+		return true
+	}
+	return false
+}
+
+// focusedIsPicker reports whether the focused row opens a picker.
+func (f formModel) focusedIsPicker() bool {
+	switch f.focus {
+	case fieldCategory, fieldBrand, fieldModel, fieldCanton, fieldCity:
+		return true
+	}
+	return false
+}
+
+func (f formModel) focusedIsSubmit() bool { return f.focus == fieldSubmit }
+
+// pickerForFocused returns the picker to open for the focused row, checking
+// prerequisites (e.g. a brand picker needs a category first).
+func (f formModel) pickerForFocused() (pickerKind, bool, string) {
+	switch f.focus {
+	case fieldCategory:
+		return pickCategories, true, ""
+	case fieldBrand:
+		if f.categoryID == 0 {
+			return 0, false, "choose a category first"
+		}
+		return pickBrands, true, ""
+	case fieldModel:
+		if f.categoryID == 0 || f.brandID == 0 {
+			return 0, false, "choose a category and brand first"
+		}
+		return pickModels, true, ""
+	case fieldCanton:
+		return pickCantons, true, ""
+	case fieldCity:
+		if f.cantonID == 0 {
+			return 0, false, "choose a canton first"
+		}
+		return pickCities, true, ""
+	}
+	return 0, false, ""
+}
+
+// setPicked applies a picker selection to the form, clearing dependent
+// selections.
+func (f *formModel) setPicked(kind pickerKind, id int, name string) {
+	switch kind {
+	case pickCategories:
+		f.categoryID, f.categoryName = id, name
+		f.brandID, f.brandName = 0, ""
+		f.modelID, f.modelName = 0, ""
+	case pickBrands:
+		f.brandID, f.brandName = id, name
+		f.modelID, f.modelName = 0, ""
+	case pickModels:
+		f.modelID, f.modelName = id, name
+	case pickCantons:
+		f.cantonID, f.cantonName = id, name
+		f.cityID, f.cityName = 0, ""
+	case pickCities:
+		f.cityID, f.cityName = id, name
+	}
+}
+
+func (f *formModel) focusNext() { f.setFocus((f.focus + 1) % fieldCount) }
+func (f *formModel) focusPrev() { f.setFocus((f.focus + fieldCount - 1) % fieldCount) }
+
+func (f *formModel) setFocus(n formField) {
+	f.focus = n
+	f.applyTextFocus()
+}
+
+func (f *formModel) applyTextFocus() {
+	for _, in := range []*textinput.Model{&f.keyword, &f.priceFrom, &f.priceTo, &f.attributes} {
+		in.Blur()
+	}
+	switch f.focus {
+	case fieldKeyword:
+		f.keyword.Focus() //nolint:errcheck
+	case fieldPriceFrom:
+		f.priceFrom.Focus() //nolint:errcheck
+	case fieldPriceTo:
+		f.priceTo.Focus() //nolint:errcheck
+	case fieldAttributes:
+		f.attributes.Focus() //nolint:errcheck
+	}
+}
+
+// blurText blurs every text input (used when opening a picker).
+func (f *formModel) blurText() {
+	for _, in := range []*textinput.Model{&f.keyword, &f.priceFrom, &f.priceTo, &f.attributes} {
+		in.Blur()
+	}
+}
+
+// blink returns the cursor blink command of the focused input, if any.
+func (f formModel) blink() tea.Cmd {
+	switch f.focus {
+	case fieldKeyword:
+		return textinput.Blink
+	case fieldPriceFrom:
+		return textinput.Blink
+	case fieldPriceTo:
+		return textinput.Blink
+	case fieldAttributes:
+		return textinput.Blink
+	}
+	return nil
+}
+
+// cycleFocused cycles a segmented row (state/type/sort/order) one step. It
+// reports whether the key was consumed.
+func (f *formModel) cycleFocused(dir int) bool {
+	switch f.focus {
+	case fieldState:
+		f.state = cycleStr([]string{"", domain.StateNew, domain.StateUsed}, f.state, dir)
+		return true
+	case fieldListingType:
+		f.listingType = cycleStr([]string{"", domain.ListingTypeSell, domain.ListingTypeBuy, domain.ListingTypeRent}, f.listingType, dir)
+		return true
+	case fieldSortBy:
+		f.sortBy = cycleStr([]string{"", domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt}, f.sortBy, dir)
+		return true
+	case fieldSortOrder:
+		if f.sortBy == "" {
+			return false
+		}
+		f.sortOrder = cycleStr([]string{domain.SortOrderAsc, domain.SortOrderDesc}, f.sortOrder, dir)
+		return true
+	}
+	return false
+}
+
+// query builds the domain search query from the form. The second return is
+// a user-facing validation error, empty when the query is valid.
+func (f formModel) query() (domain.SearchQuery, string) {
+	q := domain.SearchQuery{
+		Keyword:     strings.TrimSpace(f.keyword.Value()),
+		Attributes:  f.attributes.Value(),
+		State:       f.state,
+		ListingType: f.listingType,
+		SortBy:      f.sortBy,
+		SortOrder:   f.sortOrder,
+	}
+	if f.categoryID != 0 {
+		id := f.categoryID
+		q.CategoryID = &id
+	}
+	if f.brandID != 0 {
+		id := f.brandID
+		q.BrandID = &id
+	}
+	if f.modelID != 0 {
+		id := f.modelID
+		q.ModelID = &id
+	}
+	if f.cantonID != 0 {
+		id := f.cantonID
+		q.CantonID = &id
+	}
+	if f.cityID != 0 {
+		id := f.cityID
+		q.CityID = &id
+	}
+	if v := strings.TrimSpace(f.priceFrom.Value()); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return q, "price-from must be a whole number"
+		}
+		q.PriceFrom = &n
+	}
+	if v := strings.TrimSpace(f.priceTo.Value()); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return q, "price-to must be a whole number"
+		}
+		q.PriceTo = &n
+	}
+	return q, ""
+}
+
+// cycleStr moves cur one step (dir = ±1) through opts.
+func cycleStr(opts []string, cur string, dir int) string {
+	for i, o := range opts {
+		if o == cur {
+			return opts[(i+dir+len(opts))%len(opts)]
+		}
+	}
+	if dir < 0 {
+		return opts[len(opts)-1]
+	}
+	return opts[0]
+}
+
+func (f formModel) Update(msg tea.Msg) (formModel, tea.Cmd) {
+	if !f.textFocused() {
+		return f, nil
+	}
+	var cmd tea.Cmd
+	switch f.focus {
+	case fieldKeyword:
+		f.keyword, cmd = f.keyword.Update(msg)
+	case fieldPriceFrom:
+		f.priceFrom, cmd = f.priceFrom.Update(msg)
+	case fieldPriceTo:
+		f.priceTo, cmd = f.priceTo.Update(msg)
+	case fieldAttributes:
+		f.attributes, cmd = f.attributes.Update(msg)
+	}
+	return f, cmd
+}
+
+func (f formModel) View(width int) string {
+	rows := []string{
+		f.inputRow("Keyword", &f.keyword, fieldKeyword, width),
+		f.priceRow(width),
+		f.pickerRow("Category", f.categoryName, fieldCategory, width),
+		f.pickerRow("Brand", f.brandName, fieldBrand, width),
+		f.pickerRow("Model", f.modelName, fieldModel, width),
+		f.pickerRow("Canton", f.cantonName, fieldCanton, width),
+		f.pickerRow("City", f.cityName, fieldCity, width),
+		f.segmentedRow("Condition", fieldState,
+			[]segOption{{"any", ""}, {"new", domain.StateNew}, {"used", domain.StateUsed}},
+			f.state, width),
+		f.segmentedRow("Listing", fieldListingType,
+			[]segOption{{"any", ""}, {"sell", domain.ListingTypeSell}, {"buy", domain.ListingTypeBuy}, {"rent", domain.ListingTypeRent}},
+			f.listingType, width),
+		f.segmentedRow("Sort", fieldSortBy,
+			[]segOption{{"relevance", ""}, {"price", domain.SortByPrice}, {"date", domain.SortByCreatedAt}, {"renewed", domain.SortByRenewedAt}},
+			f.sortBy, width),
+		f.segmentedRow("Order", fieldSortOrder,
+			[]segOption{{"asc", domain.SortOrderAsc}, {"desc", domain.SortOrderDesc}},
+			f.sortOrder, width),
+		f.inputRow("Attributes", &f.attributes, fieldAttributes, width),
+		f.submitRow(width),
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, rows...)
+}
+
+type segOption struct {
+	label string
+	value string
+}
+
+func (f formModel) rowLabel(label string, field formField) string {
+	if f.focus == field {
+		return styleAccent.Render(fmt.Sprintf("%-11s", label))
+	}
+	return styleLabel.Render(fmt.Sprintf("%-11s", label))
+}
+
+func (f formModel) inputRow(label string, in *textinput.Model, field formField, width int) string {
+	in.Width = max(width-15, 12)
+	return lipgloss.JoinHorizontal(lipgloss.Left, f.rowLabel(label, field), " ", in.View())
+}
+
+func (f formModel) priceRow(width int) string {
+	min := f.priceFrom.View()
+	max := f.priceTo.View()
+	row := lipgloss.JoinHorizontal(lipgloss.Left, min, styleDim.Render(" – "), max, styleDim.Render(" KM"))
+	return lipgloss.JoinHorizontal(lipgloss.Left, f.rowLabel("Price", fieldPriceFrom), " ", row)
+}
+
+func (f formModel) pickerRow(label, name string, field formField, width int) string {
+	value := name
+	if value == "" {
+		value = "none"
+	}
+	arrow := styleDim.Render("▸")
+	valueStyle := styleValue
+	if f.focus == field {
+		valueStyle = styleAccent
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Left, f.rowLabel(label, field), " ", valueStyle.Render(value), " ", arrow)
+}
+
+func (f formModel) segmentedRow(label string, field formField, opts []segOption, selected string, width int) string {
+	var cells []string
+	for _, o := range opts {
+		if o.value == selected {
+			cells = append(cells, pillSelected.Render(o.label))
+		} else {
+			cells = append(cells, pillPlain.Render(o.label))
+		}
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Left, f.rowLabel(label, field), " ", lipgloss.JoinHorizontal(lipgloss.Left, cells...))
+}
+
+func (f formModel) submitRow(width int) string {
+	var btn string
+	if f.focus == fieldSubmit {
+		btn = buttonFocus.Render("Search")
+	} else {
+		btn = buttonPlain.Render("Search")
+	}
+	return lipgloss.Place(width, 1, lipgloss.Center, lipgloss.Center, btn)
+}

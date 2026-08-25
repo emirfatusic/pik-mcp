@@ -1,6 +1,34 @@
 # pik-mcp
 
-CLI for searching OLX.ba listings and resolving filter IDs, exposed to AI agents via MCP.
+Search OLX.ba listings from a Bubble Tea TUI, a plain CLI, or an MCP server
+for AI agents.
+
+## TUI
+
+`pik` with no arguments (or `pik tui`) opens the interactive TUI.
+
+```
+olx
+```
+
+Two tabs, switched with `tab` / `shift+tab`:
+
+- **Search** — filter form (keyword, price range, category/brand/model,
+  canton/city, condition, listing type, sort) with live picker lists
+  (type to filter, `enter` to pick), a scrollable results list, and an ad
+  detail view. `ctrl+s` searches from anywhere in the form; `o` opens an ad
+  in the browser. `?` shows all keybindings.
+- **MCP** — configure the MCP server (transport, listen address, static
+  token, OAuth, cloudflared tunnel), persist settings with `ctrl+s`, and
+  start/stop the server from inside the TUI while its logs stream to a
+  console. Settings are saved to `~/.config/olx-ba/tui.json`.
+
+The stdio transport cannot run inside the TUI (it would take over the
+terminal) — use the HTTP transport in the MCP tab, or run `pik mcp` in a
+separate terminal.
+
+The plain subcommands (`pik search`, `pik categories`, …) remain for
+scripting; `pik <keyword>` is shorthand for `pik search <keyword>`.
 
 ## MCP server
 
