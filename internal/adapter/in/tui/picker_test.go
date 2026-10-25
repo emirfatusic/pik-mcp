@@ -17,6 +17,9 @@ type stubGateway struct{}
 func (stubGateway) SearchAds(context.Context, domain.SearchQuery) (domain.SearchResult, error) {
 	return domain.SearchResult{}, nil
 }
+func (stubGateway) Listing(context.Context, int) (domain.ListingDetail, error) {
+	return domain.ListingDetail{}, nil
+}
 func (stubGateway) Categories(context.Context) ([]domain.Category, error) {
 	return []domain.Category{{ID: 1, Name: "Vozila"}, {ID: 2, Name: "Nekretnine"}}, nil
 }

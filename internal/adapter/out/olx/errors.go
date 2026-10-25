@@ -15,4 +15,7 @@ var (
 
 	// ErrServerError is returned when the OLX API returns 5xx.
 	ErrServerError = errors.New("OLX API server error")
+
+	// ErrCacheMiss is returned in --offline mode when the URL is not cached.
+	ErrCacheMiss = errors.New("no cached response")
 )

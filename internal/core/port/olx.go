@@ -2,6 +2,8 @@ package port
 
 import (
 	"context"
+	"io"
+	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
@@ -10,6 +12,8 @@ import (
 type OlxGateway interface {
 	// SearchAds runs an article search and returns one page plus pagination metadata.
 	SearchAds(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error)
+	// Listing returns the full detail of one listing.
+	Listing(ctx context.Context, id int) (domain.ListingDetail, error)
 	// Categories returns the full category tree.
 	Categories(ctx context.Context) ([]domain.Category, error)
 	// CategoryAttributes returns the filterable attributes of a category.
@@ -22,4 +26,61 @@ type OlxGateway interface {
 	Brands(ctx context.Context, categoryID int) ([]domain.Brand, domain.BrandMeta, error)
 	// Models returns the models of a brand within a category.
 	Models(ctx context.Context, categoryID, brandID int) ([]domain.Model, error)
+}
+
+// HTTPOptions configure pacing, retries and the response cache of an adapter
+// that supports them.
+type HTTPOptions struct {
+	Timeout      time.Duration
+	RPS          float64
+	Concurrency  int
+	CacheDir     string
+	CacheTTL     time.Duration
+	NoCache      bool
+	Offline      bool
+	Verbose      bool
+	Log          io.Writer
+	MaxRetries   int
+}
+
+// DefaultHTTPOptions returns the polite defaults from the feature request:
+// about two requests per second, two in flight, a 15 minute cache and five
+// retries with backoff.
+func DefaultHTTPOptions() HTTPOptions {
+	return HTTPOptions{
+		Timeout:     20 * time.Second,
+		RPS:         2,
+		Concurrency: 2,
+		CacheTTL:    15 * time.Minute,
+		MaxRetries:  5,
+		Log:         io.Discard,
+	}
+}
+
+// Configurable is implemented by gateways whose transport can be tuned per
+// command invocation (cache directory, rate, timeout, verbosity).
+type Configurable interface {
+	Configure(HTTPOptions)
+}
+
+// Configure applies opts to gateway when supported; it is a no-op otherwise,
+// so test doubles and alternative adapters stay simple.
+func Configure(gateway OlxGateway, opts HTTPOptions) {
+	if c, ok := gateway.(Configurable); ok {
+		c.Configure(opts)
+	}
+}
+
+// URLExplainer is implemented by gateways that can render the exact HTTP
+// request for a search query, for --explain.
+type URLExplainer interface {
+	SearchURL(q domain.SearchQuery) string
+}
+
+// ExplainSearch returns the resolved URL when the gateway can explain it.
+func ExplainSearch(gateway OlxGateway, q domain.SearchQuery) (string, bool) {
+	if e, ok := gateway.(URLExplainer); ok {
+		return e.SearchURL(q), true
+	}
+	return "", false
 }

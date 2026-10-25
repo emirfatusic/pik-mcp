@@ -88,6 +88,39 @@ func TestBuildSearchURL(t *testing.T) {
 				"attr_encoded=1",
 			},
 		},
+		{
+			name: "validated attributes use id(value) encoding",
+			query: domain.SearchQuery{
+				ServerAttributes: []domain.AttributeFilter{{
+					Descriptor: domain.AttributeDescriptor{ID: 7, Code: "gorivo"},
+					Values:     []string{"Benzin"},
+				}},
+			},
+			contains: []string{
+				"attr=" + hex.EncodeToString([]byte("7(Benzin)")),
+				"attr_encoded=1",
+			},
+		},
+		{
+			name: "plural filters",
+			query: domain.SearchQuery{
+				BrandIDs:  []int{89, 9},
+				ModelIDs:  []int{1599, 1600},
+				CantonIDs: []int{3, 4},
+				CityIDs:   []int{37, 33},
+			},
+			contains: []string{
+				"brands=89%2C9", "models=1599%2C1600",
+				"canton=3", "canton=4", "cities=37%2C33",
+			},
+		},
+		{
+			name: "distance sort stays client-side",
+			query: domain.SearchQuery{
+				SortBy: domain.SortByDistance,
+			},
+			absent: []string{"sort_by="},
+		},
 	}
 
 	for _, tt := range tests {

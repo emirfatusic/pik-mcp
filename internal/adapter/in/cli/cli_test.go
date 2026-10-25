@@ -24,6 +24,10 @@ func (f *fakeGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain
 	return f.result, f.err
 }
 
+func (f *fakeGateway) Listing(context.Context, int) (domain.ListingDetail, error) {
+	return domain.ListingDetail{}, f.err
+}
+
 func (f *fakeGateway) Categories(context.Context) ([]domain.Category, error) {
 	return []domain.Category{
 		{ID: 1, Name: "Vozila", SubCategories: []domain.Category{
