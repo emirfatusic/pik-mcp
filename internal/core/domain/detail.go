@@ -207,6 +207,21 @@ func (d ListingDetail) findAttributeExact(want string) (Attribute, bool) {
 	return Attribute{}, false
 }
 
+// HasEquipment reports whether any candidate for an equipment name is
+// explicitly declared. Unlike FindAttribute, it checks every alias, so
+// "ac" matches both the klima enum and the digitalna-klima checkbox even when
+// the first candidate is undeclared.
+func (d ListingDetail) HasEquipment(name string) bool {
+	want := NormaliseText(name)
+	candidates := append([]string{want}, attributeAliases[want]...)
+	for _, candidate := range candidates {
+		if a, ok := d.findAttributeExact(candidate); ok && isExplicitTrue(a.Value) {
+			return true
+		}
+	}
+	return false
+}
+
 // DescriptionText strips HTML from additional.description, preserving line
 // breaks and decoding the handful of entities OLX actually emits.
 func (d ListingDetail) DescriptionText() string {

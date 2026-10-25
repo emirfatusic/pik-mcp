@@ -176,11 +176,7 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	}
 	for _, want := range f.Require {
 		verified["equipment"] = true
-		if d == nil {
-			return false
-		}
-		attr, ok := d.FindAttribute(want)
-		if !ok || !isExplicitTrue(attr.Value) {
+		if d == nil || !d.HasEquipment(want) {
 			return false
 		}
 	}

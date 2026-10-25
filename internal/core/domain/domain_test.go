@@ -252,14 +252,28 @@ func TestFindAttributeAcceptsEquipmentAliases(t *testing.T) {
 }
 
 func TestRequireAcceptsEnumEquipmentPresence(t *testing.T) {
-	ads := []Ad{{ID: 1, Title: "with climate"}, {ID: 2, Title: "no climate"}, {ID: 3, Title: "old style"}}
+	ads := []Ad{
+		{ID: 1, Title: "with climate"},
+		{ID: 2, Title: "no climate"},
+		{ID: 3, Title: "old style"},
+		{ID: 4, Title: "digital climate"},
+		{ID: 5, Title: "both undeclared"},
+	}
 	details := map[int]*ListingDetail{
 		1: {Attributes: []Attribute{{Code: "klima", Name: "Klimatizacija", Value: "Dvozonska"}}},
 		2: {Attributes: []Attribute{{Code: "klima", Name: "Klimatizacija", Value: nil}}},
 		3: {Attributes: []Attribute{{Code: "tempomat", Name: "Tempomat", Value: true}}},
+		4: {Attributes: []Attribute{
+			{Code: "klima", Name: "Klimatizacija", Value: nil},
+			{Code: "digitalna-klima", Name: "Digitalna klima", Value: true},
+		}},
+		5: {Attributes: []Attribute{
+			{Code: "klima", Name: "Klimatizacija", Value: nil},
+			{Code: "digitalna-klima", Name: "Digitalna klima", Value: nil},
+		}},
 	}
 	res := ApplyFilters(ads, details, ListingFilters{Require: []string{"ac"}})
-	if len(res.Ads) != 1 || res.Ads[0].ID != 1 {
-		t.Fatalf("require ac = %+v, want only listing 1", res.Ads)
+	if len(res.Ads) != 2 || res.Ads[0].ID != 1 || res.Ads[1].ID != 4 {
+		t.Fatalf("require ac = %+v, want listings 1 and 4", res.Ads)
 	}
 }
