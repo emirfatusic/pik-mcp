@@ -10,6 +10,33 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
+func TestWatchAddRmJSON(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var add bytes.Buffer
+	if err := (&WatchAddCmd{Name: "json", Search: "-c 18", OutputFlags: OutputFlags{JSON: true}}).Run(context.Background(), &fakeGateway{}, &add); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	var added map[string]any
+	if err := json.Unmarshal(add.Bytes(), &added); err != nil {
+		t.Fatalf("add JSON: %v\n%s", err, add.String())
+	}
+	if added["name"] != "json" || added["search"] != "-c 18" || added["schema_version"] != float64(domain.SchemaVersion) {
+		t.Errorf("add = %+v", added)
+	}
+
+	var rm bytes.Buffer
+	if err := (&WatchRmCmd{Name: "json", OutputFlags: OutputFlags{JSON: true}}).Run(context.Background(), &fakeGateway{}, &rm); err != nil {
+		t.Fatalf("rm: %v", err)
+	}
+	var removed map[string]any
+	if err := json.Unmarshal(rm.Bytes(), &removed); err != nil {
+		t.Fatalf("rm JSON: %v\n%s", err, rm.String())
+	}
+	if removed["removed"] != "json" {
+		t.Errorf("rm = %+v", removed)
+	}
+}
+
 func TestWatchDiff(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	gw := &fakeGateway{result: domain.SearchResult{

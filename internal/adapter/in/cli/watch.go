@@ -27,9 +27,10 @@ type WatchCmd struct {
 }
 
 type WatchAddCmd struct {
-	Name   string `arg:"" help:"Watch name."`
-	Search string `name:"search" required:"" help:"Search flags, e.g. \"-c 18 --canton 3 --price-to 9780 --fuel benzin\"."`
-	Force  bool   `name:"force" help:"Overwrite an existing watch."`
+	OutputFlags `embed:""`
+	Name        string `arg:"" help:"Watch name."`
+	Search      string `name:"search" required:"" help:"Search flags, e.g. \"-c 18 --canton 3 --price-to 9780 --fuel benzin\"."`
+	Force       bool   `name:"force" help:"Overwrite an existing watch."`
 }
 
 func (c *WatchAddCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
@@ -43,12 +44,34 @@ func (c *WatchAddCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) e
 	if _, exists := file.Watches[c.Name]; exists && !c.Force {
 		return fmt.Errorf("watch %q already exists (use --force to replace it)", c.Name)
 	}
-	file.Watches[c.Name] = &watchEntry{Name: c.Name, Search: c.Search, Listings: map[string]watchSnapshot{}}
+	entry := &watchEntry{Name: c.Name, Search: c.Search, Listings: map[string]watchSnapshot{}}
+	file.Watches[c.Name] = entry
 	if err := saveWatches(file); err != nil {
 		return err
 	}
+	if inferFormat(c.OutputFlags) != "txt" {
+		t, err := openOutput(c.OutputFlags, out)
+		if err != nil {
+			return err
+		}
+		defer t.close()
+		if err := rejectTabular(t, "olx watch add"); err != nil {
+			return err
+		}
+		return writeJSONDoc(t.w, watchInfo(entry), t.format == "json")
+	}
 	fmt.Fprintf(out, "saved watch %s\n", c.Name)
 	return nil
+}
+
+func watchInfo(e *watchEntry) map[string]any {
+	return map[string]any{
+		"schema_version": domain.SchemaVersion,
+		"name":           e.Name,
+		"search":         e.Search,
+		"last_run":       e.LastRun,
+		"listings":       len(e.Listings),
+	}
 }
 
 type WatchRunCmd struct {
@@ -148,6 +171,9 @@ func (c *WatchRunCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.W
 			return err
 		}
 		defer target.close()
+		if err := rejectTabular(target, "olx watch run"); err != nil {
+			return err
+		}
 		if len(events) == 0 {
 			if target.format == "jsonl" {
 				return nil
@@ -213,6 +239,9 @@ func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) 
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx watch list"); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(file.Watches))
 	for name := range file.Watches {
 		names = append(names, name)
@@ -221,10 +250,10 @@ func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) 
 	if len(t.fields) == 0 && !t.human {
 		list := make([]map[string]any, 0, len(names))
 		for _, name := range names {
-			e := file.Watches[name]
-			list = append(list, map[string]any{
-				"name": e.Name, "search": e.Search, "last_run": e.LastRun, "listings": len(e.Listings),
-			})
+			list = append(list, watchInfo(file.Watches[name]))
+		}
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, list)
 		}
 		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "watches": list}, true)
 	}
@@ -236,7 +265,8 @@ func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) 
 }
 
 type WatchRmCmd struct {
-	Name string `arg:"" help:"Watch name."`
+	OutputFlags `embed:""`
+	Name        string `arg:"" help:"Watch name."`
 }
 
 func (c *WatchRmCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
@@ -250,6 +280,20 @@ func (c *WatchRmCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) er
 	delete(file.Watches, c.Name)
 	if err := saveWatches(file); err != nil {
 		return err
+	}
+	if inferFormat(c.OutputFlags) != "txt" {
+		t, err := openOutput(c.OutputFlags, out)
+		if err != nil {
+			return err
+		}
+		defer t.close()
+		if err := rejectTabular(t, "olx watch rm"); err != nil {
+			return err
+		}
+		return writeJSONDoc(t.w, map[string]any{
+			"schema_version": domain.SchemaVersion,
+			"removed":        c.Name,
+		}, t.format == "json")
 	}
 	fmt.Fprintf(out, "removed watch %s\n", c.Name)
 	return nil
