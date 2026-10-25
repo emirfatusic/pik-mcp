@@ -1,9 +1,11 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Additional is the free-form part of a listing detail.
@@ -54,16 +56,16 @@ type ListingDetail struct {
 	Additional       Additional `json:"additional"`
 	User             User       `json:"user"`
 
-	ShowPrice             bool     `json:"show_price"`
-	Price                 float64  `json:"price"`
-	DisplayPrice          string   `json:"display_price"`
-	RegularPrice          *float64 `json:"regular_price"`
-	HasDiscount           bool     `json:"has_discount"`
-	HasListingDiscount    bool     `json:"has_listing_discount"`
-	ListingDiscountEndsAt *string  `json:"listing_discount_ends_at"`
-	ListingDiscountPrice  *float64 `json:"listing_discount_price"`
-	HasEcommerceDiscount  bool     `json:"has_ecommerce_discount"`
-	PriceByAgreement      bool     `json:"price_by_agreement"`
+	ShowPrice             bool            `json:"show_price"`
+	Price                 float64         `json:"price"`
+	DisplayPrice          string          `json:"display_price"`
+	RegularPrice          *float64        `json:"regular_price"`
+	HasDiscount           bool            `json:"has_discount"`
+	HasListingDiscount    bool            `json:"has_listing_discount"`
+	ListingDiscountEndsAt json.RawMessage `json:"listing_discount_ends_at"`
+	ListingDiscountPrice  *float64        `json:"listing_discount_price"`
+	HasEcommerceDiscount  bool            `json:"has_ecommerce_discount"`
+	PriceByAgreement      bool            `json:"price_by_agreement"`
 
 	ListingType  string `json:"listing_type"`
 	Visible      bool   `json:"visible"`
@@ -194,4 +196,31 @@ func (d ListingDetail) FindAttribute(name string) (Attribute, bool) {
 // breaks and decoding the handful of entities OLX actually emits.
 func (d ListingDetail) DescriptionText() string {
 	return StripHTML(d.Additional.Description)
+}
+
+// discountEndsAtString accepts the two shapes the API has used for discount
+// expiry: an RFC3339 string or a Unix timestamp. The stable schema exposes an
+// RFC3339 string.
+func discountEndsAtString(raw json.RawMessage) *string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == `""` {
+		return nil
+	}
+	if s[0] == '"' {
+		var v string
+		if err := json.Unmarshal(raw, &v); err == nil && v != "" {
+			return &v
+		}
+		return nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return nil
+	}
+	sec := int64(f)
+	if sec > 1_000_000_000_000 { // milliseconds
+		sec /= 1000
+	}
+	v := time.Unix(sec, 0).UTC().Format(time.RFC3339)
+	return &v
 }

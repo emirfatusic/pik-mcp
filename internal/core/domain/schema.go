@@ -158,11 +158,8 @@ func PriceFromAd(a Ad) PriceInfo {
 	if a.HasDiscount {
 		p.HasDiscount = true
 		p.Regular = a.OriginalPrice
-		p.Discounted = a.DiscountedPrice
-		if p.Discounted == nil {
-			v := a.Price
-			p.Discounted = &v
-		}
+		v := a.Price
+		p.Discounted = &v
 	}
 	return p
 }
@@ -178,7 +175,7 @@ func PriceFromDetail(d ListingDetail) PriceInfo {
 			p.Discounted = &v
 		}
 	}
-	p.DiscountEndsAt = d.ListingDiscountEndsAt
+	p.DiscountEndsAt = discountEndsAtString(d.ListingDiscountEndsAt)
 	if d.HasListingDiscount && p.Regular == nil && d.ListingDiscountPrice != nil {
 		p.HasDiscount = true
 	}

@@ -198,3 +198,29 @@ func TestEngineCCNormalizesLitres(t *testing.T) {
 		t.Errorf("NormalizeEngineCC(1598) = %v, want 1598", got)
 	}
 }
+
+func TestPriceFromAdUsesCurrentPriceAsDiscounted(t *testing.T) {
+	regular := parseFloatAny(int(27300))
+	ad := Ad{Price: 26500, HasDiscount: true, OriginalPrice: regular, DiscountedPrice: parseFloatAny(int(27300))}
+	p := PriceFromAd(ad)
+	if p.Amount != 26500 || p.Regular == nil || *p.Regular != 27300 {
+		t.Fatalf("price = %+v", p)
+	}
+	if p.Discounted == nil || *p.Discounted != 26500 {
+		t.Errorf("discounted = %v, want current price 26500", p.Discounted)
+	}
+}
+
+func TestDiscountEndsAtAcceptsUnixAndString(t *testing.T) {
+	unix := discountEndsAtString([]byte("1793445940"))
+	if unix == nil || *unix != "2026-10-31T11:25:40Z" {
+		t.Errorf("unix = %v", unix)
+	}
+	str := discountEndsAtString([]byte(`"2026-10-31T11:25:40Z"`))
+	if str == nil || *str != "2026-10-31T11:25:40Z" {
+		t.Errorf("string = %v", str)
+	}
+	if discountEndsAtString([]byte("null")) != nil {
+		t.Error("null should be nil")
+	}
+}
