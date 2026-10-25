@@ -248,7 +248,10 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 		}
 	}
 	if v, ok := attrs["kubikaza"]; ok {
-		ad.EngineCC = floatFromAny(v)
+		if f := floatFromAny(v); f != nil {
+			n := NormalizeEngineCC(*f)
+			ad.EngineCC = &n
+		}
 	}
 	if v, ok := attrs["kilovata-kw"]; ok {
 		ad.PowerKW = intFromAny(v)

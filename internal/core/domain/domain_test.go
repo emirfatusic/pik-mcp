@@ -189,3 +189,12 @@ func TestStripHTML(t *testing.T) {
 		t.Errorf("StripHTML = %q, want %q", got, want)
 	}
 }
+
+func TestEngineCCNormalizesLitres(t *testing.T) {
+	if got := NormalizeEngineCC(1.9); got != 1900 {
+		t.Errorf("NormalizeEngineCC(1.9) = %v, want 1900", got)
+	}
+	if got := NormalizeEngineCC(1598); got != 1598 {
+		t.Errorf("NormalizeEngineCC(1598) = %v, want 1598", got)
+	}
+}

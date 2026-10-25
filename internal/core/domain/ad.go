@@ -121,7 +121,10 @@ func (a *Ad) Enrich() {
 			}
 		case "kubikaza", "cc":
 			if a.EngineCC == nil {
-				a.EngineCC = parseFloatAny(l.Value)
+				if f := parseFloatAny(l.Value); f != nil {
+					v := NormalizeEngineCC(*f)
+					a.EngineCC = &v
+				}
 			}
 		}
 	}
@@ -191,4 +194,13 @@ func parseFloatAny(v any) *float64 {
 		}
 	}
 	return nil
+}
+
+// NormalizeEngineCC converts the API's litres (1.9) to the schema's cubic
+// centimetres (1900). Values already in cc pass through.
+func NormalizeEngineCC(v float64) float64 {
+	if v > 0 && v < 100 {
+		return v * 1000
+	}
+	return v
 }

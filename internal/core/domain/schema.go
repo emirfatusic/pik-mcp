@@ -266,7 +266,10 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			item.Fuel = stringFromAny(v)
 		}
 		if v, ok := attrs["kubikaza"]; ok {
-			item.EngineCC = floatFromAny(v)
+			if f := floatFromAny(v); f != nil {
+				n := NormalizeEngineCC(*f)
+				item.EngineCC = &n
+			}
 		}
 		if v, ok := attrs["kilovata-kw"]; ok {
 			item.PowerKW = intFromAny(v)
