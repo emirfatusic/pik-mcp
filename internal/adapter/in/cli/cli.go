@@ -26,6 +26,7 @@ func (c *TuiCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 type CLI struct {
 	Search     SearchCmd     `cmd:"" help:"Search listings."`
 	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings."`
+	Attributes AttributesCmd `cmd:"" help:"List validated filter attributes of a category."`
 	Categories CategoriesCmd `cmd:"" help:"List the category tree."`
 	Locations  LocationsCmd  `cmd:"" help:"List countries and their cantons."`
 	Cities     CitiesCmd     `cmd:"" help:"List cities of a canton."`
@@ -38,7 +39,7 @@ type CLI struct {
 // commands is the set of known subcommand names, used to detect when the
 // first argument is a search keyword instead.
 var commands = map[string]bool{
-	"search": true, "show": true, "listing": true, "get": true, "help": true,
+	"search": true, "show": true, "listing": true, "get": true, "attributes": true, "help": true,
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "mcp": true, "tui": true,
 }
