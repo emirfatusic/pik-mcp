@@ -23,18 +23,18 @@ type Attribute struct {
 // by the attributes endpoint. Code is the API's real attr_code (the endpoint
 // confusingly calls it "name").
 type AttributeDescriptor struct {
-	ID          int      `json:"id"`
-	Code        string   `json:"code"`
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	InputType   string   `json:"input_type"`
-	Unit        string   `json:"unit,omitempty"`
-	Min         *float64 `json:"min,omitempty"`
-	Max         *float64 `json:"max,omitempty"`
-	Values      []string `json:"values,omitempty"`
-	Filterable  bool     `json:"filterable"`
-	Required    bool     `json:"required"`
-	GroupName   string   `json:"group_name,omitempty"`
+	ID         int      `json:"id"`
+	Code       string   `json:"code"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	InputType  string   `json:"input_type"`
+	Unit       string   `json:"unit,omitempty"`
+	Min        *float64 `json:"min,omitempty"`
+	Max        *float64 `json:"max,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	Filterable bool     `json:"filterable"`
+	Required   bool     `json:"required"`
+	GroupName  string   `json:"group_name,omitempty"`
 }
 
 // NormalisedCode returns the attribute code with diacritics removed and
@@ -61,6 +61,16 @@ func (s AttributeSet) Find(name string) (AttributeDescriptor, bool) {
 	for _, d := range s.Descriptors {
 		if NormaliseText(d.Code) == want || NormaliseText(d.Name) == want {
 			return d, true
+		}
+	}
+	// Friendly English/CLI aliases for the most-used decision fields. The
+	// real code always wins above, so a category that truly has a "fuel"
+	// attribute is not shadowed.
+	for _, alias := range attributeAliases[want] {
+		for _, d := range s.Descriptors {
+			if NormaliseText(d.Code) == alias || NormaliseText(d.Name) == alias {
+				return d, true
+			}
 		}
 	}
 	// Also accept a display name without parenthetical units.
@@ -95,6 +105,29 @@ func formatNum(f float64) string {
 		return strconv.FormatInt(int64(f), 10)
 	}
 	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+// attributeAliases maps friendly search flags to the site's attr codes. It is
+// only consulted after real codes/names, so it never hides a category's own
+// attribute. Keep these aliases read-only and documented.
+var attributeAliases = map[string][]string{
+	"fuel":         {"gorivo"},
+	"year":         {"godiste"},
+	"km":           {"kilometra-a", "kilometraza"},
+	"mileage":      {"kilometra-a", "kilometraza"},
+	"cc":           {"kubikaza"},
+	"engine":       {"kubikaza"},
+	"power":        {"kilovata-kw", "snaga-motora-kw", "snaga"},
+	"kw":           {"kilovata-kw"},
+	"hp":           {"konjskih-snaga"},
+	"transmission": {"transmisija"},
+	"gear":         {"transmisija"},
+	"registered":   {"registrovan", "registrovan-do"},
+	"body":         {"tip"},
+	"doors":        {"broj-vrata"},
+	"customs":      {"ocarinjen"},
+	"color":        {"boja"},
+	"colour":       {"boja"},
 }
 
 // NormaliseText lowercases and folds Bosnian diacritics, spaces, underscores
@@ -318,4 +351,3 @@ func normaliseNumberValues(d AttributeDescriptor, raw string) ([]string, bool, e
 	}
 	return []string{raw}, false, nil
 }
-

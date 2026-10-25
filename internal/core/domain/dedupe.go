@@ -8,9 +8,9 @@ import (
 
 // DedupeResult is the outcome of duplicate grouping.
 type DedupeResult struct {
-	Ads     []Ad
-	Groups  int
-	Hidden  int
+	Ads    []Ad
+	Groups int
+	Hidden int
 }
 
 // Dedupe groups ads that look like the same vehicle and marks every

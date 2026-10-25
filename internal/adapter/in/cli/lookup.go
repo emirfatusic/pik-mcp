@@ -11,15 +11,25 @@ import (
 )
 
 // CategoriesCmd lists the full category tree.
-type CategoriesCmd struct{}
+type CategoriesCmd struct {
+	OutputFlags `embed:""`
+}
 
 func (c *CategoriesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
 	cats, err := gateway.Categories(ctx)
 	if err != nil {
 		return err
 	}
+	t, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if !t.human {
+		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "categories": cats}, true)
+	}
 	for _, cat := range cats {
-		printCategory(out, cat, 0)
+		printCategory(t.w, cat, 0)
 	}
 	return nil
 }
@@ -32,17 +42,27 @@ func printCategory(w io.Writer, cat domain.Category, depth int) {
 }
 
 // LocationsCmd lists countries and their cantons.
-type LocationsCmd struct{}
+type LocationsCmd struct {
+	OutputFlags `embed:""`
+}
 
 func (c *LocationsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
 	countries, err := gateway.Locations(ctx)
 	if err != nil {
 		return err
 	}
+	t, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if !t.human {
+		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "countries": countries}, true)
+	}
 	for _, country := range countries {
-		fmt.Fprintf(out, "%s\n", country.Name)
+		fmt.Fprintf(t.w, "%s\n", country.Name)
 		for _, canton := range country.Cantons {
-			fmt.Fprintf(out, "  [%d] %s\n", canton.ID, canton.Name)
+			fmt.Fprintf(t.w, "  [%d] %s\n", canton.ID, canton.Name)
 		}
 	}
 	return nil
@@ -50,23 +70,41 @@ func (c *LocationsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.
 
 // CitiesCmd lists the cities of a canton.
 type CitiesCmd struct {
-	Canton int `arg:"" help:"Canton ID (see 'olx locations')."`
+	OutputFlags `embed:""`
+	Canton      string `arg:"" help:"Canton ID or name (see 'olx locations')."`
 }
 
 func (c *CitiesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
-	cities, err := gateway.Cities(ctx, c.Canton)
+	res := newResolver(ctx, gateway)
+	ids, err := res.ResolveCantons([]string{c.Canton})
 	if err != nil {
 		return err
 	}
+	if len(ids) == 0 {
+		return fmt.Errorf("canton %q did not resolve", c.Canton)
+	}
+	cities, err := gateway.Cities(ctx, ids[0])
+	if err != nil {
+		return err
+	}
+	t, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if !t.human {
+		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "cities": cities}, true)
+	}
 	for _, city := range cities {
-		fmt.Fprintf(out, "[%d] %s\n", city.ID, city.Name)
+		fmt.Fprintf(t.w, "[%d] %s\n", city.ID, city.Name)
 	}
 	return nil
 }
 
 // BrandsCmd lists the brands of a category.
 type BrandsCmd struct {
-	Category int `arg:"" help:"Category ID (see 'olx categories')."`
+	OutputFlags `embed:""`
+	Category    int `arg:"" help:"Category ID (see 'olx categories')."`
 }
 
 func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -74,22 +112,35 @@ func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if err != nil {
 		return err
 	}
+	t, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if !t.human {
+		return writeJSONDoc(t.w, map[string]any{
+			"schema_version": domain.SchemaVersion,
+			"brands":         brands,
+			"meta":           meta,
+		}, true)
+	}
 	for _, brand := range brands {
-		fmt.Fprintf(out, "[%d] %s\n", brand.ID, brand.Name)
+		fmt.Fprintf(t.w, "[%d] %s\n", brand.ID, brand.Name)
 	}
 	switch {
 	case meta.ModelRequired:
-		fmt.Fprintf(out, "\nThis category requires a model — see 'olx models %d <brand>'.\n", c.Category)
+		fmt.Fprintf(t.w, "\nThis category requires a model — see 'olx models %d <brand>'.\n", c.Category)
 	case meta.HasModels:
-		fmt.Fprintf(out, "\nBrands in this category have models — see 'olx models %d <brand>'.\n", c.Category)
+		fmt.Fprintf(t.w, "\nBrands in this category have models — see 'olx models %d <brand>'.\n", c.Category)
 	}
 	return nil
 }
 
 // ModelsCmd lists the models of a brand within a category.
 type ModelsCmd struct {
-	Category int `arg:"" help:"Category ID (see 'olx categories')."`
-	Brand    int `arg:"" help:"Brand ID (see 'olx brands <category>')."`
+	OutputFlags `embed:""`
+	Category    int `arg:"" help:"Category ID (see 'olx categories')."`
+	Brand       int `arg:"" help:"Brand ID (see 'olx brands <category>')."`
 }
 
 func (c *ModelsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -97,8 +148,16 @@ func (c *ModelsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if err != nil {
 		return err
 	}
+	t, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if !t.human {
+		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "models": models}, true)
+	}
 	for _, model := range models {
-		printModel(out, model, 0)
+		printModel(t.w, model, 0)
 	}
 	return nil
 }

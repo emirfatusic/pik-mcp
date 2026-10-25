@@ -26,16 +26,16 @@ type ListingFilters struct {
 	MinPower     *int
 	MaxPower     *int
 
-	SellerType    string
-	MinPhotos     int
+	SellerType     string
+	MinPhotos      int
 	HasDescription bool
-	DescContains  []string
-	DescExcludes  []string
-	ExcludeTitle  []string
-	Require       []string
+	DescContains   []string
+	DescExcludes   []string
+	ExcludeTitle   []string
+	Require        []string
 
-	Near       *GeoPoint
-	RadiusKM   float64
+	Near         *GeoPoint
+	RadiusKM     float64
 	CreatedSince *time.Time
 	UpdatedSince *time.Time
 }
@@ -154,7 +154,7 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 			return false
 		}
 	}
-	haystack := NormaliseText(ad.Title + "\n" + desc)
+	haystack := NormaliseText(desc)
 	for _, s := range f.DescContains {
 		verified["desc_contains"] = true
 		if !strings.Contains(haystack, NormaliseText(s)) {
@@ -271,6 +271,11 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	if v, ok := attrs["registrovan-do"]; ok {
 		if s := stringFromAny(v); s != nil {
 			ad.RegisteredUntil = *s
+		}
+	}
+	if v, ok := attrs["registrovan"]; ok {
+		if b, ok := v.(bool); ok {
+			ad.Registered = &b
 		}
 	}
 	if d.User.Username != "" {

@@ -122,10 +122,11 @@ type SearchResult struct {
 
 // PageStats is the extended pagination metadata printed by --stats.
 type PageStats struct {
-	Total   int `json:"total"`
-	Pages   int `json:"pages"`
-	Fetched int `json:"fetched"`
-	PerPage int `json:"per_page,omitempty"`
+	Total       int `json:"total"`
+	Pages       int `json:"pages"`
+	CurrentPage int `json:"current_page,omitempty"`
+	Fetched     int `json:"fetched"`
+	PerPage     int `json:"per_page,omitempty"`
 }
 
 // FilterSource says where a filter was applied.

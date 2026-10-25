@@ -24,12 +24,12 @@ const baseURL = "https://olx.ba"
 // Client is an outbound adapter implementing port.OlxGateway over the
 // OLX.ba JSON API.
 type Client struct {
-	mu     sync.RWMutex
-	cfg    port.HTTPOptions
-	http   *http.Client
+	mu      sync.RWMutex
+	cfg     port.HTTPOptions
+	http    *http.Client
 	limiter *rate.Limiter
-	sem    chan struct{}
-	cache  *responseCache
+	sem     chan struct{}
+	cache   *responseCache
 }
 
 // Compile-time check that the adapter satisfies the outbound port.
@@ -299,6 +299,7 @@ func (c *Client) doGET(ctx context.Context, url string) ([]byte, int, time.Durat
 		return nil, 0, 0, fmt.Errorf("error fetching data from OLX: %w", err)
 	}
 	defer resp.Body.Close()
+	c.logf("GET %s -> %d", url, resp.StatusCode)
 
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 	switch {

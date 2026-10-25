@@ -23,15 +23,15 @@ type Medal struct {
 
 // User is the seller object of a listing detail.
 type User struct {
-	ID               int     `json:"id"`
-	Type             string  `json:"type"`
-	Username         string  `json:"username"`
-	Avatar           string  `json:"avatar"`
-	Medals           []Medal `json:"medals"`
-	DeliveryEnabled  bool    `json:"delivery_enabled"`
-	PhoneVerified    bool    `json:"phone_verified"`
-	AvgResponseTime  int     `json:"avg_response_time"`
-	Location         *City   `json:"location"`
+	ID              int     `json:"id"`
+	Type            string  `json:"type"`
+	Username        string  `json:"username"`
+	Avatar          string  `json:"avatar"`
+	Medals          []Medal `json:"medals"`
+	DeliveryEnabled bool    `json:"delivery_enabled"`
+	PhoneVerified   bool    `json:"phone_verified"`
+	AvgResponseTime int     `json:"avg_response_time"`
+	Location        *City   `json:"location"`
 }
 
 // Ref is an id/name/slug reference used for category, brand and model.
@@ -54,16 +54,16 @@ type ListingDetail struct {
 	Additional       Additional `json:"additional"`
 	User             User       `json:"user"`
 
-	ShowPrice               bool     `json:"show_price"`
-	Price                   float64  `json:"price"`
-	DisplayPrice            string   `json:"display_price"`
-	RegularPrice            *float64 `json:"regular_price"`
-	HasDiscount             bool     `json:"has_discount"`
-	HasListingDiscount      bool     `json:"has_listing_discount"`
-	ListingDiscountEndsAt   *string  `json:"listing_discount_ends_at"`
-	ListingDiscountPrice    *float64 `json:"listing_discount_price"`
-	HasEcommerceDiscount    bool     `json:"has_ecommerce_discount"`
-	PriceByAgreement        bool     `json:"price_by_agreement"`
+	ShowPrice             bool     `json:"show_price"`
+	Price                 float64  `json:"price"`
+	DisplayPrice          string   `json:"display_price"`
+	RegularPrice          *float64 `json:"regular_price"`
+	HasDiscount           bool     `json:"has_discount"`
+	HasListingDiscount    bool     `json:"has_listing_discount"`
+	ListingDiscountEndsAt *string  `json:"listing_discount_ends_at"`
+	ListingDiscountPrice  *float64 `json:"listing_discount_price"`
+	HasEcommerceDiscount  bool     `json:"has_ecommerce_discount"`
+	PriceByAgreement      bool     `json:"price_by_agreement"`
 
 	ListingType  string `json:"listing_type"`
 	Visible      bool   `json:"visible"`
@@ -74,17 +74,18 @@ type ListingDetail struct {
 	Shipping     string `json:"shipping"`
 	FreeDelivery bool   `json:"free_delivery"`
 
-	Attributes  []Attribute `json:"attributes"`
-	ModelID     int         `json:"model_id"`
-	CategoryID  int         `json:"category_id"`
-	Images      []string    `json:"images"`
-	Cities      []City      `json:"cities"`
-	Category    Ref         `json:"category"`
-	Brand       Ref         `json:"brand"`
-	Model       Ref         `json:"model"`
-	Date        int64       `json:"date"`
-	CreatedAt   int64       `json:"created_at"`
-	SkuNumber   string      `json:"sku_number"`
+	Attributes []Attribute `json:"attributes"`
+	ModelID    int         `json:"model_id"`
+	CategoryID int         `json:"category_id"`
+	Images     []string    `json:"images"`
+	Cities     []City      `json:"cities"`
+	Category   Ref         `json:"category"`
+	Brand      Ref         `json:"brand"`
+	Model      Ref         `json:"model"`
+	Date       int64       `json:"date"`
+	CreatedAt  int64       `json:"created_at"`
+	SkuNumber  string      `json:"sku_number"`
+	DistanceKM *float64    `json:"-"`
 }
 
 // URL returns the public article URL.

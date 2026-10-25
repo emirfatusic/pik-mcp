@@ -31,16 +31,16 @@ type OlxGateway interface {
 // HTTPOptions configure pacing, retries and the response cache of an adapter
 // that supports them.
 type HTTPOptions struct {
-	Timeout      time.Duration
-	RPS          float64
-	Concurrency  int
-	CacheDir     string
-	CacheTTL     time.Duration
-	NoCache      bool
-	Offline      bool
-	Verbose      bool
-	Log          io.Writer
-	MaxRetries   int
+	Timeout     time.Duration
+	RPS         float64
+	Concurrency int
+	CacheDir    string
+	CacheTTL    time.Duration
+	NoCache     bool
+	Offline     bool
+	Verbose     bool
+	Log         io.Writer
+	MaxRetries  int
 }
 
 // DefaultHTTPOptions returns the polite defaults from the feature request:

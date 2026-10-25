@@ -47,6 +47,13 @@ func TestAttributeSetFindTolerant(t *testing.T) {
 	if d, ok := set.Find("gorivo"); !ok || d.ID != 7 {
 		t.Errorf("Find(gorivo) = %+v, %v", d, ok)
 	}
+	// The documented AC1 spelling uses fuel for gorivo.
+	if d, ok := set.Find("fuel"); !ok || d.ID != 7 {
+		t.Errorf("Find(fuel) = %+v, %v", d, ok)
+	}
+	if d, ok := set.Find("km"); !ok || d.ID != 3 {
+		t.Errorf("Find(km) = %+v, %v", d, ok)
+	}
 	if _, ok := set.Find("nope"); ok {
 		t.Error("Find(nope) unexpectedly succeeded")
 	}

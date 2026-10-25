@@ -4,69 +4,850 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// SearchCmd searches listings on OLX.ba. Filters take OLX IDs — use the
-// categories/locations/cities/brands/models commands to look them up.
+// SearchCmd searches listings on OLX.ba. Filters accept IDs or human names
+// (cantons/cities/brands/models); validated attribute filters are echoed.
 type SearchCmd struct {
-	Keyword     string  `arg:"" optional:"" help:"Search keyword."`
-	Category    *int    `name:"category" short:"c" help:"Category ID."`
-	Brand       *int    `name:"brand" help:"Brand ID."`
-	Model       *int    `name:"model" help:"Model ID."`
-	PriceFrom   *int    `name:"price-from" help:"Minimum price in KM."`
-	PriceTo     *int    `name:"price-to" help:"Maximum price in KM."`
-	Canton      *int    `name:"canton" help:"Canton ID."`
-	City        *int    `name:"city" help:"City ID."`
-	Attr        string  `name:"attr" help:"Attribute filters, e.g. \"Boja:Crvena;Godiste:2010-2020\"."`
-	State       *string `name:"state" enum:"new,used" help:"Item condition."`
-	ListingType *string `name:"listing-type" enum:"sell,buy,rent" help:"Listing type."`
-	SortBy      *string `name:"sort-by" enum:"price,created_at,renewed_at" help:"Sort field (default: OLX relevance)."`
-	SortOrder   *string `name:"sort-order" enum:"asc,desc" help:"Sort direction (only with --sort-by)."`
-	PerPage     int     `name:"per-page" help:"Results per page (default 40, max 100)."`
-	Page        int     `name:"page" short:"p" default:"1" help:"Result page."`
+	OutputFlags `embed:""`
+	HTTPFlags   `embed:""`
+
+	Keyword     string   `arg:"" optional:"" help:"Search keyword."`
+	Category    *int     `name:"category" short:"c" help:"Category ID."`
+	Brand       []string `name:"brand" help:"Brand ID or name (repeatable/comma-separated; names need -c)."`
+	Model       []string `name:"model" help:"Model ID or name (repeatable/comma-separated; names need -c and --brand)."`
+	PriceFrom   *int     `name:"price-from" help:"Minimum price in KM."`
+	PriceTo     *int     `name:"price-to" help:"Maximum price in KM."`
+	Canton      []string `name:"canton" help:"Canton ID, name, 'all' (repeatable/comma-separated)."`
+	Cantons     string   `name:"cantons" help:"Comma-separated canton IDs/names (alias of repeated --canton)."`
+	City        []string `name:"city" help:"City ID or name (repeatable/comma-separated)."`
+	Near        string   `name:"near" help:"Centre for distance filtering: city name or lat,lon."`
+	Radius      float64  `name:"radius" default:"50" help:"Radius in km with --near (default 50)."`
+	Attr        []string `name:"attr" help:"Validated attribute filter CODE:VALUE (repeatable), e.g. gorivo:benzin."`
+	State       *string  `name:"state" help:"Item condition."`
+	ListingType *string  `name:"listing-type" help:"Listing type."`
+	SortBy      *string  `name:"sort-by" help:"Sort field: year,km,price,created,renewed,distance."`
+	SortOrder   *string  `name:"sort-order" help:"Sort direction."`
+	PerPage     int      `name:"per-page" help:"Results per page (default 40, max 100)."`
+	Page        int      `name:"page" short:"p" default:"1" help:"Result page."`
+
+	All      bool `name:"all" help:"Fetch every page until exhausted."`
+	MaxPages int  `name:"max-pages" help:"Stop after N pages (implies paging)."`
+	Limit    int  `name:"limit" help:"Keep at most N rows after filtering and sorting."`
+
+	Details     bool `name:"details" help:"Hydrate every row with its listing detail."`
+	Available   bool `name:"available" help:"Only available=true (the default)."`
+	IncludeSold bool `name:"include-sold" help:"Include sold/reserved listings, flagged."`
+	OnlySold    bool `name:"only-sold" help:"Only sold/reserved listings (QC/debug)."`
+
+	MinYear      *int   `name:"min-year" help:"Minimum year."`
+	MaxYear      *int   `name:"max-year" help:"Maximum year."`
+	MinKM        *int   `name:"min-km" help:"Minimum mileage."`
+	MaxKM        *int   `name:"max-km" help:"Maximum mileage."`
+	MinPower     *int   `name:"min-power" help:"Minimum power in kW."`
+	MaxPower     *int   `name:"max-power" help:"Maximum power in kW."`
+	Fuel         string `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, elektro (or a site value)."`
+	Transmission string `name:"transmission" help:"manual or automatic."`
+
+	SellerType     string   `name:"seller-type" help:"Shop or private seller."`
+	MinPhotos      int      `name:"min-photos" help:"Minimum number of photos."`
+	HasDescription bool     `name:"has-description" help:"Only listings with a description (implies --details)."`
+	DescContains   []string `name:"desc-contains" help:"Description must contain this text (repeatable; implies --details)."`
+	DescExcludes   []string `name:"desc-excludes" help:"Description must not contain this text (repeatable; implies --details)."`
+	ExcludeTitle   []string `name:"exclude-title" help:"Title must not contain this text (repeatable)."`
+	Require        []string `name:"require" help:"Require explicitly true equipment, e.g. abs,esp,ac (implies --details)."`
+	NewerThan      string   `name:"newer-than" help:"Only ads created within this age, e.g. 7d."`
+	UpdatedSince   string   `name:"updated-since" help:"Only ads updated since YYYY-MM-DD (implies --details)."`
+
+	Dedupe         bool `name:"dedupe" default:"true" negatable:"" help:"Group duplicate ads (use --no-dedupe to disable)."`
+	ShowDuplicates bool `name:"show-duplicates" help:"Show every duplicate, marked with duplicate_of."`
+
+	Facets        string `name:"facets" help:"Aggregate counts, e.g. brand,fuel,year."`
+	Count         bool   `name:"count" help:"Print only the result count."`
+	Currency      string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
+	BudgetEUR     int    `name:"budget-eur" help:"Maximum budget in EUR (applied as KM)."`
+	ShowDiscounts bool   `name:"show-discounts" help:"Add the old → new price and discount."`
+
+	Explain bool `name:"explain" help:"Print the resolved request and each filter's server/client source."`
+	Stats   bool `name:"stats" help:"Print machine-readable pagination metadata on stderr."`
+
+	NoLink   bool `name:"no-link" help:"Omit the link column."`
+	URLOnly  bool `name:"url" help:"Print only links."`
+	Open     bool `name:"open" help:"Open the first result in the default browser."`
+	CopyLink bool `name:"copy-link" help:"Copy the first result link to the clipboard."`
 }
 
 func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
-	q := domain.SearchQuery{
-		Keyword:    c.Keyword,
-		CategoryID: c.Category,
-		BrandID:    c.Brand,
-		ModelID:    c.Model,
-		PriceFrom:  c.PriceFrom,
-		PriceTo:    c.PriceTo,
-		CantonID:   c.Canton,
-		CityID:     c.City,
-		Attributes: c.Attr,
-		PerPage:    c.PerPage,
-		Page:       c.Page,
-	}
-	if c.State != nil {
-		q.State = *c.State
-	}
-	if c.ListingType != nil {
-		q.ListingType = *c.ListingType
-	}
-	if c.SortBy != nil {
-		q.SortBy = *c.SortBy
-	}
-	if c.SortOrder != nil {
-		q.SortOrder = *c.SortOrder
-	}
-
-	res, err := gateway.SearchAds(ctx, q)
+	port.Configure(gateway, c.HTTPFlags.options())
+	plan, err := c.buildPlan(ctx, gateway)
 	if err != nil {
 		return err
 	}
-	printAds(out, res, c.commandLine())
+	if err := validateSort(c); err != nil {
+		return err
+	}
+
+	cantonValues := append([]string{}, c.Canton...)
+	if c.Cantons != "" {
+		cantonValues = append(cantonValues, c.Cantons)
+	}
+	res := newResolver(ctx, gateway)
+	cantons, err := res.ResolveCantons(cantonValues)
+	if err != nil {
+		return err
+	}
+	cities, err := res.ResolveCities(c.City)
+	if err != nil {
+		return err
+	}
+	brands, err := res.ResolveBrands(c.Category, c.Brand)
+	if err != nil {
+		return err
+	}
+	models, err := res.ResolveModels(c.Category, brandIDsOr(brands, c.Brand), c.Model)
+	if err != nil {
+		return err
+	}
+	plan.q.CantonIDs = cantons
+	plan.q.CityIDs = cities
+	plan.q.BrandIDs = brands
+	plan.q.ModelIDs = models
+	if len(cantons) > 0 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "canton", Value: joinInts(cantons), Kind: "id", Source: domain.FilterServer, Applied: true})
+	}
+	if len(cities) > 0 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "city", Value: joinInts(cities), Kind: "id", Source: domain.FilterServer, Applied: true})
+	}
+	if len(brands) > 0 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "brand", Value: joinInts(brands), Kind: "id", Source: domain.FilterServer, Applied: true})
+	}
+	if len(models) > 0 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "model", Value: joinInts(models), Kind: "id", Source: domain.FilterServer, Applied: true})
+	}
+	if c.Near != "" {
+		near, err := res.ResolveNear(c.Near)
+		if err != nil {
+			return err
+		}
+		plan.filters.Near = near
+		plan.filters.RadiusKM = c.Radius
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: "near", Value: c.Near, Kind: "distance", Source: domain.FilterClient, Applied: true,
+		})
+	}
+
+	// Echo filters to stderr, as required: validated and never silent.
+	if len(plan.reports) > 0 {
+		fmt.Fprintf(os.Stderr, "filters: %s\n", formatReports(plan.reports))
+	}
+	if c.Explain {
+		printExplain(gateway, plan.q, plan.reports, c.HTTPFlags)
+	}
+
+	ads, stats, err := c.fetch(ctx, gateway, plan.q)
+	if err != nil {
+		return err
+	}
+	rawFetched := len(ads)
+	if len(ads) == 0 {
+		return c.render(out, nil, stats, nil, plan)
+	}
+
+	res.Enrich(ads)
+	res.EnrichBrands(c.Category, ads)
+
+	var details map[int]*domain.ListingDetail
+	if plan.needDetails {
+		details = hydrate(ctx, gateway, ads, c.HTTPFlags.Verbose)
+	}
+
+	fres := domain.ApplyFilters(ads, details, plan.filters)
+	ads = fres.Ads
+	stats.Fetched = rawFetched
+
+	if c.SortBy != nil {
+		order := ""
+		if c.SortOrder != nil {
+			order = *c.SortOrder
+		} else {
+			switch *c.SortBy {
+			case domain.SortByCreatedAt, domain.SortByRenewedAt:
+				order = domain.SortOrderDesc
+			default:
+				order = domain.SortOrderAsc
+			}
+		}
+		domain.SortAds(ads, *c.SortBy, order)
+	}
+
+	var dedupe domain.DedupeResult
+	if c.Dedupe {
+		dedupe = domain.Dedupe(ads, c.ShowDuplicates)
+		ads = dedupe.Ads
+		if dedupe.Groups > 0 {
+			plan.reports = append(plan.reports, domain.FilterReport{
+				Name: "dedupe", Value: fmt.Sprintf("%d groups", dedupe.Groups), Source: domain.FilterClient, Applied: true,
+			})
+		}
+	}
+
+	var facetResults []domain.Facet
+	if c.Facets != "" {
+		var fields []string
+		for _, f := range strings.Split(c.Facets, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				fields = append(fields, f)
+			}
+		}
+		facetResults = domain.Facets(ads, fields)
+	}
+
+	// Count is computed after filtering/dedupe but before --limit.
+	count := len(ads)
+	if c.Count {
+		if c.Limit > 0 && c.Limit < count {
+			count = c.Limit
+		}
+		if c.Stats {
+			printStats(stats)
+		}
+		return c.renderCount(out, count, stats, plan.reports, facetResults)
+	}
+	if c.Limit > 0 && len(ads) > c.Limit {
+		ads = ads[:c.Limit]
+	}
+
+	items := make([]domain.SearchItem, 0, len(ads))
+	for _, ad := range ads {
+		var detail *domain.ListingDetail
+		if c.Details {
+			detail = details[ad.ID]
+		}
+		items = append(items, domain.NewSearchItem(ad, detail))
+	}
+	if c.Stats {
+		printStats(stats)
+	}
+	return c.render(out, items, stats, facetResults, plan)
+}
+
+// searchPlan is everything resolved before the first request.
+type searchPlan struct {
+	q           domain.SearchQuery
+	filters     domain.ListingFilters
+	reports     []domain.FilterReport
+	needDetails bool
+}
+
+func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (searchPlan, error) {
+	plan := searchPlan{q: domain.SearchQuery{
+		Keyword:    c.Keyword,
+		CategoryID: c.Category,
+		PriceFrom:  c.PriceFrom,
+		PriceTo:    c.PriceTo,
+		PerPage:    c.PerPage,
+		Page:       c.Page,
+	}}
+	if c.Page <= 0 {
+		plan.q.Page = 1
+	}
+	if c.Limit < 0 {
+		return plan, fmt.Errorf("--limit must be zero or positive")
+	}
+	if c.MaxPages < 0 {
+		return plan, fmt.Errorf("--max-pages must be zero or positive")
+	}
+	if c.PerPage < 0 || c.PerPage > 100 {
+		return plan, fmt.Errorf("--per-page must be zero (server default) or 1-100")
+	}
+	if c.BudgetEUR < 0 {
+		return plan, fmt.Errorf("--budget-eur must be positive")
+	}
+	if c.Radius < 0 {
+		return plan, fmt.Errorf("--radius must be positive")
+	}
+	if c.Radius == 0 {
+		c.Radius = 50
+	}
+	if c.State != nil {
+		normalised := strings.ToLower(strings.TrimSpace(*c.State))
+		if normalised != "new" && normalised != "used" {
+			return plan, fmt.Errorf("--state must be new or used, got %q", *c.State)
+		}
+		c.State = &normalised
+		plan.q.State = normalised
+	}
+	if c.ListingType != nil {
+		normalised := strings.ToLower(strings.TrimSpace(*c.ListingType))
+		switch normalised {
+		case "sell", "buy", "rent":
+		default:
+			return plan, fmt.Errorf("--listing-type must be sell, buy or rent, got %q", *c.ListingType)
+		}
+		c.ListingType = &normalised
+		plan.q.ListingType = normalised
+	}
+	if c.SortBy != nil {
+		normalised := strings.ToLower(strings.TrimSpace(*c.SortBy))
+		switch normalised {
+		case "created":
+			normalised = domain.SortByCreatedAt
+		case "renewed":
+			normalised = domain.SortByRenewedAt
+		}
+		c.SortBy = &normalised
+	}
+	if c.SortBy != nil {
+		switch *c.SortBy {
+		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance:
+		default:
+			return plan, fmt.Errorf("--sort-by must be price, created_at, renewed_at, year, km or distance, got %q", *c.SortBy)
+		}
+	}
+	if c.SortOrder != nil {
+		normalised := strings.ToLower(strings.TrimSpace(*c.SortOrder))
+		if normalised != domain.SortOrderAsc && normalised != domain.SortOrderDesc {
+			return plan, fmt.Errorf("--sort-order must be asc or desc, got %q", *c.SortOrder)
+		}
+		c.SortOrder = &normalised
+	}
+	if c.SellerType != "" {
+		normalised := strings.ToLower(strings.TrimSpace(c.SellerType))
+		if normalised != "shop" && normalised != "private" {
+			return plan, fmt.Errorf("--seller-type must be shop or private, got %q", c.SellerType)
+		}
+		c.SellerType = normalised
+	}
+	if c.State != nil {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "state", Value: *c.State, Kind: "enum", Source: domain.FilterServer, Applied: true})
+	}
+	if c.ListingType != nil {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "listing_type", Value: *c.ListingType, Kind: "enum", Source: domain.FilterServer, Applied: true})
+	}
+	if c.Keyword != "" {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "q", Value: c.Keyword, Kind: "text", Source: domain.FilterServer, Applied: true})
+	}
+	if c.Category != nil {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(*c.Category), Kind: "id", Source: domain.FilterServer, Applied: true})
+	}
+	if c.PriceFrom != nil {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "price_from", Value: fmt.Sprint(*c.PriceFrom), Kind: "number", Source: domain.FilterServer, Applied: true})
+	}
+	if c.PriceTo != nil {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "price_to", Value: fmt.Sprint(*c.PriceTo), Kind: "number", Source: domain.FilterServer, Applied: true})
+	}
+	if c.SortBy != nil {
+		plan.q.SortBy = *c.SortBy
+		order := ""
+		if c.SortOrder != nil {
+			order = *c.SortOrder
+		} else {
+			switch *c.SortBy {
+			case domain.SortByCreatedAt, domain.SortByRenewedAt:
+				order = domain.SortOrderDesc
+			default:
+				order = domain.SortOrderAsc
+			}
+		}
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: "sort", Value: *c.SortBy + " " + order, Kind: "sort", Source: domain.FilterSort, Applied: true,
+		})
+	}
+	if c.SortOrder != nil {
+		plan.q.SortOrder = *c.SortOrder
+	}
+
+	if c.IncludeSold && c.OnlySold {
+		return plan, fmt.Errorf("--include-sold and --only-sold are mutually exclusive")
+	}
+	switch {
+	case c.OnlySold:
+		plan.filters.Availability = domain.AvailabilitySold
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "availability", Value: "sold/reserved", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	case c.IncludeSold:
+		plan.filters.Availability = domain.AvailabilityAll
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "availability", Value: "all", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	default:
+		plan.filters.Availability = domain.AvailabilityAvailable
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "availability", Value: "available", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	}
+
+	// Budget sugar: convert EUR to KM at the fixed rate.
+	if c.BudgetEUR > 0 {
+		km := domain.RoundKM(domain.EURToKM(float64(c.BudgetEUR)))
+		if c.PriceTo == nil || *c.PriceTo <= 0 || km < *c.PriceTo {
+			v := km
+			plan.q.PriceTo = &v
+		}
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: "budget_eur", Value: fmt.Sprintf("%d EUR = %d KM", c.BudgetEUR, km), Kind: "price", Source: domain.FilterServer, Applied: true,
+		})
+	}
+
+	plan.filters.Fuel = c.Fuel
+	plan.filters.Transmission = c.Transmission
+	plan.filters.MinYear, plan.filters.MaxYear = c.MinYear, c.MaxYear
+	plan.filters.MinKM, plan.filters.MaxKM = c.MinKM, c.MaxKM
+	plan.filters.MinPower, plan.filters.MaxPower = c.MinPower, c.MaxPower
+	plan.filters.SellerType = c.SellerType
+	plan.filters.MinPhotos = c.MinPhotos
+	plan.filters.HasDescription = c.HasDescription
+	plan.filters.DescContains = c.DescContains
+	plan.filters.DescExcludes = c.DescExcludes
+	plan.filters.ExcludeTitle = c.ExcludeTitle
+	plan.filters.Require = splitList(c.Require)
+
+	if c.HasDescription || len(c.DescContains) > 0 || len(c.DescExcludes) > 0 || len(plan.filters.Require) > 0 || c.UpdatedSince != "" {
+		plan.needDetails = true
+	}
+	if c.Details {
+		plan.needDetails = true
+	}
+	if c.NewerThan != "" {
+		age, err := domain.ParseAgeDuration(c.NewerThan)
+		if err != nil {
+			return plan, fmt.Errorf("--newer-than: %w", err)
+		}
+		t := time.Now().Add(-age)
+		plan.filters.CreatedSince = &t
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "newer_than", Value: c.NewerThan, Kind: "date", Source: domain.FilterClient, Applied: true})
+	}
+	if c.UpdatedSince != "" {
+		t, err := time.Parse("2006-01-02", c.UpdatedSince)
+		if err != nil {
+			return plan, fmt.Errorf("--updated-since: expected YYYY-MM-DD: %w", err)
+		}
+		plan.filters.UpdatedSince = &t
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "updated_since", Value: c.UpdatedSince, Kind: "date", Source: domain.FilterClient, Applied: true})
+	}
+
+	// Resolve category attributes for validated / derived server filters.
+	needAttrs := len(c.Attr) > 0 || c.Fuel != "" || c.Transmission != "" ||
+		c.MinYear != nil || c.MaxYear != nil || c.MinKM != nil || c.MaxKM != nil ||
+		c.MinPower != nil || c.MaxPower != nil
+	var set domain.AttributeSet
+	haveSet := false
+	if needAttrs {
+		if c.Category == nil {
+			if len(c.Attr) > 0 {
+				return plan, fmt.Errorf("--attr requires --category (-c) so the attribute codes can be validated")
+			}
+			// Derived filters fall back to the client; power/transmission need details.
+			if c.Transmission != "" || c.MinPower != nil || c.MaxPower != nil {
+				plan.needDetails = true
+			}
+		} else {
+			attrs, err := gateway.CategoryAttributes(ctx, *c.Category)
+			if err != nil {
+				if len(c.Attr) > 0 {
+					return plan, fmt.Errorf("loading attributes of category %d: %w", *c.Category, err)
+				}
+				fmt.Fprintf(os.Stderr, "warning: could not load attributes (%v); filtering derived fields on the client\n", err)
+				plan.needDetails = true
+			} else {
+				set = domain.AttributeSetFor(*c.Category, attrs)
+				haveSet = true
+			}
+		}
+	}
+
+	addServer := func(spec string) error {
+		if !haveSet {
+			return nil
+		}
+		f, err := domain.ResolveAttributeSpec(set, spec)
+		if err != nil {
+			return err
+		}
+		plan.q.ServerAttributes = append(plan.q.ServerAttributes, f)
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
+			Source: domain.FilterServer, Applied: true,
+		})
+		return nil
+	}
+	clientOnly := func(name, value, kind string, note string) {
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: name, Value: value, Kind: kind, Source: domain.FilterClient, Applied: true, Note: note,
+		})
+	}
+
+	for _, spec := range c.Attr {
+		if err := addServer(spec); err != nil {
+			return plan, err
+		}
+	}
+	if c.Fuel != "" {
+		fuel := canonicalFuel(c.Fuel)
+		if haveSet {
+			if err := addServer("gorivo:" + fuel); err != nil {
+				return plan, err
+			}
+		} else {
+			clientOnly("fuel", fuel, "enum", "no category attributes available")
+		}
+	}
+	if c.Transmission != "" {
+		gear := canonicalTransmission(c.Transmission)
+		if haveSet {
+			if err := addServer("transmisija:" + gear); err != nil {
+				return plan, err
+			}
+		} else {
+			clientOnly("transmission", gear, "enum", "client-side over hydrated details")
+		}
+	}
+	addRange := func(code string, min, max *int) error {
+		if min == nil && max == nil {
+			return nil
+		}
+		from, to := "", ""
+		if min != nil {
+			from = fmt.Sprint(*min)
+		}
+		if max != nil {
+			to = fmt.Sprint(*max)
+		}
+		spec := fmt.Sprintf("%s:%s-%s", code, from, to)
+		if haveSet {
+			return addServer(spec)
+		}
+		clientOnly(code, strings.Trim(spec[strings.Index(spec, ":")+1:], "-"), "number", "no category attributes available")
+		return nil
+	}
+	if err := addRange("godiste", c.MinYear, c.MaxYear); err != nil {
+		return plan, err
+	}
+	if err := addRange("kilometra-a", c.MinKM, c.MaxKM); err != nil {
+		return plan, err
+	}
+	if err := addRange("kilovata-kw", c.MinPower, c.MaxPower); err != nil {
+		return plan, err
+	}
+
+	// Client filter reports for things the API cannot do.
+	if c.Near != "" {
+		// added by Run once the point resolves
+	}
+	if c.SellerType != "" {
+		clientOnly("seller_type", c.SellerType, "enum", "")
+	}
+	if c.MinPhotos > 0 {
+		clientOnly("min_photos", fmt.Sprint(c.MinPhotos), "number", "")
+	}
+	if c.HasDescription {
+		clientOnly("has_description", "true", "bool", "")
+	}
+	for _, s := range c.DescContains {
+		clientOnly("desc_contains", s, "text", "")
+	}
+	for _, s := range c.DescExcludes {
+		clientOnly("desc_excludes", s, "text", "")
+	}
+	for _, s := range c.ExcludeTitle {
+		clientOnly("exclude_title", s, "text", "")
+	}
+	for _, s := range plan.filters.Require {
+		clientOnly("require", s, "equipment", "")
+	}
+
+	return plan, nil
+}
+
+func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain.SearchQuery) ([]domain.Ad, domain.PageStats, error) {
+	all := c.All || c.MaxPages > 0 || c.Limit > 0 || c.Facets != "" || c.Count
+	page := q.Page
+	if page <= 0 {
+		page = 1
+	}
+	start := page
+	var ads []domain.Ad
+	stats := domain.PageStats{CurrentPage: start, PerPage: q.PerPage}
+	pages := 0
+	for {
+		q.Page = page
+		res, err := gateway.SearchAds(ctx, q)
+		if err != nil {
+			return nil, stats, err
+		}
+		ads = append(ads, res.Ads...)
+		pages++
+		if pages == 1 {
+			stats.Total = res.Meta.Total
+			stats.Pages = res.Meta.LastPage
+			stats.PerPage = res.Meta.PerPage
+			if stats.PerPage == 0 {
+				stats.PerPage = q.PerPage
+			}
+		}
+		if all {
+			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, max(res.Meta.LastPage, page), len(ads), strings.Repeat(" ", 8))
+		}
+		if !all {
+			break
+		}
+		if c.MaxPages > 0 && pages >= c.MaxPages {
+			break
+		}
+		if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage {
+			break
+		}
+		if len(res.Ads) == 0 {
+			break
+		}
+		page++
+	}
+	if all {
+		fmt.Fprintln(os.Stderr)
+	}
+	stats.Fetched = len(ads)
+	return ads, stats, nil
+}
+
+func (c *SearchCmd) render(out io.Writer, items []domain.SearchItem, stats domain.PageStats, facets []domain.Facet, plan searchPlan) error {
+	target, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+
+	opts := renderOptions{
+		Currency:     c.Currency,
+		IncludeSold:  c.IncludeSold || c.OnlySold,
+		ShowDiscount: c.ShowDiscounts,
+		Wide:         c.Wide || c.NoTrunc,
+		NoLink:       c.NoLink,
+		URLOnly:      c.URLOnly,
+	}
+
+	switch {
+	case target.human:
+		printAds(target.w, items, stats, c.commandLine(), opts, target.fields, c.NoLink)
+		if len(facets) > 0 {
+			printFacets(target.w, facets)
+		}
+	case target.format == "csv" || target.format == "tsv":
+		if err := writeSearchCSV(target, items, opts); err != nil {
+			return err
+		}
+		if len(facets) > 0 {
+			// Keep machine exports valid: facets go to stderr, not into CSV rows.
+			printFacets(os.Stderr, facets)
+		}
+	default:
+		if err := writeSearchDocument(target, items, stats, plan.reports, facets); err != nil {
+			return err
+		}
+	}
+	if len(items) > 0 && (c.Open || c.CopyLink) {
+		link := items[0].URL
+		if c.CopyLink {
+			if err := copyText(link); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not copy link: %v\n", err)
+			} else {
+				fmt.Fprintf(os.Stderr, "copied %s\n", link)
+			}
+		}
+		if c.Open {
+			if err := openURL(link); err != nil {
+				return fmt.Errorf("opening %s: %w", link, err)
+			}
+		}
+	}
 	return nil
 }
 
-// commandLine reconstructs the current invocation (without -p) so the
-// pagination hints can show copy-pasteable commands.
+func (c *SearchCmd) renderCount(out io.Writer, count int, stats domain.PageStats, reports []domain.FilterReport, facets []domain.Facet) error {
+	if c.JSON || c.JSONL || (c.Format != "" && c.Format != "txt") || (c.Out != "" && inferFormat(c.OutputFlags) != "txt") {
+		target := outputTarget{w: out, format: inferFormat(c.OutputFlags)}
+		if c.Out != "" {
+			t, err := openOutput(c.OutputFlags, out)
+			if err != nil {
+				return err
+			}
+			defer t.close()
+			target = t
+		}
+		return writeJSONDoc(target.w, map[string]any{
+			"schema_version": domain.SchemaVersion,
+			"count":          count,
+			"meta":           stats,
+			"filters":        reports,
+			"facets":         facets,
+		}, true)
+	}
+	fmt.Fprintln(out, count)
+	return nil
+}
+
+func validateSort(c *SearchCmd) error {
+	if c.SortBy != nil && *c.SortBy == domain.SortByDistance && c.Near == "" {
+		return fmt.Errorf("--sort-by distance requires --near")
+	}
+	return nil
+}
+
+func printExplain(gateway port.OlxGateway, q domain.SearchQuery, reports []domain.FilterReport, httpFlags HTTPFlags) {
+	if url, ok := port.ExplainSearch(gateway, q); ok {
+		fmt.Fprintf(os.Stderr, "GET %s\n", url)
+	}
+	cache := "ttl " + httpFlags.CacheTTL
+	switch {
+	case httpFlags.NoCache:
+		cache = "disabled (--no-cache)"
+	case httpFlags.Offline:
+		cache = "offline (cache only)"
+	}
+	concurrency := httpFlags.Concurrency
+	if concurrency > maxConcurrency {
+		concurrency = maxConcurrency
+	}
+	fmt.Fprintf(os.Stderr, "rate: %g rps, concurrency %d, timeout %s, cache: %s\n",
+		httpFlags.RPS, concurrency, httpFlags.Timeout, cache)
+	for _, r := range reports {
+		note := ""
+		if r.Note != "" {
+			note = " — " + r.Note
+		}
+		fmt.Fprintf(os.Stderr, "  %-16s %-24s %s%s\n", r.Name+"="+r.Value, "("+r.Kind+")", r.Source, note)
+	}
+}
+
+func printStats(stats domain.PageStats) {
+	fmt.Fprintf(os.Stderr, "stats: {\"total\":%d,\"pages\":%d,\"fetched\":%d,\"per_page\":%d}\n",
+		stats.Total, stats.Pages, stats.Fetched, stats.PerPage)
+}
+
+func printFacets(w io.Writer, facets []domain.Facet) {
+	fmt.Fprintln(w)
+	for _, f := range facets {
+		fmt.Fprintf(w, "%s:\n", f.Name)
+		for _, v := range f.Values {
+			fmt.Fprintf(w, "  %-24s %d\n", v.Value, v.Count)
+		}
+	}
+}
+
+func formatReports(reports []domain.FilterReport) string {
+	var parts []string
+	for _, r := range reports {
+		if r.Source == domain.FilterSort {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s (%s, %s)", r.Name, r.Value, r.Kind, r.Source))
+	}
+	return strings.Join(parts, " ")
+}
+
+// hydrate fetches details for every ad. Failures are per-item: the run
+// continues and the item simply has no detail section.
+func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool) map[int]*domain.ListingDetail {
+	out := make(map[int]*domain.ListingDetail, len(ads))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var done atomic.Int64
+	total := len(ads)
+	showProgress := total > 20
+	for _, ad := range ads {
+		ad := ad
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d, err := gateway.Listing(ctx, ad.ID)
+			mu.Lock()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "\nwarning: listing %d: %v\n", ad.ID, err)
+			} else {
+				out[ad.ID] = &d
+			}
+			mu.Unlock()
+			n := done.Add(1)
+			if showProgress && (n%20 == 0 || int(n) == total) {
+				fmt.Fprintf(os.Stderr, "\rdetails: %d/%d", n, total)
+			}
+		}()
+	}
+	wg.Wait()
+	if showProgress {
+		fmt.Fprintln(os.Stderr)
+	}
+	_ = verbose
+	return out
+}
+
+func canonicalFuel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "petrol", "gasoline", "benzin":
+		return "Benzin"
+	case "diesel", "dizel":
+		return "Dizel"
+	case "gas", "lpg", "plin":
+		return "Plin"
+	case "hybrid", "hibrid":
+		return "Hibrid"
+	case "electric", "elektro", "ev":
+		return "Elektro"
+	}
+	return s
+}
+
+func canonicalTransmission(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "manual", "manuelni", "manuel":
+		return "Manuelni"
+	case "automatic", "automatik", "auto":
+		return "Automatik"
+	}
+	return s
+}
+
+func joinInts(ids []int) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprint(id)
+	}
+	return strings.Join(parts, ",")
+}
+
+func splitList(values []string) []string {
+	var out []string
+	for _, v := range values {
+		for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func brandIDsOr(ids []int, values []string) []int {
+	if len(ids) > 0 {
+		return ids
+	}
+	var out []int
+	for _, v := range values {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				var id int
+				if _, err := fmt.Sscanf(p, "%d", &id); err == nil {
+					out = append(out, id)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// commandLine reconstructs the invocation for pagination hints.
 func (c *SearchCmd) commandLine() string {
 	var b strings.Builder
 	b.WriteString("olx search")
@@ -81,26 +862,20 @@ func (c *SearchCmd) commandLine() string {
 	if c.Category != nil {
 		fmt.Fprintf(&b, " -c %d", *c.Category)
 	}
-	if c.Brand != nil {
-		fmt.Fprintf(&b, " --brand %d", *c.Brand)
-	}
-	if c.Model != nil {
-		fmt.Fprintf(&b, " --model %d", *c.Model)
-	}
 	if c.PriceFrom != nil {
 		fmt.Fprintf(&b, " --price-from %d", *c.PriceFrom)
 	}
 	if c.PriceTo != nil {
 		fmt.Fprintf(&b, " --price-to %d", *c.PriceTo)
 	}
-	if c.Canton != nil {
-		fmt.Fprintf(&b, " --canton %d", *c.Canton)
+	for _, v := range c.Canton {
+		fmt.Fprintf(&b, " --canton %s", v)
 	}
-	if c.City != nil {
-		fmt.Fprintf(&b, " --city %d", *c.City)
+	for _, v := range c.City {
+		fmt.Fprintf(&b, " --city %s", v)
 	}
-	if c.Attr != "" {
-		fmt.Fprintf(&b, " --attr %q", c.Attr)
+	for _, v := range c.Attr {
+		fmt.Fprintf(&b, " --attr %q", v)
 	}
 	if c.State != nil {
 		fmt.Fprintf(&b, " --state %s", *c.State)
@@ -110,9 +885,6 @@ func (c *SearchCmd) commandLine() string {
 	}
 	if c.SortBy != nil {
 		fmt.Fprintf(&b, " --sort-by %s", *c.SortBy)
-	}
-	if c.SortOrder != nil {
-		fmt.Fprintf(&b, " --sort-order %s", *c.SortOrder)
 	}
 	if c.PerPage != 0 {
 		fmt.Fprintf(&b, " --per-page %d", c.PerPage)

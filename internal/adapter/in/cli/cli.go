@@ -37,7 +37,8 @@ type CLI struct {
 // commands is the set of known subcommand names, used to detect when the
 // first argument is a search keyword instead.
 var commands = map[string]bool{
-	"search": true, "categories": true, "locations": true,
+	"search": true, "help": true,
+	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "mcp": true, "tui": true,
 }
 
@@ -51,6 +52,30 @@ func defaultToSearch(args []string) []string {
 		return args
 	}
 	return append([]string{args[0], "search"}, args[1:]...)
+}
+
+// normalizeArgs keeps the documented spellings working with kong's bool
+// parser: --dedupe=off / --dedupe=on become --no-dedupe / --dedupe.
+func normalizeArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		// `watch add --search "-c 18 ..."` would otherwise look like flags.
+		if a == "--search" && i+1 < len(args) && strings.HasPrefix(args[i+1], "-") {
+			out = append(out, "--search="+args[i+1])
+			i++
+			continue
+		}
+		switch strings.ToLower(a) {
+		case "--dedupe=off", "--dedupe=false", "--dedupe=no", "--dedupe=0":
+			out = append(out, "--no-dedupe")
+		case "--dedupe=on", "--dedupe=true", "--dedupe=yes", "--dedupe=1":
+			out = append(out, "--dedupe")
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // Run parses args and executes the matched command. Returns process exit code.
@@ -77,7 +102,7 @@ func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Wri
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
-	kctx, err := parser.Parse(defaultToSearch(args)[1:])
+	kctx, err := parser.Parse(normalizeArgs(defaultToSearch(args))[1:])
 	parser.FatalIfErrorf(err)
 	if err := kctx.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

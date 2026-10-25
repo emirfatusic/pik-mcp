@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -10,37 +11,119 @@ import (
 
 const maxNameWidth = 60
 
-// printAds renders one page of search results as a table, followed by
-// pagination hints. cmdLine is the current invocation without -p, used
-// to build copy-pasteable next/prev commands.
-func printAds(w io.Writer, res domain.SearchResult, cmdLine string) {
-	if len(res.Ads) == 0 {
+// defaultSearchFields is the decision-grade default table.
+var defaultSearchFields = []string{
+	"id", "title", "year", "km", "fuel", "engine_cc", "power_kw",
+	"price", "city", "distance_km", "registered_until", "available",
+	"seller", "created_at",
+}
+
+var fieldHeaders = map[string]string{
+	"id": "ID", "title": "TITLE", "year": "YEAR", "km": "KM", "fuel": "FUEL",
+	"engine_cc": "CC", "power_kw": "KW", "transmission": "GEAR", "price": "PRICE",
+	"city": "CITY", "canton": "CANTON", "distance_km": "DIST",
+	"registered_until": "REG", "available": "AVAIL", "status": "STATUS",
+	"seller": "SELLER", "created_at": "DATE", "updated_at": "UPDATED",
+	"url": "LINK", "state": "STATE", "photo_count": "PHOTOS",
+	"brand": "BRAND", "model": "MODEL", "body": "BODY", "doors": "DOORS",
+	"listing_type": "TYPE", "duplicate_of": "DUP", "discount": "DISCOUNT",
+	"price_eur": "PRICE EUR",
+}
+
+// printAds renders search results as a table, followed by pagination hints.
+func printAds(w io.Writer, items []domain.SearchItem, stats domain.PageStats, cmdLine string, opts renderOptions, fields []string, noLink bool) {
+	if len(items) == 0 {
 		fmt.Fprintln(w, "no results")
 		return
 	}
 
+	if opts.URLOnly {
+		for _, item := range items {
+			fmt.Fprintln(w, item.URL)
+		}
+		return
+	}
+
+	if len(fields) == 0 {
+		fields = append([]string{}, defaultSearchFields...)
+		usingDefault := true
+		if opts.IncludeSold {
+			fields = append(fields[:12], append([]string{"status"}, fields[12:]...)...)
+		}
+		if opts.ShowDiscount {
+			fields = append(fields, "discount")
+		}
+		if !noLink && usingDefault {
+			fields = append(fields, "url")
+		}
+	}
+	if noLink {
+		fields = removeField(fields, "url")
+	}
+
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSTATE\tPRICE\tLINK")
-	for _, ad := range res.Ads {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", truncate(ad.Title, maxNameWidth), ad.State, ad.DisplayPrice, ad.URL())
+	headers := make([]string, len(fields))
+	for i, f := range fields {
+		headers[i] = fieldHeaders[f]
+		if headers[i] == "" {
+			headers[i] = strings.ToUpper(f)
+		}
+	}
+	fmt.Fprintln(tw, strings.Join(headers, "\t"))
+	for _, item := range items {
+		row := make([]string, len(fields))
+		for i, f := range fields {
+			row[i] = tableField(item, f, opts)
+			if !opts.Wide && f == "title" {
+				row[i] = truncate(row[i], maxNameWidth)
+			}
+		}
+		fmt.Fprintln(tw, strings.Join(row, "\t"))
 	}
 	tw.Flush()
 
-	meta := res.Meta
-	fmt.Fprintf(w, "\npage %d/%d — %d results\n", meta.CurrentPage, meta.LastPage, meta.Total)
-	if meta.CurrentPage < meta.LastPage {
-		fmt.Fprintf(w, "next page: %s -p %d\n", cmdLine, meta.CurrentPage+1)
+	printPagination(w, stats, cmdLine)
+}
+
+func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
+	if stats.Pages > 0 {
+		fmt.Fprintf(w, "\npage %d/%d — %d results", stats.CurrentPage, stats.Pages, stats.Total)
+		if stats.Fetched > 0 && stats.Fetched != stats.Total {
+			fmt.Fprintf(w, " (%d fetched)", stats.Fetched)
+		}
+		fmt.Fprintln(w)
 	}
-	if meta.CurrentPage > 1 {
-		fmt.Fprintf(w, "prev page: %s -p %d\n", cmdLine, meta.CurrentPage-1)
+	if stats.Pages > 0 && stats.CurrentPage < stats.Pages {
+		fmt.Fprintf(w, "next page: %s -p %d\n", cmdLine, stats.CurrentPage+1)
 	}
+	if stats.CurrentPage > 1 {
+		fmt.Fprintf(w, "prev page: %s -p %d\n", cmdLine, stats.CurrentPage-1)
+	}
+}
+
+func removeField(fields []string, drop string) []string {
+	out := fields[:0]
+	for _, f := range fields {
+		if normaliseField(f) != drop {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func containsField(fields []string, want string) bool {
+	for _, f := range fields {
+		if normaliseField(f) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	// Cut on rune boundary, not byte boundary.
 	r := []rune(s)
 	if len(r) <= max {
 		return s

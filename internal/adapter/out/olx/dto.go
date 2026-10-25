@@ -32,7 +32,7 @@ type cityListResponse struct {
 }
 
 type brandListResponse struct {
-	Data []domain.Brand    `json:"data"`
+	Data []domain.Brand   `json:"data"`
 	Meta domain.BrandMeta `json:"meta"`
 }
 

@@ -1,0 +1,445 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+)
+
+// resolver turns human names (canton, city, brand, model) into the numeric
+// IDs the API wants, and enriches cards with city/canton/coordinates.
+type resolver struct {
+	ctx     context.Context
+	gateway port.OlxGateway
+
+	countries []domain.Country
+	loaded    bool
+
+	citiesByCanton map[int][]domain.City
+	allCities      []domain.City
+	citiesLoaded   map[int]bool
+
+	brands map[int]map[int]domain.Brand // category -> brand id -> brand
+}
+
+func newResolver(ctx context.Context, gateway port.OlxGateway) *resolver {
+	return &resolver{
+		ctx:            ctx,
+		gateway:        gateway,
+		citiesByCanton: map[int][]domain.City{},
+		citiesLoaded:   map[int]bool{},
+		brands:         map[int]map[int]domain.Brand{},
+	}
+}
+
+func (r *resolver) loadLocations() error {
+	if r.loaded {
+		return nil
+	}
+	countries, err := r.gateway.Locations(r.ctx)
+	if err != nil {
+		return fmt.Errorf("loading locations: %w", err)
+	}
+	r.countries = countries
+	r.loaded = true
+	return nil
+}
+
+func (r *resolver) loadAllCities() error {
+	if err := r.loadLocations(); err != nil {
+		return err
+	}
+	for _, country := range r.countries {
+		for _, canton := range country.Cantons {
+			if err := r.loadCantonCities(canton.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *resolver) loadCantonCities(cantonID int) error {
+	if r.citiesLoaded[cantonID] {
+		return nil
+	}
+	cities, err := r.gateway.Cities(r.ctx, cantonID)
+	if err != nil {
+		return fmt.Errorf("loading cities of canton %d: %w", cantonID, err)
+	}
+	for i := range cities {
+		if cities[i].CantonID == 0 {
+			cities[i].CantonID = cantonID
+		}
+	}
+	r.citiesByCanton[cantonID] = cities
+	r.allCities = append(r.allCities, cities...)
+	r.citiesLoaded[cantonID] = true
+	return nil
+}
+
+// ResolveCantons resolves names/IDs. "all" means no filter (empty result).
+func (r *resolver) ResolveCantons(values []string) ([]int, error) {
+	var raw []string
+	for _, v := range values {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				raw = append(raw, p)
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	for _, p := range raw {
+		if strings.EqualFold(p, "all") {
+			return nil, nil
+		}
+	}
+	if err := r.loadLocations(); err != nil {
+		return nil, err
+	}
+	var out []int
+	var unknown []string
+	for _, p := range raw {
+		if id, err := strconv.Atoi(p); err == nil {
+			out = append(out, id)
+			continue
+		}
+		matches := r.matchCantons(p)
+		if len(matches) == 0 {
+			unknown = append(unknown, p)
+			continue
+		}
+		out = append(out, matches[0].ID)
+	}
+	if len(unknown) > 0 {
+		var names []string
+		for _, c := range r.cantons() {
+			names = append(names, fmt.Sprintf("%d %s", c.ID, c.Name))
+		}
+		return nil, fmt.Errorf("unknown canton %q (try: %s)", strings.Join(unknown, ", "), strings.Join(names, ", "))
+	}
+	return dedupeInts(out), nil
+}
+
+// ResolveCities resolves city names/IDs.
+func (r *resolver) ResolveCities(values []string) ([]int, error) {
+	var raw []string
+	for _, v := range values {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				raw = append(raw, p)
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out []int
+	var unknown []string
+	var direct []string
+	for _, p := range raw {
+		if id, err := strconv.Atoi(p); err == nil {
+			out = append(out, id)
+			continue
+		}
+		direct = append(direct, p)
+	}
+	if len(direct) > 0 {
+		if err := r.loadAllCities(); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range direct {
+		matches := r.matchCities(p)
+		switch len(matches) {
+		case 0:
+			unknown = append(unknown, p)
+		case 1:
+			out = append(out, matches[0].ID)
+		default:
+			var labels []string
+			for _, c := range matches {
+				labels = append(labels, fmt.Sprintf("%s (%d, canton %d)", c.Name, c.ID, c.CantonID))
+			}
+			return nil, fmt.Errorf("city %q is ambiguous: %s", p, strings.Join(labels, "; "))
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("unknown city %q", strings.Join(unknown, ", "))
+	}
+	return dedupeInts(out), nil
+}
+
+// ResolveNear turns a city name or "lat,lon" into a point.
+func (r *resolver) ResolveNear(value string) (*domain.GeoPoint, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if strings.Contains(value, ",") {
+		parts := strings.SplitN(value, ",", 2)
+		lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		lon, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("invalid --near %q: expected CITY or lat,lon", value)
+		}
+		return &domain.GeoPoint{Lat: lat, Lon: lon, Name: value}, nil
+	}
+	if err := r.loadAllCities(); err != nil {
+		return nil, err
+	}
+	matches := r.matchCities(value)
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("unknown --near city %q", value)
+	}
+	city := matches[0]
+	lat, lon, ok := city.Location.Float()
+	if !ok {
+		return nil, fmt.Errorf("city %q has no coordinates", city.Name)
+	}
+	return &domain.GeoPoint{Lat: lat, Lon: lon, Name: city.Name}, nil
+}
+
+// Enrich fills city name/canton/coordinates on ads by city id.
+func (r *resolver) Enrich(ads []domain.Ad) {
+	if err := r.loadAllCities(); err != nil {
+		return
+	}
+	for i := range ads {
+		if ads[i].CityID == 0 {
+			continue
+		}
+		city, ok := r.cityByID(ads[i].CityID)
+		if !ok {
+			continue
+		}
+		ads[i].CityName = city.Name
+		ads[i].CantonID = city.CantonID
+		ads[i].CantonName = r.cantonName(city.CantonID)
+		if lat, lon, ok := city.Location.Float(); ok {
+			ads[i].CityLat, ads[i].CityLon = lat, lon
+		}
+	}
+}
+
+// ResolveBrands resolves --brand values; names require a category.
+func (r *resolver) ResolveBrands(categoryID *int, values []string) ([]int, error) {
+	var raw []string
+	for _, v := range values {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				raw = append(raw, p)
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out []int
+	var names []string
+	for _, p := range raw {
+		if id, err := strconv.Atoi(p); err == nil {
+			out = append(out, id)
+		} else {
+			names = append(names, p)
+		}
+	}
+	if len(names) == 0 {
+		return dedupeInts(out), nil
+	}
+	if categoryID == nil {
+		return nil, fmt.Errorf("--brand by name requires --category (-c)")
+	}
+	brands, err := r.brandsOf(*categoryID)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		want := domain.NormaliseText(name)
+		found := 0
+		for id, b := range brands {
+			if domain.NormaliseText(b.Name) == want || strings.Contains(domain.NormaliseText(b.Name), want) {
+				out = append(out, id)
+				found++
+			}
+		}
+		if found == 0 {
+			return nil, fmt.Errorf("unknown brand %q in category %d", name, *categoryID)
+		}
+	}
+	return dedupeInts(out), nil
+}
+
+// ResolveModels resolves --model values; names require category and brand.
+func (r *resolver) ResolveModels(categoryID *int, brandIDs []int, values []string) ([]int, error) {
+	var raw []string
+	for _, v := range values {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				raw = append(raw, p)
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out []int
+	var names []string
+	for _, p := range raw {
+		if id, err := strconv.Atoi(p); err == nil {
+			out = append(out, id)
+		} else {
+			names = append(names, p)
+		}
+	}
+	if len(names) == 0 {
+		return dedupeInts(out), nil
+	}
+	if categoryID == nil || len(brandIDs) == 0 {
+		return nil, fmt.Errorf("--model by name requires --category and --brand")
+	}
+	for _, brandID := range brandIDs {
+		models, err := r.gateway.Models(r.ctx, *categoryID, brandID)
+		if err != nil {
+			return nil, fmt.Errorf("loading models of brand %d: %w", brandID, err)
+		}
+		for _, name := range names {
+			want := domain.NormaliseText(name)
+			var walk func([]domain.Model) bool
+			walk = func(list []domain.Model) bool {
+				for _, m := range list {
+					if domain.NormaliseText(m.Name) == want || strings.Contains(domain.NormaliseText(m.Name), want) {
+						out = append(out, m.ID)
+						return true
+					}
+					if walk(m.Models) {
+						return true
+					}
+				}
+				return false
+			}
+			if !walk(models) {
+				return nil, fmt.Errorf("unknown model %q for brand %d", name, brandID)
+			}
+		}
+	}
+	return dedupeInts(out), nil
+}
+
+// EnrichBrands fills brand names for a category using one API call.
+func (r *resolver) EnrichBrands(categoryID *int, ads []domain.Ad) {
+	if categoryID == nil {
+		return
+	}
+	brands, err := r.brandsOf(*categoryID)
+	if err != nil {
+		return
+	}
+	for i := range ads {
+		if b, ok := brands[ads[i].BrandID]; ok {
+			ads[i].BrandName = b.Name
+		}
+	}
+}
+
+func (r *resolver) brandsOf(categoryID int) (map[int]domain.Brand, error) {
+	if cached, ok := r.brands[categoryID]; ok {
+		return cached, nil
+	}
+	list, _, err := r.gateway.Brands(r.ctx, categoryID)
+	if err != nil {
+		return nil, fmt.Errorf("loading brands: %w", err)
+	}
+	m := make(map[int]domain.Brand, len(list))
+	for _, b := range list {
+		m[b.ID] = b
+	}
+	r.brands[categoryID] = m
+	return m, nil
+}
+
+func (r *resolver) cantons() []domain.Canton {
+	var out []domain.Canton
+	for _, country := range r.countries {
+		out = append(out, country.Cantons...)
+	}
+	return out
+}
+
+func (r *resolver) matchCantons(query string) []domain.Canton {
+	want := domain.NormaliseText(query)
+	var exact, partial []domain.Canton
+	for _, c := range r.cantons() {
+		n := domain.NormaliseText(c.Name)
+		switch {
+		case n == want:
+			exact = append(exact, c)
+		case strings.Contains(n, want):
+			partial = append(partial, c)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return partial
+}
+
+func (r *resolver) matchCities(query string) []domain.City {
+	want := domain.NormaliseText(query)
+	var exact, partial []domain.City
+	for _, c := range r.allCities {
+		n := domain.NormaliseText(c.Name)
+		switch {
+		case n == want:
+			exact = append(exact, c)
+		case strings.Contains(n, want):
+			partial = append(partial, c)
+		}
+	}
+	if len(exact) > 0 {
+		sort.Slice(exact, func(i, j int) bool { return exact[i].ID < exact[j].ID })
+		return exact
+	}
+	sort.Slice(partial, func(i, j int) bool { return partial[i].ID < partial[j].ID })
+	return partial
+}
+
+func (r *resolver) cityByID(id int) (domain.City, bool) {
+	if err := r.loadAllCities(); err != nil {
+		return domain.City{}, false
+	}
+	for _, c := range r.allCities {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return domain.City{}, false
+}
+
+func (r *resolver) cantonName(id int) string {
+	for _, c := range r.cantons() {
+		if c.ID == id {
+			return c.Name
+		}
+	}
+	return ""
+}
+
+func dedupeInts(in []int) []int {
+	seen := map[int]bool{}
+	out := make([]int, 0, len(in))
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}

@@ -1,0 +1,638 @@
+package cli
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+)
+
+// OutputFlags are shared by every command that emits data.
+type OutputFlags struct {
+	JSON    bool   `name:"json" help:"Machine-readable JSON document with a stable schema."`
+	JSONL   bool   `name:"jsonl" aliases:"ndjson" help:"Machine-readable JSON Lines (one item per line)."`
+	Fields  string `name:"fields" help:"Comma-separated field projection, e.g. id,title,price,year,km,city."`
+	Out     string `name:"out" help:"Write to FILE; format inferred from the extension or --format."`
+	Format  string `name:"format" help:"Output format (default: infer from --out, else table/JSON)."`
+	NoColor bool   `name:"no-color" help:"Disable ANSI colours (NO_COLOR is also honoured)."`
+	Wide    bool   `name:"wide" help:"Do not truncate columns."`
+	NoTrunc bool   `name:"no-truncate" help:"Do not truncate columns."`
+}
+
+// HTTPFlags configure pacing, retries, cache and verbosity.
+type HTTPFlags struct {
+	Timeout     string  `name:"timeout" default:"20s" help:"Per-request timeout (e.g. 15s)."`
+	Concurrency int     `name:"concurrency" default:"2" help:"Maximum concurrent requests (hard cap 4)."`
+	RPS         float64 `name:"rps" default:"2" help:"Requests per second (default 2)."`
+	CacheDir    string  `name:"cache" help:"Cache directory (default: XDG cache /olx-ba/http)."`
+	CacheTTL    string  `name:"cache-ttl" default:"15m" help:"Cache lifetime, e.g. 15m or 1h."`
+	NoCache     bool    `name:"no-cache" help:"Bypass the response cache."`
+	Offline     bool    `name:"offline" help:"Work only from cached responses."`
+	Verbose     bool    `name:"verbose" short:"v" help:"Show request/retry details on stderr."`
+}
+
+// maxConcurrency is the documented hard cap.
+const maxConcurrency = 4
+
+func (f HTTPFlags) options() port.HTTPOptions {
+	opts := port.DefaultHTTPOptions()
+	if d, err := domain.ParseAgeDuration(f.Timeout); err == nil && d > 0 {
+		opts.Timeout = d
+	}
+	if f.Concurrency > 0 {
+		opts.Concurrency = min(f.Concurrency, maxConcurrency)
+	}
+	if f.RPS > 0 {
+		opts.RPS = f.RPS
+	}
+	opts.CacheDir = f.CacheDir
+	if d, err := domain.ParseAgeDuration(f.CacheTTL); err == nil {
+		opts.CacheTTL = d
+	}
+	opts.NoCache = f.NoCache
+	opts.Offline = f.Offline
+	opts.Verbose = f.Verbose
+	opts.Log = os.Stderr
+	return opts
+}
+
+type renderOptions struct {
+	Currency     string
+	IncludeSold  bool
+	ShowDiscount bool
+	Wide         bool
+	NoLink       bool
+	URLOnly      bool
+}
+
+// outputTarget decides between stdout, a file, and the output format.
+type outputTarget struct {
+	w      io.Writer
+	closer io.Closer
+	format string
+	fields []string
+	human  bool
+}
+
+var fieldAliases = map[string]string{
+	"cc": "engine_cc", "engine": "engine_cc",
+	"kw": "power_kw", "power": "power_kw",
+	"dist": "distance_km", "distance": "distance_km",
+	"reg": "registered_until", "registered": "registered_until",
+	"avail": "available", "availability": "available",
+	"date": "created_at", "created": "created_at",
+	"link": "url", "photos": "photo_count", "photo_count": "photo_count",
+	"seller_type": "seller",
+	"brand_name":  "brand", "model_name": "model",
+	"engine_cc": "engine_cc", "power_kw": "power_kw",
+}
+
+func normaliseField(f string) string {
+	f = strings.ToLower(strings.TrimSpace(f))
+	if alias, ok := fieldAliases[f]; ok {
+		return alias
+	}
+	return f
+}
+
+func splitFields(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for _, f := range strings.Split(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, normaliseField(f))
+		}
+	}
+	return out
+}
+
+func inferFormat(flags OutputFlags) string {
+	if flags.Format != "" {
+		return flags.Format
+	}
+	if flags.JSONL {
+		return "jsonl"
+	}
+	if flags.JSON {
+		return "json"
+	}
+	if flags.Out != "" {
+		switch strings.ToLower(filepath.Ext(flags.Out)) {
+		case ".json":
+			return "json"
+		case ".jsonl", ".ndjson":
+			return "jsonl"
+		case ".csv":
+			return "csv"
+		case ".tsv":
+			return "tsv"
+		case ".txt":
+			return "txt"
+		}
+		return "json"
+	}
+	return "txt"
+}
+
+func openOutput(flags OutputFlags, fallback io.Writer) (outputTarget, error) {
+	format := inferFormat(flags)
+	if fallback == nil {
+		fallback = os.Stdout
+	}
+	t := outputTarget{
+		w:      fallback,
+		format: format,
+		fields: splitFields(flags.Fields),
+		human:  format == "txt",
+	}
+	if flags.Out != "" {
+		f, err := os.Create(flags.Out)
+		if err != nil {
+			return outputTarget{}, fmt.Errorf("creating %s: %w", flags.Out, err)
+		}
+		t.w = f
+		t.closer = f
+	}
+	return t, nil
+}
+
+func (t outputTarget) close() {
+	if t.closer != nil {
+		t.closer.Close() //nolint:errcheck
+	}
+}
+
+func writeJSONDoc(w io.Writer, v any, indent bool) error {
+	enc := json.NewEncoder(w)
+	if indent {
+		enc.SetIndent("", "  ")
+	}
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("encoding JSON: %w", err)
+	}
+	return nil
+}
+
+// projectItems applies --fields to search items for machine output.
+func projectItems(items []domain.SearchItem, fields []string) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		m, err := project(item, fields)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func project(v any, fields []string) (map[string]any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
+		return m, nil
+	}
+	projected := make(map[string]any, len(fields))
+	for _, f := range fields {
+		parts := strings.Split(f, ".")
+		if val, ok := lookupMap(m, parts); ok {
+			setMap(projected, parts, val)
+		}
+	}
+	return projected, nil
+}
+
+func lookupMap(m map[string]any, path []string) (any, bool) {
+	var cur any = m
+	for _, p := range path {
+		mm, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur, ok = mm[p]
+		if !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+func setMap(m map[string]any, path []string, val any) {
+	if len(path) == 1 {
+		m[path[0]] = val
+		return
+	}
+	next, _ := m[path[0]].(map[string]any)
+	if next == nil {
+		next = map[string]any{}
+		m[path[0]] = next
+	}
+	setMap(next, path[1:], val)
+}
+
+// writeSearchDocument emits one JSON document (or JSONL stream).
+func writeSearchDocument(t outputTarget, items []domain.SearchItem, stats domain.PageStats, reports []domain.FilterReport, facets []domain.Facet) error {
+	if t.format == "jsonl" {
+		for _, item := range items {
+			if len(t.fields) > 0 {
+				m, err := project(item, t.fields)
+				if err != nil {
+					return err
+				}
+				if err := writeJSONDoc(t.w, m, false); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := writeJSONDoc(t.w, item, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	doc := domain.SearchDocument{SchemaVersion: domain.SchemaVersion, Meta: stats, Filters: reports, Facets: facets}
+	if items == nil {
+		items = []domain.SearchItem{}
+	}
+	if len(t.fields) > 0 {
+		projected, err := projectItems(items, t.fields)
+		if err != nil {
+			return err
+		}
+		// Preserve an array of projections under items.
+		raw := map[string]any{
+			"schema_version": domain.SchemaVersion,
+			"items":          projected,
+			"meta":           stats,
+		}
+		if len(reports) > 0 {
+			raw["filters"] = reports
+		}
+		if len(facets) > 0 {
+			raw["facets"] = facets
+		}
+		return writeJSONDoc(t.w, raw, true)
+	}
+	doc.Items = items
+	return writeJSONDoc(t.w, doc, true)
+}
+
+var csvFields = []string{
+	"id", "title", "year", "km", "fuel", "engine_cc", "power_kw", "transmission",
+	"price", "city", "distance_km", "registered_until", "available", "status",
+	"seller", "created_at", "url",
+}
+
+// writeSearchCSV emits RFC 4180 CSV/TSV.
+func writeSearchCSV(t outputTarget, items []domain.SearchItem, opts renderOptions) error {
+	fields := t.fields
+	if len(fields) == 0 {
+		fields = csvFields
+	}
+	cw := csv.NewWriter(t.w)
+	if t.format == "tsv" {
+		cw.Comma = '\t'
+	}
+	if err := cw.Write(fields); err != nil {
+		return err
+	}
+	for _, item := range items {
+		row := make([]string, len(fields))
+		for i, f := range fields {
+			row[i] = csvField(item, f, opts)
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// tableField renders one field of a search item for tables and CSV.
+func tableField(item domain.SearchItem, field string, opts renderOptions) string {
+	switch normaliseField(field) {
+	case "id":
+		return strconv.Itoa(item.ID)
+	case "title":
+		return item.Title
+	case "url":
+		return item.URL
+	case "year":
+		return intString(item.Year)
+	case "km":
+		return intGrouped(item.KM)
+	case "fuel":
+		return stringValue(item.Fuel)
+	case "engine_cc":
+		if item.EngineCC == nil {
+			return "?"
+		}
+		return trimFloat(*item.EngineCC)
+	case "power_kw":
+		return intString(item.PowerKW)
+	case "transmission":
+		return stringValue(item.Transmission)
+	case "body":
+		return stringValue(item.Body)
+	case "doors":
+		return stringValue(item.Doors)
+	case "registered_until":
+		if item.RegisteredUntil != nil {
+			return *item.RegisteredUntil
+		}
+		if item.Registered != nil {
+			if *item.Registered {
+				return "yes"
+			}
+			return "—"
+		}
+		return "?"
+	case "registered":
+		return triLabel(item.Registered)
+	case "price":
+		return domain.FormatMoney(item.Price.Amount, opts.Currency)
+	case "price_eur":
+		return domain.FormatMoney(item.Price.Amount, domain.CurrencyEUR)
+	case "city":
+		if item.City == nil {
+			return "?"
+		}
+		return item.City.Name
+	case "canton":
+		if item.City == nil {
+			return "?"
+		}
+		return item.City.Canton
+	case "distance_km":
+		if item.DistanceKM == nil {
+			return "?"
+		}
+		return strconv.Itoa(int(*item.DistanceKM + 0.5))
+	case "available":
+		if item.Available {
+			return "yes"
+		}
+		if item.Status == "reserved" {
+			return "RESERVED"
+		}
+		if item.Status == "" {
+			return "?"
+		}
+		return "SOLD"
+	case "status":
+		return item.Status
+	case "seller":
+		s := item.Seller.Type
+		if item.Seller.Username != "" {
+			s += ":" + item.Seller.Username
+		}
+		return s
+	case "state":
+		return item.State
+	case "photo_count":
+		return strconv.Itoa(item.PhotoCount)
+	case "created_at":
+		if item.CreatedAt == nil {
+			return "?"
+		}
+		return shortDate(*item.CreatedAt)
+	case "updated_at":
+		if item.UpdatedAt == nil {
+			return "?"
+		}
+		return shortDate(*item.UpdatedAt)
+	case "brand":
+		if item.Brand == nil {
+			return "?"
+		}
+		return item.Brand.Name
+	case "model":
+		if item.Model == nil {
+			return "?"
+		}
+		return item.Model.Name
+	case "listing_type":
+		return item.ListingType
+	case "duplicate_of":
+		if item.DuplicateOf == nil {
+			return ""
+		}
+		return strconv.Itoa(*item.DuplicateOf)
+	case "discount":
+		if !item.Price.HasDiscount || item.Price.Regular == nil {
+			return ""
+		}
+		old := *item.Price.Regular
+		out := fmt.Sprintf("%s → %s", domain.FormatMoney(old, opts.Currency), domain.FormatMoney(item.Price.Amount, opts.Currency))
+		if old > 0 {
+			out += fmt.Sprintf(" (−%.0f%%)", (old-item.Price.Amount)/old*100)
+		}
+		if item.CreatedAt != nil {
+			if t, err := time.Parse(time.RFC3339, *item.CreatedAt); err == nil {
+				days := int(time.Since(t).Hours() / 24)
+				if days <= 0 {
+					out += " · today"
+				} else {
+					out += fmt.Sprintf(" · %dd", days)
+				}
+			}
+		}
+		return out
+	}
+	return ""
+}
+
+func triLabel(v any) string {
+	switch t := v.(type) {
+	case bool:
+		if t {
+			return "✓"
+		}
+		return "✗"
+	case nil:
+		return "—"
+	default:
+		return fmt.Sprint(t)
+	}
+}
+
+// csvField renders machine-friendly CSV values: no thousands separators,
+// no "?" placeholders, and bare numbers for numeric columns.
+func csvField(item domain.SearchItem, field string, opts renderOptions) string {
+	switch normaliseField(field) {
+	case "price":
+		amount := item.Price.Amount
+		if opts.Currency == domain.CurrencyEUR {
+			amount = domain.KMToEUR(amount)
+		}
+		return strconv.FormatFloat(amount, 'f', -1, 64)
+	case "price_eur":
+		return strconv.FormatFloat(domain.KMToEUR(item.Price.Amount), 'f', -1, 64)
+	case "km":
+		if item.KM == nil {
+			return ""
+		}
+		return strconv.Itoa(*item.KM)
+	case "year":
+		if item.Year == nil {
+			return ""
+		}
+		return strconv.Itoa(*item.Year)
+	case "power_kw":
+		if item.PowerKW == nil {
+			return ""
+		}
+		return strconv.Itoa(*item.PowerKW)
+	case "engine_cc":
+		if item.EngineCC == nil {
+			return ""
+		}
+		return trimFloat(*item.EngineCC)
+	case "distance_km":
+		if item.DistanceKM == nil {
+			return ""
+		}
+		return trimFloat(*item.DistanceKM)
+	case "available":
+		return strconv.FormatBool(item.Available)
+	case "registered_until":
+		if item.RegisteredUntil != nil {
+			return *item.RegisteredUntil
+		}
+		if item.Registered != nil {
+			return strconv.FormatBool(*item.Registered)
+		}
+		return ""
+	case "registered":
+		if item.Registered == nil {
+			return ""
+		}
+		return strconv.FormatBool(*item.Registered)
+	}
+	v := tableField(item, field, opts)
+	if v == "?" {
+		return ""
+	}
+	return v
+}
+
+func intString(v *int) string {
+	if v == nil {
+		return "?"
+	}
+	return strconv.Itoa(*v)
+}
+
+func intGrouped(v *int) string {
+	if v == nil {
+		return "?"
+	}
+	return groupThousands(*v)
+}
+
+func groupThousands(n int) string {
+	s := strconv.Itoa(n)
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+	var parts []string
+	for len(s) > 3 {
+		parts = append([]string{s[len(s)-3:]}, parts...)
+		s = s[:len(s)-3]
+	}
+	parts = append([]string{s}, parts...)
+	out := strings.Join(parts, ".")
+	if neg {
+		return "-" + out
+	}
+	return out
+}
+
+func stringValue(v *string) string {
+	if v == nil || *v == "" {
+		return "?"
+	}
+	return *v
+}
+
+func trimFloat(f float64) string {
+	if f == float64(int64(f)) {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+func shortDate(rfc3339 string) string {
+	if len(rfc3339) >= 10 {
+		return rfc3339[:10]
+	}
+	return rfc3339
+}
+
+func openURL(url string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	return cmd.Start()
+}
+
+func copyText(text string) error {
+	type candidate struct {
+		name string
+		args []string
+	}
+	var candidates []candidate
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []candidate{{"pbcopy", nil}}
+	case "windows":
+		candidates = []candidate{{"clip", nil}}
+	default:
+		candidates = []candidate{
+			{"wl-copy", nil},
+			{"xclip", []string{"-selection", "clipboard"}},
+			{"xsel", []string{"--clipboard", "--input"}},
+		}
+	}
+	var last error
+	for _, c := range candidates {
+		cmd := exec.Command(c.name, c.args...)
+		cmd.Stdin = strings.NewReader(text)
+		if err := cmd.Run(); err == nil {
+			return nil
+		} else {
+			last = err
+		}
+	}
+	if last == nil {
+		last = fmt.Errorf("no clipboard utility found")
+	}
+	return last
+}

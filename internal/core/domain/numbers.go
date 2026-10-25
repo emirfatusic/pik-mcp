@@ -27,13 +27,32 @@ func EURToKM(eur float64) float64 { return eur * KMPerEUR }
 // budget sugar documented in the feature request.
 func RoundKM(km float64) int { return int(math.Round(km)) }
 
-// FormatMoney renders an amount without locale grouping. currency is KM or
-// EUR; the value is converted when necessary.
+// FormatMoney renders an amount for the human output. KM uses Bosnian
+// thousands grouping (1.850 KM); JSON never uses this function.
 func FormatMoney(amountKM float64, currency string) string {
 	if currency == CurrencyEUR {
 		return fmt.Sprintf("%.2f EUR", KMToEUR(amountKM))
 	}
-	return fmt.Sprintf("%.0f KM", amountKM)
+	return groupThousands(int64(math.Round(amountKM))) + " KM"
+}
+
+func groupThousands(n int64) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	s := strconv.FormatInt(n, 10)
+	var parts []string
+	for len(s) > 3 {
+		parts = append([]string{s[len(s)-3:]}, parts...)
+		s = s[:len(s)-3]
+	}
+	parts = append([]string{s}, parts...)
+	out := strings.Join(parts, ".")
+	if neg {
+		return "-" + out
+	}
+	return out
 }
 
 // FormatAmount renders just the number in the requested currency.

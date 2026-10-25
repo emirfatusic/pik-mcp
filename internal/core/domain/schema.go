@@ -45,6 +45,8 @@ type SearchItem struct {
 	URL             string     `json:"url"`
 	Title           string     `json:"title"`
 	Price           PriceInfo  `json:"price"`
+	Brand           *Ref       `json:"brand,omitempty"`
+	Model           *Ref       `json:"model,omitempty"`
 	Year            *int       `json:"year"`
 	KM              *int       `json:"km"`
 	Fuel            *string    `json:"fuel"`
@@ -54,6 +56,7 @@ type SearchItem struct {
 	Body            *string    `json:"body"`
 	Doors           *string    `json:"doors"`
 	RegisteredUntil *string    `json:"registered_until"`
+	Registered      *bool      `json:"registered,omitempty"`
 	CustomsCleared  *bool      `json:"customs_cleared"`
 	City            *CityInfo  `json:"city"`
 	DistanceKM      *float64   `json:"distance_km"`
@@ -76,14 +79,15 @@ type SearchDocument struct {
 	Items         []SearchItem   `json:"items"`
 	Meta          PageStats      `json:"meta"`
 	Filters       []FilterReport `json:"filters,omitempty"`
+	Facets        []Facet        `json:"facets,omitempty"`
 }
 
 // PriceHistory is the discount history object of a detail.
 type PriceHistory struct {
-	Regular        *float64 `json:"regular"`
-	Discounted     *float64 `json:"discounted"`
-	EndsAt         *string  `json:"ends_at"`
-	HasDiscount    bool     `json:"has_discount"`
+	Regular     *float64 `json:"regular"`
+	Discounted  *float64 `json:"discounted"`
+	EndsAt      *string  `json:"ends_at"`
+	HasDiscount bool     `json:"has_discount"`
 }
 
 // DetailDoc is schema v1 for a listing detail (also embedded in search rows).
@@ -110,6 +114,7 @@ type DetailDoc struct {
 	Status           string         `json:"status"`
 	ListingType      string         `json:"listing_type"`
 	State            string         `json:"state"`
+	DistanceKM       *float64       `json:"distance_km,omitempty"`
 	Category         *Ref           `json:"category,omitempty"`
 	Brand            *Ref           `json:"brand,omitempty"`
 	Model            *Ref           `json:"model,omitempty"`
@@ -217,6 +222,12 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		CreatedAt:     timeString(a.Date),
 		DuplicateOf:   a.DuplicateOf,
 	}
+	if a.BrandID != 0 || a.BrandName != "" {
+		item.Brand = &Ref{ID: a.BrandID, Name: a.BrandName}
+	}
+	if a.ModelName != "" {
+		item.Model = &Ref{Name: a.ModelName}
+	}
 	if a.Transmission != "" {
 		item.Transmission = stringPtr(a.Transmission)
 	}
@@ -228,6 +239,9 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	}
 	if a.RegisteredUntil != "" {
 		item.RegisteredUntil = stringPtr(a.RegisteredUntil)
+	}
+	if a.Registered != nil {
+		item.Registered = a.Registered
 	}
 	if a.CityName != "" || a.CityID != 0 {
 		lat, lon, ok := cityCoords(a)
@@ -268,6 +282,11 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		}
 		if v, ok := attrs["registrovan-do"]; ok {
 			item.RegisteredUntil = stringFromAny(v)
+		}
+		if v, ok := attrs["registrovan"]; ok {
+			if b, ok := v.(bool); ok {
+				item.Registered = boolPtr(b)
+			}
 		}
 		if v, ok := attrs["ocarinjen"]; ok {
 			if b, ok := v.(bool); ok {
@@ -332,6 +351,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 		Status:      d.Status,
 		ListingType: d.ListingType,
 		State:       d.State,
+		DistanceKM:  d.DistanceKM,
 	}
 	if doc.CreatedAt == nil {
 		doc.CreatedAt = timeString(d.Additional.CreatedAt)

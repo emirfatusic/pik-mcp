@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -17,6 +18,10 @@ type fakeGateway struct {
 	result   domain.SearchResult
 	err      error
 	gotQuery domain.SearchQuery
+
+	attrs   []domain.CategoryAttribute
+	listing map[int]domain.ListingDetail
+	brands  []domain.Brand
 }
 
 func (f *fakeGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
@@ -24,8 +29,14 @@ func (f *fakeGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain
 	return f.result, f.err
 }
 
-func (f *fakeGateway) Listing(context.Context, int) (domain.ListingDetail, error) {
-	return domain.ListingDetail{}, f.err
+func (f *fakeGateway) Listing(_ context.Context, id int) (domain.ListingDetail, error) {
+	if f.err != nil {
+		return domain.ListingDetail{}, f.err
+	}
+	if d, ok := f.listing[id]; ok {
+		return d, nil
+	}
+	return domain.ListingDetail{ID: id}, nil
 }
 
 func (f *fakeGateway) Categories(context.Context) ([]domain.Category, error) {
@@ -38,7 +49,7 @@ func (f *fakeGateway) Categories(context.Context) ([]domain.Category, error) {
 }
 
 func (f *fakeGateway) CategoryAttributes(context.Context, int) ([]domain.CategoryAttribute, error) {
-	return nil, nil
+	return f.attrs, nil
 }
 
 func (f *fakeGateway) Locations(context.Context) ([]domain.Country, error) { return nil, nil }
@@ -46,7 +57,7 @@ func (f *fakeGateway) Locations(context.Context) ([]domain.Country, error) { ret
 func (f *fakeGateway) Cities(context.Context, int) ([]domain.City, error) { return nil, nil }
 
 func (f *fakeGateway) Brands(context.Context, int) ([]domain.Brand, domain.BrandMeta, error) {
-	return nil, domain.BrandMeta{}, nil
+	return f.brands, domain.BrandMeta{}, nil
 }
 
 func (f *fakeGateway) Models(context.Context, int, int) ([]domain.Model, error) { return nil, nil }
@@ -160,7 +171,7 @@ func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 func TestSearchCmdPrintsResults(t *testing.T) {
 	gw := &fakeGateway{result: domain.SearchResult{
 		Ads: []domain.Ad{
-			{ID: 76710968, Title: "Lenovo ThinkPad P15", State: "used", DisplayPrice: "1.850 KM", Date: 1787389065},
+			{ID: 76710968, Title: "Lenovo ThinkPad P15", State: "used", Price: 1850, Available: true, Status: "active", Date: 1787389065},
 		},
 		Meta: domain.SearchMeta{Total: 200, LastPage: 5, CurrentPage: 2, PerPage: 40},
 	}}
@@ -173,8 +184,8 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 
 	got := out.String()
 	for _, want := range []string{
-		"NAME", "STATE", "PRICE", "LINK",
-		"Lenovo ThinkPad P15", "used", "1.850 KM",
+		"ID", "TITLE", "PRICE", "LINK",
+		"Lenovo ThinkPad P15", "1.850 KM",
 		"https://olx.ba/artikal/76710968",
 		"page 2/5 — 200 results",
 		"next page: olx search thinkpad -c 39 -p 3",
@@ -185,9 +196,10 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 		}
 	}
 
-	// Column order: name before price before link.
+	// Column order: id before title before price before link.
 	row := strings.Split(strings.TrimSpace(got), "\n")[1]
-	if !(strings.Index(row, "Lenovo") < strings.Index(row, "1.850 KM") &&
+	if !(strings.Index(row, "76710968") < strings.Index(row, "Lenovo") &&
+		strings.Index(row, "Lenovo") < strings.Index(row, "1.850 KM") &&
 		strings.Index(row, "1.850 KM") < strings.Index(row, "https://")) {
 		t.Errorf("columns out of order: %q", row)
 	}
@@ -227,5 +239,84 @@ func TestCategoriesCmdPrintsTree(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestNormalizeArgs(t *testing.T) {
+	got := normalizeArgs([]string{"search", "--dedupe=off", "--dedupe=on", "--search", "-c 18"})
+	want := []string{"search", "--no-dedupe", "--dedupe", "--search=-c 18"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestSearchCmdJSONDefaultsToAvailable(t *testing.T) {
+	gw := &fakeGateway{result: domain.SearchResult{
+		Ads: []domain.Ad{
+			{ID: 1, Title: "available", Price: 1000, Available: true, Status: "active"},
+			{ID: 2, Title: "sold", Price: 900, Available: false, Status: "active"},
+		},
+		Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 40},
+	}}
+	var out bytes.Buffer
+	cmd := &SearchCmd{Keyword: "x", OutputFlags: OutputFlags{JSON: true, Fields: "id,title,price.amount"}}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var doc struct {
+		SchemaVersion int              `json:"schema_version"`
+		Items         []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if doc.SchemaVersion != domain.SchemaVersion {
+		t.Errorf("schema = %d", doc.SchemaVersion)
+	}
+	if len(doc.Items) != 1 || doc.Items[0]["id"] != float64(1) {
+		t.Fatalf("items = %#v", doc.Items)
+	}
+	if _, ok := doc.Items[0]["price"].(map[string]any); !ok {
+		t.Errorf("projection should keep nested price.amount: %#v", doc.Items[0])
+	}
+	if _, ok := doc.Items[0]["title"]; !ok {
+		t.Errorf("projection dropped title: %#v", doc.Items[0])
+	}
+}
+
+func TestSearchCmdValidatedAttributeFilter(t *testing.T) {
+	gw := &fakeGateway{
+		attrs: []domain.CategoryAttribute{
+			{ID: 7, Type: "enum", Name: "gorivo", DisplayName: "Gorivo", Options: []string{"Dizel", "Benzin"}},
+			{ID: 2, Type: "number", Name: "godiste", DisplayName: "Godište"},
+		},
+		result: domain.SearchResult{Meta: domain.SearchMeta{Total: 0, LastPage: 1}},
+	}
+	cmd := &SearchCmd{Category: intPtr(18), Attr: []string{"gorivo:benzin", "godiste:2008-2013"}, PerPage: 5}
+	var out bytes.Buffer
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(gw.gotQuery.ServerAttributes) != 2 {
+		t.Fatalf("server attrs = %+v", gw.gotQuery.ServerAttributes)
+	}
+	if enc := gw.gotQuery.EncodeServerAttributes(); enc != "7(Benzin):2(2008-2013)" {
+		t.Errorf("encoded attrs = %q", enc)
+	}
+	if !strings.Contains(out.String(), "no results") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestSearchCmdRejectsUnknownAttribute(t *testing.T) {
+	gw := &fakeGateway{
+		attrs: []domain.CategoryAttribute{
+			{ID: 7, Type: "enum", Name: "gorivo", DisplayName: "Gorivo", Options: []string{"Dizel", "Benzin"}},
+		},
+	}
+	cmd := &SearchCmd{Category: intPtr(18), Attr: []string{"gorivo:nuklearno"}}
+	err := cmd.Run(context.Background(), gw, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "Dizel") {
+		t.Fatalf("error = %v", err)
 	}
 }

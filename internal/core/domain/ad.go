@@ -34,14 +34,14 @@ type Ad struct {
 	PriceMax            float64  `json:"price_max"`
 	ShowPrice           bool     `json:"show_price"`
 
-	Date       int64    `json:"date"` // unix timestamp the card was bumped
-	Image      string   `json:"image"`
-	Images     []string `json:"images"`
-	Sponsored  int      `json:"sponsored"`
-	Available  bool     `json:"available"`
-	Visible    bool     `json:"visible"`
-	UserType   string   `json:"user_type"`
-	UserID     int      `json:"user_id"`
+	Date        int64          `json:"date"` // unix timestamp the card was bumped
+	Image       string         `json:"image"`
+	Images      []string       `json:"images"`
+	Sponsored   int            `json:"sponsored"`
+	Available   bool           `json:"available"`
+	Visible     bool           `json:"visible"`
+	UserType    string         `json:"user_type"`
+	UserID      int            `json:"user_id"`
 	State       string         `json:"state"`
 	Status      string         `json:"status"`
 	ListingType string         `json:"listing_type"`
@@ -58,6 +58,7 @@ type Ad struct {
 	Body            string   `json:"-"`
 	Doors           string   `json:"-"`
 	RegisteredUntil string   `json:"-"`
+	Registered      *bool    `json:"-"`
 	SellerUsername  string   `json:"-"`
 	BrandName       string   `json:"-"`
 	ModelName       string   `json:"-"`
