@@ -2,8 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
@@ -169,52 +167,4 @@ func (m resultsModel) rowView(i int) string {
 		pr = " " + stylePrice.Render(ad.DisplayPrice)
 	}
 	return styleValue.Render(left) + st + pr
-}
-
-// detailModel is the single-ad detail view.
-type detailModel struct {
-	ad     domain.Ad
-	width  int
-	height int
-}
-
-func newDetail(ad domain.Ad, width, height int) detailModel {
-	return detailModel{ad: ad, width: width, height: height}
-}
-
-func (m detailModel) View() string {
-	ad := m.ad
-
-	title := styleTitle.Render(truncateWidth(ad.Title, m.width))
-
-	price := ""
-	if ad.DisplayPrice != "" {
-		price = stylePrice.Render(ad.DisplayPrice + "  ")
-	}
-	var metaParts []string
-	if ad.State != "" {
-		metaParts = append(metaParts, ad.State)
-	}
-	if ad.Date != 0 {
-		metaParts = append(metaParts, time.Unix(ad.Date, 0).Format("02 Jan 2006"))
-	}
-	meta := styleDim.Render(strings.Join(metaParts, " · "))
-
-	link := styleDim.Render(truncateWidth("https://olx.ba/artikal/"+fmt.Sprint(ad.ID), m.width))
-
-	lines := []string{
-		title,
-		"",
-		lipgloss.JoinHorizontal(lipgloss.Left, price, meta),
-		"",
-		link,
-	}
-	for i, img := range ad.Images {
-		if i >= 3 {
-			break
-		}
-		lines = append(lines, styleDim.Render(truncateWidth(img, m.width)))
-	}
-	lines = append(lines, "", styleHint.Render("o open in browser · esc back"))
-	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

@@ -73,9 +73,12 @@ Two tabs, switched with `tab` / `shift+tab`:
 
 - **Search** — filter form (keyword, price range, category/brand/model,
   canton/city, condition, listing type, sort) with live picker lists
-  (type to filter, `enter` to pick), a scrollable results list, and an ad
-  detail view. `ctrl+s` searches from anywhere in the form; `o` opens an ad
-  in the browser. `?` shows all keybindings.
+  (type to filter, `enter` to pick), a scrollable results list, and a
+  scrollable hydrated detail view with price, vehicle facts, papers,
+  seller, description, equipment and every attribute group (`enter` opens,
+  `esc` goes back, `r` retries a failed load). `ctrl+s` searches from
+  anywhere in the form; `o` opens an ad in the browser. `?` shows all
+  keybindings.
 - **MCP** — configure the MCP server (transport, listen address, static
   token, OAuth, cloudflared tunnel), persist settings with `ctrl+s`, and
   start/stop the server from inside the TUI while its logs stream to a

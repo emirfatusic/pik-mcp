@@ -39,6 +39,7 @@ type searchModel struct {
 	results resultsModel
 	detail  detailModel
 
+	details map[int]domain.ListingDetail
 	loading bool
 	err     string
 }
@@ -49,6 +50,7 @@ func newSearchModel(ctx context.Context, gateway port.OlxGateway) searchModel {
 		gateway: gateway,
 		state:   stateForm,
 		form:    newFormModel(),
+		details: map[int]domain.ListingDetail{},
 	}
 }
 
@@ -58,6 +60,13 @@ type adsLoadedMsg struct {
 	res   domain.SearchResult
 	query domain.SearchQuery
 	err   string
+}
+
+// detailLoadedMsg carries a hydrated listing back to the detail view.
+type detailLoadedMsg struct {
+	id     int
+	detail domain.ListingDetail
+	err    string
 }
 
 func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
@@ -76,6 +85,22 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 	case pickerSelectMsg:
 		m.form.setPicked(msg.kind, msg.id, msg.name)
 		m.state = stateForm
+		return m, nil
+
+	case detailLoadedMsg:
+		if m.state != stateDetail || m.detail.ad.ID != msg.id {
+			return m, nil
+		}
+		m.detail.loading = false
+		if msg.err != "" {
+			m.detail.fail(msg.err)
+			return m, nil
+		}
+		if m.details == nil {
+			m.details = map[int]domain.ListingDetail{}
+		}
+		m.details[msg.id] = msg.detail
+		m.detail.setDetail(msg.detail)
 		return m, nil
 	}
 
@@ -202,6 +227,13 @@ func (m searchModel) updateResults(msg tea.Msg) (searchModel, tea.Cmd) {
 		case key.Matches(msg, keys.enter):
 			if ad, ok := m.results.selectedAd(); ok {
 				m.detail = newDetail(ad, m.width-2, m.height-2)
+				m.state = stateDetail
+				if cached, ok := m.details[ad.ID]; ok {
+					m.detail.setDetail(cached)
+					return m, nil
+				}
+				m.detail.loading = true
+				return m, m.fetchDetail(ad.ID)
 			}
 			return m, nil
 		case key.Matches(msg, keys.open):
@@ -244,9 +276,45 @@ func (m searchModel) updateDetail(msg tea.Msg) (searchModel, tea.Cmd) {
 				m.err = "open: " + err.Error()
 			}
 			return m, nil
+		case key.Matches(msg, keys.retry):
+			if m.detail.err != "" && !m.detail.loading {
+				m.detail.loading = true
+				m.detail.err = ""
+				return m, m.fetchDetail(m.detail.ad.ID)
+			}
+			return m, nil
+		case key.Matches(msg, keys.up):
+			m.detail.scroll(-1)
+			return m, nil
+		case key.Matches(msg, keys.down):
+			m.detail.scroll(1)
+			return m, nil
+		case key.Matches(msg, keys.pgUp):
+			m.detail.scroll(-max(m.detail.height-1, 1))
+			return m, nil
+		case key.Matches(msg, keys.pgDown):
+			m.detail.scroll(max(m.detail.height-1, 1))
+			return m, nil
+		case key.Matches(msg, keys.home):
+			m.detail.offset = 0
+			return m, nil
+		case key.Matches(msg, keys.end):
+			m.detail.offset = len(m.detail.contentLines())
+			m.detail.clamp()
+			return m, nil
 		}
 	}
 	return m, nil
+}
+
+func (m searchModel) fetchDetail(id int) tea.Cmd {
+	return func() tea.Msg {
+		d, err := m.gateway.Listing(m.ctx, id)
+		if err != nil {
+			return detailLoadedMsg{id: id, err: err.Error()}
+		}
+		return detailLoadedMsg{id: id, detail: d}
+	}
 }
 
 func (m *searchModel) resize(width, height int) {
@@ -283,7 +351,7 @@ func (m searchModel) hints() string {
 	case stateResults:
 		return "↑/↓ move · enter detail · o open · f filters · n/p page · ? help"
 	case stateDetail:
-		return "o open in browser · esc back · ? help"
+		return "↑/↓ scroll · o open · esc back · r retry · ? help"
 	}
 	return ""
 }
@@ -298,6 +366,14 @@ func (m searchModel) status() string {
 	if m.state == stateResults {
 		return m.results.pageInfo()
 	}
+	if m.state == stateDetail {
+		if m.detail.loading {
+			return styleDim.Render("loading details…")
+		}
+		if m.detail.err != "" {
+			return styleError.Render(truncateWidth(m.detail.err, 80))
+		}
+	}
 	return ""
 }
 
@@ -305,7 +381,7 @@ func (m searchModel) help() [][2]string {
 	return [][2]string{
 		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s or enter on Search button"},
 		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages"},
-		{"detail", "o open in browser · esc back"},
+		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · o open · r retry · esc back"},
 	}
 }
 

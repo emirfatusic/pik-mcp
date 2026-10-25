@@ -24,6 +24,7 @@ var keys = struct {
 
 	open     key.Binding
 	filters  key.Binding
+	retry    key.Binding
 	nextPage key.Binding
 	prevPage key.Binding
 	home     key.Binding
@@ -52,6 +53,7 @@ var keys = struct {
 
 	open:     key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open in browser")),
 	filters:  key.NewBinding(key.WithKeys("f", "esc"), key.WithHelp("f", "edit filters")),
+	retry:    key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "retry")),
 	nextPage: key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "next page")),
 	prevPage: key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "prev page")),
 	home:     key.NewBinding(key.WithKeys("home", "g"), key.WithHelp("g", "top")),
