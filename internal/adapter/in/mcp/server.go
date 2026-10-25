@@ -233,6 +233,12 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	}
 	stats.Fetched = len(ads)
 
+	categoryID := 0
+	if q.CategoryID != nil {
+		categoryID = *q.CategoryID
+	}
+	enrichSearchResults(ctx, gateway, ads, categoryID)
+
 	ads = domain.ApplyFilters(ads, nil, domain.ListingFilters{Availability: availability}).Ads
 
 	if q.SortBy != "" {
