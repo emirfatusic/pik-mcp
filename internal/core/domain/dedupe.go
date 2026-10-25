@@ -1,0 +1,285 @@
+package domain
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// DedupeResult is the outcome of duplicate grouping.
+type DedupeResult struct {
+	Ads     []Ad
+	Groups  int
+	Hidden  int
+}
+
+// Dedupe groups ads that look like the same vehicle and marks every
+// non-canonical ad with DuplicateOf. Unless showAll is true, only canonical
+// rows are returned.
+//
+// Heuristics (in order):
+//   - same brand, same year and mileage within 1%, and title token similarity
+//     >= 0.5;
+//   - same seller and title similarity >= 0.8;
+//   - shared image URL and title similarity >= 0.5.
+func Dedupe(ads []Ad, showAll bool) DedupeResult {
+	canonical := make(map[int]int) // ad index -> canonical index
+	groups := 0
+	for i := 0; i < len(ads); i++ {
+		if _, done := canonical[i]; done {
+			continue
+		}
+		// The canonical row of a group is the cheapest, then the one with
+		// the most photos. Start with i and collect matches.
+		group := []int{i}
+		for j := i + 1; j < len(ads); j++ {
+			if _, done := canonical[j]; done {
+				continue
+			}
+			if !sameVehicle(ads[i], ads[j]) {
+				continue
+			}
+			group = append(group, j)
+		}
+		if len(group) < 2 {
+			continue
+		}
+		groups++
+		best := group[0]
+		for _, idx := range group[1:] {
+			if betterCanonical(ads[idx], ads[best]) {
+				best = idx
+			}
+		}
+		for _, idx := range group {
+			if idx == best {
+				continue
+			}
+			id := ads[best].ID
+			ads[idx].DuplicateOf = &id
+		}
+		canonical[best] = best
+	}
+	if showAll {
+		return DedupeResult{Ads: ads, Groups: groups}
+	}
+	out := make([]Ad, 0, len(ads)-groups)
+	hidden := 0
+	for _, ad := range ads {
+		if ad.DuplicateOf != nil {
+			hidden++
+			continue
+		}
+		out = append(out, ad)
+	}
+	return DedupeResult{Ads: out, Groups: groups, Hidden: hidden}
+}
+
+func betterCanonical(a, b Ad) bool {
+	if a.Price != b.Price {
+		return a.Price < b.Price
+	}
+	if len(a.Images) != len(b.Images) {
+		return len(a.Images) > len(b.Images)
+	}
+	return len(a.Title) > len(b.Title)
+}
+
+func sameVehicle(a, b Ad) bool {
+	if a.ID == b.ID {
+		return true
+	}
+	titleSim := titleSimilarity(a.Title, b.Title)
+	sameBrand := a.BrandID != 0 && a.BrandID == b.BrandID
+	yearKM := sameYearKM(a, b)
+
+	if sameBrand && yearKM && titleSim >= 0.5 {
+		return true
+	}
+	if a.UserID != 0 && a.UserID == b.UserID && titleSim >= 0.8 {
+		return true
+	}
+	if sharesImage(a, b) && titleSim >= 0.5 {
+		return true
+	}
+	return false
+}
+
+func sameYearKM(a, b Ad) bool {
+	if a.Year == nil || b.Year == nil || a.KM == nil || b.KM == nil {
+		return false
+	}
+	if *a.Year != *b.Year {
+		return false
+	}
+	diff := float64(abs(*a.KM - *b.KM))
+	base := float64(max(*a.KM, *b.KM))
+	if base == 0 {
+		return *a.KM == *b.KM
+	}
+	return diff/base <= 0.01
+}
+
+func abs(i int) int {
+	if i < 0 {
+		return -i
+	}
+	return i
+}
+
+func sharesImage(a, b Ad) bool {
+	if len(a.Images) == 0 || len(b.Images) == 0 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(a.Images))
+	for _, img := range a.Images {
+		seen[img] = struct{}{}
+	}
+	for _, img := range b.Images {
+		if _, ok := seen[img]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+var titleStopWords = map[string]bool{
+	"od": true, "do": true, "za": true, "sa": true, "bez": true, "god": true,
+	"godina": true, "godine": true, "km": true, "kilometara": true, "eur": true,
+	"kmh": true, "prvi": true, "drugi": true, "treci": true, "vlasnik": true,
+	"vlasnika": true, "registrovan": true, "registrovana": true, "prodaja": true,
+	"prodajem": true, "hitno": true, "novo": true, "nov": true, "stanje": true,
+}
+
+func titleTokens(s string) []string {
+	n := NormaliseText(s)
+	n = strings.NewReplacer("(", " ", ")", " ", "/", " ", ",", " ", ".", " ", "-", " ").Replace(n)
+	var out []string
+	for _, f := range strings.Fields(n) {
+		if len([]rune(f)) < 2 || titleStopWords[f] {
+			continue
+		}
+		if _, err := strconv.Atoi(f); err == nil {
+			continue
+		}
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func titleSimilarity(a, b string) float64 {
+	ta, tb := titleTokens(a), titleTokens(b)
+	if len(ta) == 0 || len(tb) == 0 {
+		return 0
+	}
+	set := make(map[string]struct{}, len(ta))
+	for _, t := range ta {
+		set[t] = struct{}{}
+	}
+	inter := 0
+	seen := map[string]bool{}
+	for _, t := range tb {
+		if _, ok := set[t]; ok && !seen[t] {
+			inter++
+			seen[t] = true
+		}
+	}
+	union := len(ta) + len(tb) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+// FacetValue is one bucket of a facet.
+type FacetValue struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+// Facet is a named group of counts.
+type Facet struct {
+	Name   string       `json:"name"`
+	Values []FacetValue `json:"values"`
+}
+
+// Facets aggregates the given fields: brand, fuel, year, city, seller, state.
+func Facets(ads []Ad, fields []string) []Facet {
+	var out []Facet
+	for _, field := range fields {
+		counts := map[string]int{}
+		for _, ad := range ads {
+			v := facetValue(ad, field)
+			if v == "" {
+				v = "unknown"
+			}
+			counts[v]++
+		}
+		f := Facet{Name: field}
+		for v, c := range counts {
+			f.Values = append(f.Values, FacetValue{Value: v, Count: c})
+		}
+		sort.Slice(f.Values, func(i, j int) bool {
+			if f.Values[i].Count != f.Values[j].Count {
+				return f.Values[i].Count > f.Values[j].Count
+			}
+			return f.Values[i].Value < f.Values[j].Value
+		})
+		out = append(out, f)
+	}
+	return out
+}
+
+func facetValue(ad Ad, field string) string {
+	switch field {
+	case "brand":
+		if ad.BrandName != "" {
+			return ad.BrandName
+		}
+		if ad.BrandID != 0 {
+			return "#" + strconv.Itoa(ad.BrandID)
+		}
+	case "fuel", "gorivo":
+		return ad.Fuel
+	case "year", "godiste":
+		if ad.Year != nil {
+			return strconv.Itoa(*ad.Year)
+		}
+	case "city", "grad":
+		return ad.CityName
+	case "seller", "user_type":
+		return ad.SellerType()
+	case "state", "stanje":
+		return ad.State
+	case "km", "kilometraza":
+		if ad.KM != nil {
+			switch {
+			case *ad.KM < 50000:
+				return "<50.000"
+			case *ad.KM < 100000:
+				return "50.000-99.999"
+			case *ad.KM < 150000:
+				return "100.000-149.999"
+			case *ad.KM < 200000:
+				return "150.000-199.999"
+			default:
+				return "200.000+"
+			}
+		}
+	case "price":
+		switch {
+		case ad.Price < 3000:
+			return "<3.000"
+		case ad.Price < 5000:
+			return "3.000-4.999"
+		case ad.Price < 10000:
+			return "5.000-9.999"
+		case ad.Price < 20000:
+			return "10.000-19.999"
+		default:
+			return "20.000+"
+		}
+	}
+	return ""
+}

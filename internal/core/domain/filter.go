@@ -1,0 +1,333 @@
+package domain
+
+import (
+	"sort"
+	"strings"
+	"time"
+)
+
+// GeoPoint is a resolved --near location.
+type GeoPoint struct {
+	Lat  float64
+	Lon  float64
+	Name string
+}
+
+// ListingFilters are the post-processing filters the search API cannot (or
+// should not) be trusted to apply. Zero values mean "no filter".
+type ListingFilters struct {
+	Availability AvailabilityMode
+	Fuel         string
+	Transmission string
+	MinYear      *int
+	MaxYear      *int
+	MinKM        *int
+	MaxKM        *int
+	MinPower     *int
+	MaxPower     *int
+
+	SellerType    string
+	MinPhotos     int
+	HasDescription bool
+	DescContains  []string
+	DescExcludes  []string
+	ExcludeTitle  []string
+	Require       []string
+
+	Near       *GeoPoint
+	RadiusKM   float64
+	CreatedSince *time.Time
+	UpdatedSince *time.Time
+}
+
+// FilterResult is the outcome of applying ListingFilters.
+type FilterResult struct {
+	Ads     []Ad
+	Removed int
+	// Verified lists fields that were actually checked on every kept row.
+	Verified map[string]bool
+}
+
+// ApplyFilters applies the client-side filters. details may be nil when no
+// detail-dependent filter was requested. It also computes distance_km when
+// Near is set, and copies detail-derived decision fields onto the ad.
+func ApplyFilters(ads []Ad, details map[int]*ListingDetail, f ListingFilters) FilterResult {
+	out := make([]Ad, 0, len(ads))
+	verified := map[string]bool{}
+	for i := range ads {
+		ad := ads[i]
+		d := details[ad.ID]
+		if d != nil {
+			mergeDetail(&ad, d)
+		}
+		if !keepAd(&ad, d, f, verified) {
+			continue
+		}
+		out = append(out, ad)
+	}
+	return FilterResult{Ads: out, Removed: len(ads) - len(out), Verified: verified}
+}
+
+func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool) bool {
+	switch f.Availability {
+	case AvailabilityAvailable:
+		if ad.AvailabilityKnown() && !ad.Available {
+			return false
+		}
+		verified["available"] = true
+	case AvailabilitySold:
+		if !ad.AvailabilityKnown() || ad.Available {
+			return false
+		}
+		verified["available"] = true
+	}
+
+	if f.Fuel != "" && ad.Fuel != "" {
+		verified["fuel"] = true
+		if !sameText(ad.Fuel, f.Fuel) {
+			return false
+		}
+	}
+	if f.Transmission != "" && ad.Transmission != "" {
+		verified["transmission"] = true
+		if !sameText(ad.Transmission, f.Transmission) {
+			return false
+		}
+	}
+	if f.MinYear != nil && ad.Year != nil {
+		verified["year"] = true
+		if *ad.Year < *f.MinYear {
+			return false
+		}
+	}
+	if f.MaxYear != nil && ad.Year != nil {
+		verified["year"] = true
+		if *ad.Year > *f.MaxYear {
+			return false
+		}
+	}
+	if f.MinKM != nil && ad.KM != nil {
+		verified["km"] = true
+		if *ad.KM < *f.MinKM {
+			return false
+		}
+	}
+	if f.MaxKM != nil && ad.KM != nil {
+		verified["km"] = true
+		if *ad.KM > *f.MaxKM {
+			return false
+		}
+	}
+	if f.MinPower != nil && ad.PowerKW != nil {
+		verified["power"] = true
+		if *ad.PowerKW < *f.MinPower {
+			return false
+		}
+	}
+	if f.MaxPower != nil && ad.PowerKW != nil {
+		verified["power"] = true
+		if *ad.PowerKW > *f.MaxPower {
+			return false
+		}
+	}
+
+	if f.SellerType != "" {
+		verified["seller_type"] = true
+		if !sameText(ad.SellerType(), f.SellerType) {
+			return false
+		}
+	}
+	if f.MinPhotos > 0 {
+		verified["photos"] = true
+		if len(ad.Images) < f.MinPhotos {
+			return false
+		}
+	}
+
+	desc := ""
+	if d != nil {
+		desc = d.DescriptionText()
+	}
+	if f.HasDescription {
+		verified["description"] = true
+		if strings.TrimSpace(desc) == "" {
+			return false
+		}
+	}
+	haystack := NormaliseText(ad.Title + "\n" + desc)
+	for _, s := range f.DescContains {
+		verified["desc_contains"] = true
+		if !strings.Contains(haystack, NormaliseText(s)) {
+			return false
+		}
+	}
+	for _, s := range f.DescExcludes {
+		verified["desc_excludes"] = true
+		if strings.Contains(haystack, NormaliseText(s)) {
+			return false
+		}
+	}
+	title := NormaliseText(ad.Title)
+	for _, s := range f.ExcludeTitle {
+		verified["exclude_title"] = true
+		if strings.Contains(title, NormaliseText(s)) {
+			return false
+		}
+	}
+	for _, want := range f.Require {
+		verified["equipment"] = true
+		if d == nil {
+			return false
+		}
+		attr, ok := d.FindAttribute(want)
+		if !ok || !isExplicitTrue(attr.Value) {
+			return false
+		}
+	}
+	if f.CreatedSince != nil {
+		verified["created"] = true
+		if ad.Date < f.CreatedSince.Unix() {
+			return false
+		}
+	}
+	if f.UpdatedSince != nil {
+		verified["updated"] = true
+		if d == nil || d.Additional.UpdatedAt < f.UpdatedSince.Unix() {
+			return false
+		}
+	}
+
+	if f.Near != nil {
+		verified["distance"] = true
+		lat, lon, ok := adCityCoords(*ad)
+		if !ok {
+			return false
+		}
+		dist := HaversineKM(f.Near.Lat, f.Near.Lon, lat, lon)
+		ad.DistanceKM = &dist
+		if f.RadiusKM > 0 && dist > f.RadiusKM {
+			return false
+		}
+	}
+	return true
+}
+
+func adCityCoords(ad Ad) (float64, float64, bool) {
+	if ad.CityLat != 0 || ad.CityLon != 0 {
+		return ad.CityLat, ad.CityLon, true
+	}
+	return 0, 0, false
+}
+
+func isExplicitTrue(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		return strings.EqualFold(strings.TrimSpace(t), "true")
+	}
+	return false
+}
+
+// mergeDetail copies decision fields from a hydrated detail onto a card.
+func mergeDetail(ad *Ad, d *ListingDetail) {
+	attrs := d.TriStateAttributes()
+	if v, ok := attrs["godiste"]; ok {
+		if i := intFromAny(v); i != nil {
+			ad.Year = i
+		}
+	}
+	if v, ok := attrs["kilometra-a"]; ok {
+		if i := intFromAny(v); i != nil {
+			ad.KM = i
+		}
+	}
+	if v, ok := attrs["gorivo"]; ok {
+		if s := stringFromAny(v); s != nil {
+			ad.Fuel = strings.ToLower(*s)
+		}
+	}
+	if v, ok := attrs["kubikaza"]; ok {
+		ad.EngineCC = floatFromAny(v)
+	}
+	if v, ok := attrs["kilovata-kw"]; ok {
+		ad.PowerKW = intFromAny(v)
+	}
+	if v, ok := attrs["transmisija"]; ok {
+		if s := stringFromAny(v); s != nil {
+			ad.Transmission = *s
+		}
+	}
+	if v, ok := attrs["tip"]; ok {
+		if s := stringFromAny(v); s != nil {
+			ad.Body = *s
+		}
+	}
+	if v, ok := attrs["broj-vrata"]; ok {
+		if s := stringFromAny(v); s != nil {
+			ad.Doors = *s
+		}
+	}
+	if v, ok := attrs["registrovan-do"]; ok {
+		if s := stringFromAny(v); s != nil {
+			ad.RegisteredUntil = *s
+		}
+	}
+	if d.User.Username != "" {
+		ad.SellerUsername = d.User.Username
+	}
+	if d.Brand.Name != "" {
+		ad.BrandName = d.Brand.Name
+	}
+	if d.Model.Name != "" {
+		ad.ModelName = d.Model.Name
+	}
+	ad.Available = d.Available
+	if d.Status != "" {
+		ad.Status = d.Status
+	}
+	if len(d.Images) > 0 {
+		ad.Images = d.Images
+	}
+}
+
+// SortAds sorts in place by the requested field. Unknown values sort last.
+func SortAds(ads []Ad, field, order string) {
+	less := func(a, b Ad) bool { return false }
+	switch field {
+	case SortByPrice:
+		less = func(a, b Ad) bool { return a.Price < b.Price }
+	case SortByYear:
+		less = func(a, b Ad) bool {
+			if a.Year == nil || b.Year == nil {
+				return a.Year != nil && b.Year == nil
+			}
+			return *a.Year < *b.Year
+		}
+	case SortByKM, "kilometra-a":
+		less = func(a, b Ad) bool {
+			if a.KM == nil || b.KM == nil {
+				return a.KM != nil && b.KM == nil
+			}
+			return *a.KM < *b.KM
+		}
+	case SortByDistance:
+		less = func(a, b Ad) bool {
+			if a.DistanceKM == nil || b.DistanceKM == nil {
+				return a.DistanceKM != nil && b.DistanceKM == nil
+			}
+			return *a.DistanceKM < *b.DistanceKM
+		}
+	case SortByCreatedAt, SortByRenewedAt, "created":
+		less = func(a, b Ad) bool { return a.Date < b.Date }
+	default:
+		return
+	}
+	if order == SortOrderDesc {
+		sort.SliceStable(ads, func(i, j int) bool { return less(ads[j], ads[i]) })
+		return
+	}
+	sort.SliceStable(ads, func(i, j int) bool { return less(ads[i], ads[j]) })
+}
+
+func sameText(a, b string) bool { return NormaliseText(a) == NormaliseText(b) }

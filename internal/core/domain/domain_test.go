@@ -1,0 +1,151 @@
+package domain
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func intPtr(i int) *int { return &i }
+
+func TestTriStateAttributes(t *testing.T) {
+	d := ListingDetail{Attributes: []Attribute{
+		{Code: "abs", Type: "string", Value: "false"},
+		{Code: "airbag", Type: "string", Value: "false"},
+		{Code: "esp", Type: "string", Value: "true"},
+		{Code: "godiste", Type: "number", Value: float64(2012)},
+		{Code: "gorivo", Type: "string", Value: "Benzin"},
+	}}
+	got := d.TriStateAttributes()
+	if got["abs"] != nil {
+		t.Errorf("abs false must become nil, got %#v", got["abs"])
+	}
+	if got["airbag"] != nil {
+		t.Errorf("airbag false must become nil, got %#v", got["airbag"])
+	}
+	if got["esp"] != true {
+		t.Errorf("esp = %#v, want true", got["esp"])
+	}
+	if got["godiste"] != float64(2012) {
+		t.Errorf("godiste = %#v", got["godiste"])
+	}
+	if got["gorivo"] != "Benzin" {
+		t.Errorf("gorivo = %#v", got["gorivo"])
+	}
+}
+
+func TestAttributeSetFindTolerant(t *testing.T) {
+	set := AttributeSet{Descriptors: []AttributeDescriptor{
+		{ID: 3, Code: "kilometra-a", Name: "Kilometraža", Type: "number"},
+		{ID: 7, Code: "gorivo", Name: "Gorivo", Type: "enum", Values: []string{"Dizel", "Benzin"}},
+	}}
+	for _, want := range []string{"kilometra-a", "Kilometraza", "KILOMETRAŽA", "3"} {
+		if d, ok := set.Find(want); !ok || d.ID != 3 {
+			t.Errorf("Find(%q) = %+v, %v", want, d, ok)
+		}
+	}
+	if d, ok := set.Find("gorivo"); !ok || d.ID != 7 {
+		t.Errorf("Find(gorivo) = %+v, %v", d, ok)
+	}
+	if _, ok := set.Find("nope"); ok {
+		t.Error("Find(nope) unexpectedly succeeded")
+	}
+}
+
+func TestApplyFiltersAvailability(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, Title: "available", Available: true, Status: "active"},
+		{ID: 2, Title: "sold", Available: false, Status: "active"},
+		{ID: 3, Title: "unknown"}, // no availability signal
+	}
+	got := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilityAvailable})
+	if len(got.Ads) != 2 {
+		t.Fatalf("available filter kept %d, want 2: %+v", len(got.Ads), got.Ads)
+	}
+	got = ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilitySold})
+	if len(got.Ads) != 1 || got.Ads[0].ID != 2 {
+		t.Fatalf("sold filter = %+v, want only id 2", got.Ads)
+	}
+}
+
+func TestApplyFiltersDistanceAndYear(t *testing.T) {
+	ads := []Ad{{
+		ID: 1, Year: intPtr(2012), KM: intPtr(100000),
+		CityLat: 44.5391, CityLon: 18.6752,
+	}}
+	near := &GeoPoint{Lat: 44.5391, Lon: 18.6752, Name: "Tuzla"}
+	got := ApplyFilters(ads, nil, ListingFilters{Near: near, RadiusKM: 80})
+	if len(got.Ads) != 1 || got.Ads[0].DistanceKM == nil || *got.Ads[0].DistanceKM > 1 {
+		t.Fatalf("distance filter = %+v", got.Ads)
+	}
+	got = ApplyFilters(ads, nil, ListingFilters{MinYear: intPtr(2013)})
+	if len(got.Ads) != 0 {
+		t.Errorf("min-year filter kept %+v", got.Ads)
+	}
+}
+
+func TestDedupeKeepsCheapest(t *testing.T) {
+	ads := []Ad{
+		{ID: 79637486, Title: "Skoda Roomster 1.4 2008", BrandID: 5, Year: intPtr(2008), KM: intPtr(180000), Price: 8000, Images: []string{"a", "b"}},
+		{ID: 80246546, Title: "Skoda Roomster 1.4 2008 god", BrandID: 5, Year: intPtr(2008), KM: intPtr(180000), Price: 6800, Images: []string{"a"}},
+	}
+	res := Dedupe(ads, true)
+	if res.Groups != 1 {
+		t.Fatalf("groups = %d, want 1 (%+v)", res.Groups, ads)
+	}
+	if ads[0].DuplicateOf == nil || *ads[0].DuplicateOf != 80246546 {
+		t.Errorf("expensive ad duplicate_of = %v", ads[0].DuplicateOf)
+	}
+	if ads[1].DuplicateOf != nil {
+		t.Errorf("cheapest ad must be canonical")
+	}
+	res = Dedupe(ads, false)
+	if len(res.Ads) != 1 || res.Ads[0].ID != 80246546 {
+		t.Errorf("hidden result = %+v", res.Ads)
+	}
+}
+
+func TestFacets(t *testing.T) {
+	ads := []Ad{
+		{Year: intPtr(2012), Fuel: "benzin"},
+		{Year: intPtr(2012), Fuel: "dizel"},
+		{Year: intPtr(2013), Fuel: "benzin"},
+	}
+	fs := Facets(ads, []string{"fuel", "year"})
+	if len(fs) != 2 {
+		t.Fatalf("facets = %+v", fs)
+	}
+	if fs[0].Values[0].Value != "benzin" || fs[0].Values[0].Count != 2 {
+		t.Errorf("fuel facet = %+v", fs[0])
+	}
+}
+
+func TestCurrency(t *testing.T) {
+	if got := FormatMoney(9779, CurrencyEUR); !strings.Contains(got, "EUR") {
+		t.Errorf("FormatMoney = %q", got)
+	}
+	if RoundKM(EURToKM(5000)) != 9779 {
+		t.Errorf("budget 5000 EUR = %d KM", RoundKM(EURToKM(5000)))
+	}
+}
+
+func TestParseAgeDuration(t *testing.T) {
+	d, err := ParseAgeDuration("7d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d != 7*24*time.Hour {
+		t.Errorf("7d = %v", d)
+	}
+	if _, err := ParseAgeDuration("nonsense"); err == nil {
+		t.Error("expected error")
+	}
+}
+
+func TestStripHTML(t *testing.T) {
+	got := StripHTML("<p>Drugi vlasnik.</p><p>Servisna&nbsp;knjiga<br>ABS</p>")
+	want := "Drugi vlasnik.\nServisna knjiga\nABS"
+	if got != want {
+		t.Errorf("StripHTML = %q, want %q", got, want)
+	}
+}
