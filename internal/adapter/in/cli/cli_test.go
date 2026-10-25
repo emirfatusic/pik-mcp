@@ -177,7 +177,7 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 	}}
 	var out bytes.Buffer
 
-	cmd := &SearchCmd{Keyword: "thinkpad", Page: 2, Category: intPtr(39)}
+	cmd := &SearchCmd{Keyword: "thinkpad", Page: 2, Category: intPtr(39), Dedupe: true}
 	if err := cmd.Run(context.Background(), gw, &out); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

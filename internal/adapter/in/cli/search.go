@@ -868,11 +868,26 @@ func (c *SearchCmd) commandLine() string {
 	if c.PriceTo != nil {
 		fmt.Fprintf(&b, " --price-to %d", *c.PriceTo)
 	}
+	if c.BudgetEUR > 0 {
+		fmt.Fprintf(&b, " --budget-eur %d", c.BudgetEUR)
+	}
 	for _, v := range c.Canton {
 		fmt.Fprintf(&b, " --canton %s", v)
 	}
+	if c.Cantons != "" {
+		fmt.Fprintf(&b, " --cantons %s", c.Cantons)
+	}
 	for _, v := range c.City {
 		fmt.Fprintf(&b, " --city %s", v)
+	}
+	if c.Near != "" {
+		fmt.Fprintf(&b, " --near %q --radius %g", c.Near, c.Radius)
+	}
+	for _, v := range c.Brand {
+		fmt.Fprintf(&b, " --brand %s", v)
+	}
+	for _, v := range c.Model {
+		fmt.Fprintf(&b, " --model %s", v)
 	}
 	for _, v := range c.Attr {
 		fmt.Fprintf(&b, " --attr %q", v)
@@ -883,11 +898,85 @@ func (c *SearchCmd) commandLine() string {
 	if c.ListingType != nil {
 		fmt.Fprintf(&b, " --listing-type %s", *c.ListingType)
 	}
+	if c.MinYear != nil {
+		fmt.Fprintf(&b, " --min-year %d", *c.MinYear)
+	}
+	if c.MaxYear != nil {
+		fmt.Fprintf(&b, " --max-year %d", *c.MaxYear)
+	}
+	if c.MinKM != nil {
+		fmt.Fprintf(&b, " --min-km %d", *c.MinKM)
+	}
+	if c.MaxKM != nil {
+		fmt.Fprintf(&b, " --max-km %d", *c.MaxKM)
+	}
+	if c.MinPower != nil {
+		fmt.Fprintf(&b, " --min-power %d", *c.MinPower)
+	}
+	if c.MaxPower != nil {
+		fmt.Fprintf(&b, " --max-power %d", *c.MaxPower)
+	}
+	if c.Fuel != "" {
+		fmt.Fprintf(&b, " --fuel %s", c.Fuel)
+	}
+	if c.Transmission != "" {
+		fmt.Fprintf(&b, " --transmission %s", c.Transmission)
+	}
+	if c.SellerType != "" {
+		fmt.Fprintf(&b, " --seller-type %s", c.SellerType)
+	}
+	if c.MinPhotos > 0 {
+		fmt.Fprintf(&b, " --min-photos %d", c.MinPhotos)
+	}
+	if c.HasDescription {
+		b.WriteString(" --has-description")
+	}
+	for _, v := range c.DescContains {
+		fmt.Fprintf(&b, " --desc-contains %q", v)
+	}
+	for _, v := range c.DescExcludes {
+		fmt.Fprintf(&b, " --desc-excludes %q", v)
+	}
+	for _, v := range c.ExcludeTitle {
+		fmt.Fprintf(&b, " --exclude-title %q", v)
+	}
+	for _, v := range c.Require {
+		fmt.Fprintf(&b, " --require %s", v)
+	}
+	if c.NewerThan != "" {
+		fmt.Fprintf(&b, " --newer-than %s", c.NewerThan)
+	}
+	if c.UpdatedSince != "" {
+		fmt.Fprintf(&b, " --updated-since %s", c.UpdatedSince)
+	}
 	if c.SortBy != nil {
 		fmt.Fprintf(&b, " --sort-by %s", *c.SortBy)
 	}
+	if c.SortOrder != nil {
+		fmt.Fprintf(&b, " --sort-order %s", *c.SortOrder)
+	}
 	if c.PerPage != 0 {
 		fmt.Fprintf(&b, " --per-page %d", c.PerPage)
+	}
+	if c.Details {
+		b.WriteString(" --details")
+	}
+	if c.OnlySold {
+		b.WriteString(" --only-sold")
+	} else if c.IncludeSold {
+		b.WriteString(" --include-sold")
+	}
+	if !c.Dedupe {
+		b.WriteString(" --no-dedupe")
+	}
+	if c.ShowDuplicates {
+		b.WriteString(" --show-duplicates")
+	}
+	if c.Currency != "" && c.Currency != domain.CurrencyKM {
+		fmt.Fprintf(&b, " --currency %s", c.Currency)
+	}
+	if c.ShowDiscounts {
+		b.WriteString(" --show-discounts")
 	}
 	return b.String()
 }
