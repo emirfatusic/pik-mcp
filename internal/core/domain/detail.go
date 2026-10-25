@@ -1,0 +1,196 @@
+package domain
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Additional is the free-form part of a listing detail.
+type Additional struct {
+	Description string `json:"description"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+}
+
+// Medal is a trust badge shown on a seller profile.
+type Medal struct {
+	Type  string `json:"type"`
+	Text  string `json:"text"`
+	Value any    `json:"value"`
+	URL   string `json:"url"`
+}
+
+// User is the seller object of a listing detail.
+type User struct {
+	ID               int     `json:"id"`
+	Type             string  `json:"type"`
+	Username         string  `json:"username"`
+	Avatar           string  `json:"avatar"`
+	Medals           []Medal `json:"medals"`
+	DeliveryEnabled  bool    `json:"delivery_enabled"`
+	PhoneVerified    bool    `json:"phone_verified"`
+	AvgResponseTime  int     `json:"avg_response_time"`
+	Location         *City   `json:"location"`
+}
+
+// Ref is an id/name/slug reference used for category, brand and model.
+type Ref struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug,omitempty"`
+}
+
+// ListingDetail is the wire shape of GET /api/listings/{id}. The core keeps
+// it as a transport-friendly struct; DetailDocument (schema.go) is the stable
+// machine output.
+type ListingDetail struct {
+	ID               int        `json:"id"`
+	Type             string     `json:"type"`
+	Views            int        `json:"views"`
+	Title            string     `json:"title"`
+	Slug             string     `json:"slug"`
+	ShortDescription string     `json:"short_description"`
+	Additional       Additional `json:"additional"`
+	User             User       `json:"user"`
+
+	ShowPrice               bool     `json:"show_price"`
+	Price                   float64  `json:"price"`
+	DisplayPrice            string   `json:"display_price"`
+	RegularPrice            *float64 `json:"regular_price"`
+	HasDiscount             bool     `json:"has_discount"`
+	HasListingDiscount      bool     `json:"has_listing_discount"`
+	ListingDiscountEndsAt   *string  `json:"listing_discount_ends_at"`
+	ListingDiscountPrice    *float64 `json:"listing_discount_price"`
+	HasEcommerceDiscount    bool     `json:"has_ecommerce_discount"`
+	PriceByAgreement        bool     `json:"price_by_agreement"`
+
+	ListingType  string `json:"listing_type"`
+	Visible      bool   `json:"visible"`
+	Quantity     int    `json:"quantity"`
+	Status       string `json:"status"`
+	Available    bool   `json:"available"`
+	State        string `json:"state"`
+	Shipping     string `json:"shipping"`
+	FreeDelivery bool   `json:"free_delivery"`
+
+	Attributes  []Attribute `json:"attributes"`
+	ModelID     int         `json:"model_id"`
+	CategoryID  int         `json:"category_id"`
+	Images      []string    `json:"images"`
+	Cities      []City      `json:"cities"`
+	Category    Ref         `json:"category"`
+	Brand       Ref         `json:"brand"`
+	Model       Ref         `json:"model"`
+	Date        int64       `json:"date"`
+	CreatedAt   int64       `json:"created_at"`
+	SkuNumber   string      `json:"sku_number"`
+}
+
+// URL returns the public article URL.
+func (d ListingDetail) URL() string {
+	return fmt.Sprintf("https://olx.ba/artikal/%d", d.ID)
+}
+
+// MainCity returns the first city attached to the listing, if any.
+func (d ListingDetail) MainCity() *City {
+	if len(d.Cities) == 0 {
+		return nil
+	}
+	return &d.Cities[0]
+}
+
+// TriStateAttributes maps attr_code to true/false/null for booleans and to
+// numbers/strings for everything else.
+//
+// The API writes "false" for undeclared equipment booleans. That means "the
+// seller did not declare it", not "the car does not have it", so false is
+// emitted as nil. Explicit true stays true.
+func (d ListingDetail) TriStateAttributes() map[string]any {
+	out := make(map[string]any, len(d.Attributes))
+	for _, a := range d.Attributes {
+		key := a.Code
+		if key == "" {
+			key = NormaliseText(a.Name)
+		}
+		out[key] = triStateValue(a)
+	}
+	return out
+}
+
+func triStateValue(a Attribute) any {
+	switch v := a.Value.(type) {
+	case bool:
+		if v {
+			return true
+		}
+		return nil
+	case string:
+		s := strings.TrimSpace(v)
+		ls := strings.ToLower(s)
+		switch ls {
+		case "true":
+			return true
+		case "false":
+			return nil
+		case "":
+			return nil
+		}
+		if a.Type == "number" {
+			if f, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64); err == nil {
+				return f
+			}
+		}
+		return s
+	case float64:
+		return v
+	case nil:
+		return nil
+	default:
+		return v
+	}
+}
+
+// AttributeGroups returns attributes in display order, grouped by group name.
+func (d ListingDetail) AttributeGroups() []AttributeGroup {
+	order := []string{}
+	groups := map[string][]Attribute{}
+	for _, a := range d.Attributes {
+		g := a.GroupName
+		if g == "" {
+			g = "Attributes"
+		}
+		if _, ok := groups[g]; !ok {
+			order = append(order, g)
+		}
+		groups[g] = append(groups[g], a)
+	}
+	out := make([]AttributeGroup, 0, len(order))
+	for _, name := range order {
+		out = append(out, AttributeGroup{Name: name, Attributes: groups[name]})
+	}
+	return out
+}
+
+// AttributeGroup is an ordered group of attributes for human rendering.
+type AttributeGroup struct {
+	Name       string
+	Attributes []Attribute
+}
+
+// FindAttribute resolves one attribute by attr_code/name.
+func (d ListingDetail) FindAttribute(name string) (Attribute, bool) {
+	want := NormaliseText(name)
+	for _, a := range d.Attributes {
+		if NormaliseText(a.Code) == want || NormaliseText(a.Name) == want {
+			return a, true
+		}
+	}
+	return Attribute{}, false
+}
+
+// DescriptionText strips HTML from additional.description, preserving line
+// breaks and decoding the handful of entities OLX actually emits.
+func (d ListingDetail) DescriptionText() string {
+	return StripHTML(d.Additional.Description)
+}

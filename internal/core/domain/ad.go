@@ -1,23 +1,193 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
-// Ad is a single OLX.ba listing.
+// SpecialLabel is one of the small attribute labels the search API already
+// returns for a card (fuel, mileage, year, ...).
+type SpecialLabel struct {
+	Value any     `json:"value"`
+	Label string  `json:"label"`
+	Unit  *string `json:"unit"`
+}
+
+// Ad is a single OLX.ba listing. The first block mirrors the wire shape of
+// the search API; the derived fields below are filled by Enrich so the rest
+// of the program never has to parse labels again.
 type Ad struct {
 	ID           int     `json:"id"`
+	Type         string  `json:"type"`
 	Title        string  `json:"title"`
 	CategoryID   int     `json:"category_id"`
+	BrandID      int     `json:"brand_id"`
 	CityID       int     `json:"city_id"`
 	Price        float64 `json:"price"`
 	DisplayPrice string  `json:"display_price"`
-	// State is the item condition: "new" or "used".
-	State  string   `json:"state"`
-	Date   int64    `json:"date"` // unix timestamp
-	Image  string   `json:"image"`
-	Images []string `json:"images"`
+
+	HasDiscount         bool     `json:"has_discount"`
+	OriginalPrice       *float64 `json:"original_price"`
+	DiscountedPrice     *float64 `json:"discounted_price_float"`
+	DiscountedPriceText string   `json:"discounted_price"`
+	PriceMax            float64  `json:"price_max"`
+	ShowPrice           bool     `json:"show_price"`
+
+	Date       int64    `json:"date"` // unix timestamp the card was bumped
+	Image      string   `json:"image"`
+	Images     []string `json:"images"`
+	Sponsored  int      `json:"sponsored"`
+	Available  bool     `json:"available"`
+	Visible    bool     `json:"visible"`
+	UserType   string   `json:"user_type"`
+	UserID     int      `json:"user_id"`
+	State       string         `json:"state"`
+	Status      string         `json:"status"`
+	ListingType string         `json:"listing_type"`
+	Labels      []any          `json:"labels"`
+	Special     []SpecialLabel `json:"special_labels"`
+
+	// Derived fields (not part of the wire format).
+	Year            *int     `json:"-"`
+	KM              *int     `json:"-"`
+	Fuel            string   `json:"-"`
+	EngineCC        *float64 `json:"-"`
+	PowerKW         *int     `json:"-"`
+	Transmission    string   `json:"-"`
+	Body            string   `json:"-"`
+	Doors           string   `json:"-"`
+	RegisteredUntil string   `json:"-"`
+	SellerUsername  string   `json:"-"`
+	BrandName       string   `json:"-"`
+	ModelName       string   `json:"-"`
+	CityName        string   `json:"-"`
+	CantonID        int      `json:"-"`
+	CantonName      string   `json:"-"`
+	CityLat         float64  `json:"-"`
+	CityLon         float64  `json:"-"`
+	DistanceKM      *float64 `json:"-"`
+	DuplicateOf     *int     `json:"-"`
 }
 
 // URL returns the public article URL for the ad.
 func (a Ad) URL() string {
 	return fmt.Sprintf("https://olx.ba/artikal/%d", a.ID)
+}
+
+// ListingKind returns the wire listing type, defaulting to sell.
+func (a Ad) ListingKind() string {
+	if a.ListingType == "" {
+		return ListingTypeSell
+	}
+	return a.ListingType
+}
+
+// SellerType normalises the API's user_type to shop|private.
+func (a Ad) SellerType() string {
+	if a.UserType == "shop" {
+		return SellerShop
+	}
+	return SellerPrivate
+}
+
+// AvailabilityKnown reports whether this card carries a trustworthy
+// availability signal. Hand-built ads in tests leave it empty.
+func (a Ad) AvailabilityKnown() bool {
+	return a.Status != "" || a.Available
+}
+
+// Enrich derives the decision fields the search card already carries inside
+// special_labels/labels: year, mileage and fuel.
+func (a *Ad) Enrich() {
+	for _, l := range a.Special {
+		switch normaliseLabel(l.Label) {
+		case "godiste", "godina":
+			if a.Year == nil {
+				a.Year = parseIntAny(l.Value)
+			}
+		case "kilometraza", "km":
+			if a.KM == nil {
+				a.KM = parseIntAny(l.Value)
+			}
+		case "gorivo", "fuel":
+			if a.Fuel == "" {
+				a.Fuel = strings.ToLower(fmt.Sprint(l.Value))
+			}
+		case "snaga", "snaga motora", "kw":
+			if a.PowerKW == nil {
+				a.PowerKW = parseIntAny(l.Value)
+			}
+		case "kubikaza", "cc":
+			if a.EngineCC == nil {
+				a.EngineCC = parseFloatAny(l.Value)
+			}
+		}
+	}
+
+	// Older cards only have the compact labels array, e.g.
+	// ["Dizel", 240000].
+	for _, l := range a.Labels {
+		v, ok := l.(string)
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(v) {
+		case "dizel", "benzin", "plin", "hibrid", "elektro":
+			if a.Fuel == "" {
+				a.Fuel = strings.ToLower(v)
+			}
+		}
+	}
+	if a.Fuel == "" {
+		for _, l := range a.Labels {
+			if s, ok := l.(string); ok {
+				switch strings.ToLower(s) {
+				case "dizel", "benzin", "plin", "hibrid", "elektro":
+					a.Fuel = strings.ToLower(s)
+				}
+			}
+		}
+	}
+}
+
+func normaliseLabel(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	r := strings.NewReplacer("š", "s", "đ", "d", "č", "c", "ć", "c", "ž", "z")
+	return r.Replace(s)
+}
+
+func parseIntAny(v any) *int {
+	switch n := v.(type) {
+	case int:
+		return &n
+	case int64:
+		i := int(n)
+		return &i
+	case float64:
+		i := int(n)
+		return &i
+	case string:
+		s := strings.NewReplacer(".", "", ",", "", " ", "").Replace(n)
+		if i, err := strconv.Atoi(s); err == nil {
+			return &i
+		}
+	}
+	return nil
+}
+
+func parseFloatAny(v any) *float64 {
+	switch n := v.(type) {
+	case float64:
+		return &n
+	case int:
+		f := float64(n)
+		return &f
+	case string:
+		s := strings.ReplaceAll(n, ",", ".")
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return &f
+		}
+	}
+	return nil
 }
