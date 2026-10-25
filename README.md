@@ -3,6 +3,64 @@
 Search OLX.ba listings from a Bubble Tea TUI, a plain CLI, or an MCP server
 for AI agents.
 
+## CLI
+
+The plain subcommands are the scripting surface; `pik <keyword>` is shorthand
+for `pik search <keyword>`. Every command accepts `--json`; machine output is
+schema v1, uses stable field names, and never contains locale-formatted
+numbers. Human diagnostics, filter reports and progress go to stderr, so
+stdout stays clean.
+
+```bash
+# Canton, budget, fuel: decision columns in one table.
+pik search -c 18 --canton 3 --price-to 9780 --fuel benzin
+
+# Validated attribute filters (discover the real codes first).
+pik attributes 18
+pik search -c 18 --attr gorivo:benzin --attr godiste:2008-2013
+
+# Full dataset: all pages, detail hydration, resumable JSONL export.
+pik search -c 18 --canton 3 --all --details --out cars.jsonl
+
+# Detail by ID, stdin or an ids file; --resume skips rows already in --out.
+pik show 80511083
+cat ids.txt | olx show --stdin --jsonl --out details.jsonl --resume
+
+# Names instead of IDs, distance, sorting.
+pik search --canton "Tuzlanski kanton" --city Tuzla --near Tuzla --radius 80 --sort-by distance
+
+# Duplicates, facets, counts and prices.
+pik search -c 18 --canton 3 --price-to 9780 --facets brand,fuel,year --count
+pik search -c 18 --canton 3 --budget-eur 5000 --currency EUR --show-discounts
+pik search -c 18 --canton 3 --dedupe=off --show-duplicates
+
+# Explain exactly what was sent and which filters ran server/client.
+pik search -c 18 --canton 3 --price-to 9780 --explain
+
+# Saved searches: new, price-changed and removed listings.
+pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin"
+pik watch run tuzla-cars --json
+pik watch run tuzla-cars --notify
+pik watch list
+```
+
+Search defaults to available listings; `--include-sold` includes sold and
+reserved rows with a SOLD flag, and `--only-sold` keeps only those. Attribute
+codes and values are validated: an unknown code or value exits non-zero and
+lists the accepted options instead of being ignored. Derived filters include
+`--min-year/--max-year`, `--min-km/--max-km`, `--min-power/--max-power`,
+`--fuel`, `--transmission`, `--seller-type`, `--min-photos`,
+`--desc-contains/--desc-excludes`, `--exclude-title` and `--require`.
+
+HTTP access is paced (2 req/s, concurrency 2, hard cap 4), retries 429 with
+backoff and `Retry-After`, and caches responses for 15 minutes. Use
+`--no-cache`, `--offline`, `--cache DIR`, `--cache-ttl 1h`, `--rps`,
+`--concurrency`, `--timeout` and `-v` to tune or inspect it.
+
+`--out` infers JSON, JSONL, CSV or TSV from the extension; `--format`
+overrides it. `--fields id,title,price.amount` projects both human and JSON
+output. `--open` opens the first result and `--copy-link` copies its URL.
+
 ## TUI
 
 `pik` with no arguments (or `pik tui`) opens the interactive TUI.
@@ -37,6 +95,14 @@ Serve over stdio (default):
 ```
 pik mcp
 ```
+
+Tools: `list_categories`, `list_locations`, `list_cities`, `list_brands`,
+`list_models`, `search_listings`, `get_listing`, `list_attributes`.
+`search_listings` returns the same schema-v1 `SearchDocument` as
+`pik search --json`, with `available_only` (default true), validated
+`attributes` in `CODE:VALUE` form (`gorivo:benzin;godiste:2008-2013`),
+bounded `all_pages`, `dedupe` and year/km sorting. `get_listing` returns the
+`show --json` detail document; `list_attributes` returns filter descriptors.
 
 Serve streamable HTTP, e.g. for remote web clients:
 
