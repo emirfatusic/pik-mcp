@@ -129,6 +129,39 @@ func TestCurrency(t *testing.T) {
 	}
 }
 
+func TestResolveAttributeSpecs(t *testing.T) {
+	set := AttributeSet{CategoryID: 18, Descriptors: []AttributeDescriptor{
+		{ID: 2, Code: "godiste", Name: "Godište", Type: "number"},
+		{ID: 7, Code: "gorivo", Name: "Gorivo", Type: "enum", Values: []string{"Dizel", "Benzin", "Plin"}},
+		{ID: 2416, Code: "abs", Name: "ABS", Type: "bool"},
+	}}
+	fs, err := ResolveAttributeSpecs(set, []string{"gorivo:benzin", "Godiste:2008-2013", "ABS:da"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 3 {
+		t.Fatalf("filters = %+v", fs)
+	}
+	if fs[0].Encode() != "7(Benzin)" {
+		t.Errorf("gorivo encode = %q", fs[0].Encode())
+	}
+	if fs[1].Encode() != "2(2008-2013)" {
+		t.Errorf("godiste encode = %q", fs[1].Encode())
+	}
+	if fs[2].Encode() != "2416(true)" {
+		t.Errorf("abs encode = %q", fs[2].Encode())
+	}
+
+	_, err = ResolveAttributeSpecs(set, []string{"gorivo:nuklearno"})
+	if err == nil || !strings.Contains(err.Error(), "Dizel") {
+		t.Errorf("unknown value error = %v", err)
+	}
+	_, err = ResolveAttributeSpecs(set, []string{"nepostoji:1"})
+	if err == nil || !strings.Contains(err.Error(), "gorivo") {
+		t.Errorf("unknown code error = %v", err)
+	}
+}
+
 func TestParseAgeDuration(t *testing.T) {
 	d, err := ParseAgeDuration("7d")
 	if err != nil {
