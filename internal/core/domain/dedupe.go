@@ -52,13 +52,13 @@ func Dedupe(ads []Ad, showAll bool) DedupeResult {
 			}
 		}
 		for _, idx := range group {
+			canonical[idx] = best
 			if idx == best {
 				continue
 			}
 			id := ads[best].ID
 			ads[idx].DuplicateOf = &id
 		}
-		canonical[best] = best
 	}
 	if showAll {
 		return DedupeResult{Ads: ads, Groups: groups}

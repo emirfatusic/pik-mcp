@@ -380,6 +380,22 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "availability", Value: "available", Kind: "bool", Source: domain.FilterClient, Applied: true})
 	}
 
+	// Facets are validated so an unknown field is not silently rendered as
+	// an "unknown" bucket.
+	if c.Facets != "" {
+		allowed := map[string]bool{
+			"brand": true, "fuel": true, "gorivo": true, "year": true, "godiste": true,
+			"city": true, "grad": true, "seller": true, "user_type": true,
+			"state": true, "stanje": true, "km": true, "kilometraza": true, "price": true,
+		}
+		for _, raw := range strings.Split(c.Facets, ",") {
+			field := strings.ToLower(strings.TrimSpace(raw))
+			if field != "" && !allowed[field] {
+				return plan, fmt.Errorf("--facets: unknown field %q (use brand, fuel, year, city, seller, state, km or price)", raw)
+			}
+		}
+	}
+
 	// Budget sugar: convert EUR to KM at the fixed rate.
 	if c.BudgetEUR > 0 {
 		km := domain.RoundKM(domain.EURToKM(float64(c.BudgetEUR)))
