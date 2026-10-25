@@ -158,6 +158,13 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	rawFetched := len(ads)
 	if len(ads) == 0 {
+		stats.Fetched = 0
+		if c.Count {
+			if c.Stats {
+				printStats(stats)
+			}
+			return c.renderCount(out, 0, stats, plan.reports, nil)
+		}
 		return c.render(out, nil, stats, nil, plan)
 	}
 
@@ -210,12 +217,10 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		facetResults = domain.Facets(ads, fields)
 	}
 
-	// Count is computed after filtering/dedupe but before --limit.
+	// Count is computed after filtering/dedupe and before --limit, so
+	// `--count` always reports the size of the filtered result set.
 	count := len(ads)
 	if c.Count {
-		if c.Limit > 0 && c.Limit < count {
-			count = c.Limit
-		}
 		if c.Stats {
 			printStats(stats)
 		}
@@ -368,6 +373,9 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	if c.IncludeSold && c.OnlySold {
 		return plan, fmt.Errorf("--include-sold and --only-sold are mutually exclusive")
 	}
+	if c.Available && (c.IncludeSold || c.OnlySold) {
+		return plan, fmt.Errorf("--available cannot be combined with --include-sold or --only-sold")
+	}
 	switch {
 	case c.OnlySold:
 		plan.filters.Availability = domain.AvailabilitySold
@@ -497,31 +505,46 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	}
 
 	for _, spec := range c.Attr {
+		// Explicit --attr is a promise to the user: an unknown code or value
+		// must fail instead of being quietly downgraded.
 		if err := addServer(spec); err != nil {
 			return plan, err
 		}
 	}
+	// Derived filters are best-effort: if the category has no such
+	// server-filterable attribute, run them on the client and say so.
+	derivedServer := func(code, spec string) (bool, error) {
+		if !haveSet {
+			return false, nil
+		}
+		d, ok := set.Find(code)
+		if !ok || !d.Filterable {
+			return false, nil
+		}
+		return true, addServer(spec)
+	}
 	if c.Fuel != "" {
 		fuel := canonicalFuel(c.Fuel)
-		if haveSet {
-			if err := addServer("gorivo:" + fuel); err != nil {
-				return plan, err
-			}
-		} else {
-			clientOnly("fuel", fuel, "enum", "no category attributes available")
+		server, err := derivedServer("gorivo", "gorivo:"+fuel)
+		if err != nil {
+			return plan, err
+		}
+		if !server {
+			clientOnly("fuel", fuel, "enum", "attribute not server-filterable")
 		}
 	}
 	if c.Transmission != "" {
 		gear := canonicalTransmission(c.Transmission)
-		if haveSet {
-			if err := addServer("transmisija:" + gear); err != nil {
-				return plan, err
-			}
-		} else {
+		server, err := derivedServer("transmisija", "transmisija:"+gear)
+		if err != nil {
+			return plan, err
+		}
+		if !server {
+			plan.needDetails = true
 			clientOnly("transmission", gear, "enum", "client-side over hydrated details")
 		}
 	}
-	addRange := func(code string, min, max *int) error {
+	addRange := func(code string, min, max *int, needDetail bool) error {
 		if min == nil && max == nil {
 			return nil
 		}
@@ -532,20 +555,27 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 		if max != nil {
 			to = fmt.Sprint(*max)
 		}
+		value := strings.Trim(from+"-"+to, "-")
 		spec := fmt.Sprintf("%s:%s-%s", code, from, to)
-		if haveSet {
-			return addServer(spec)
+		server, err := derivedServer(code, spec)
+		if err != nil {
+			return err
 		}
-		clientOnly(code, strings.Trim(spec[strings.Index(spec, ":")+1:], "-"), "number", "no category attributes available")
+		if !server {
+			if needDetail {
+				plan.needDetails = true
+			}
+			clientOnly(code, value, "number", "attribute not server-filterable")
+		}
 		return nil
 	}
-	if err := addRange("godiste", c.MinYear, c.MaxYear); err != nil {
+	if err := addRange("godiste", c.MinYear, c.MaxYear, false); err != nil {
 		return plan, err
 	}
-	if err := addRange("kilometra-a", c.MinKM, c.MaxKM); err != nil {
+	if err := addRange("kilometra-a", c.MinKM, c.MaxKM, false); err != nil {
 		return plan, err
 	}
-	if err := addRange("kilovata-kw", c.MinPower, c.MaxPower); err != nil {
+	if err := addRange("kilovata-kw", c.MinPower, c.MaxPower, true); err != nil {
 		return plan, err
 	}
 
@@ -682,25 +712,24 @@ func (c *SearchCmd) render(out io.Writer, items []domain.SearchItem, stats domai
 }
 
 func (c *SearchCmd) renderCount(out io.Writer, count int, stats domain.PageStats, reports []domain.FilterReport, facets []domain.Facet) error {
-	if c.JSON || c.JSONL || (c.Format != "" && c.Format != "txt") || (c.Out != "" && inferFormat(c.OutputFlags) != "txt") {
-		target := outputTarget{w: out, format: inferFormat(c.OutputFlags)}
-		if c.Out != "" {
-			t, err := openOutput(c.OutputFlags, out)
-			if err != nil {
-				return err
-			}
-			defer t.close()
-			target = t
-		}
+	target, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+	switch target.format {
+	case "json", "jsonl":
 		return writeJSONDoc(target.w, map[string]any{
 			"schema_version": domain.SchemaVersion,
 			"count":          count,
 			"meta":           stats,
 			"filters":        reports,
 			"facets":         facets,
-		}, true)
+		}, target.format == "json")
+	case "csv", "tsv":
+		return fmt.Errorf("--count does not support %s; use --json or plain output", target.format)
 	}
-	fmt.Fprintln(out, count)
+	fmt.Fprintln(target.w, count)
 	return nil
 }
 

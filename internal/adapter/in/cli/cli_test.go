@@ -217,6 +217,32 @@ func TestSearchCmdEmptyResult(t *testing.T) {
 	}
 }
 
+func TestSearchCountPrintsZeroAndIgnoresLimit(t *testing.T) {
+	gw := &fakeGateway{result: domain.SearchResult{}}
+	var out bytes.Buffer
+	if err := (&SearchCmd{Keyword: "zzz", Count: true}).Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("empty count: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "0" {
+		t.Errorf("empty count = %q, want 0", out.String())
+	}
+
+	gw.result = domain.SearchResult{
+		Ads: []domain.Ad{
+			{ID: 1, Title: "one", Price: 100, Available: true, Status: "active"},
+			{ID: 2, Title: "two", Price: 200, Available: true, Status: "active"},
+		},
+		Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 40},
+	}
+	out.Reset()
+	if err := (&SearchCmd{Keyword: "cars", Count: true, Limit: 1, Dedupe: true}).Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "2" {
+		t.Errorf("count = %q, want 2 before --limit", out.String())
+	}
+}
+
 func TestSearchCmdPropagatesGatewayError(t *testing.T) {
 	gw := &fakeGateway{err: olx.ErrRateLimited}
 
@@ -281,6 +307,21 @@ func TestSearchCmdJSONDefaultsToAvailable(t *testing.T) {
 	}
 	if _, ok := doc.Items[0]["title"]; !ok {
 		t.Errorf("projection dropped title: %#v", doc.Items[0])
+	}
+}
+
+func TestSearchCmdDottedFieldsInHumanOutput(t *testing.T) {
+	gw := &fakeGateway{result: domain.SearchResult{
+		Ads:  []domain.Ad{{ID: 1, Title: "nested", Price: 6999, Available: true, Status: "active"}},
+		Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 40},
+	}}
+	var out bytes.Buffer
+	cmd := &SearchCmd{Keyword: "x", OutputFlags: OutputFlags{Fields: "id,title,price.amount"}}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(out.String(), "6999") {
+		t.Errorf("human projection missing nested price: %q", out.String())
 	}
 }
 
