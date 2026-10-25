@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,7 @@ type searchState int
 const (
 	stateForm searchState = iota
 	statePicker
+	stateAttributes
 	stateResults
 	stateDetail
 )
@@ -36,6 +38,7 @@ type searchModel struct {
 	state   searchState
 	form    formModel
 	picker  pickerModel
+	attrs   attributeModel
 	results resultsModel
 	detail  detailModel
 
@@ -85,6 +88,7 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 	case pickerSelectMsg:
 		m.form.setPicked(msg.kind, msg.id, msg.name)
 		m.state = stateForm
+		m.err = ""
 		return m, nil
 
 	case detailLoadedMsg:
@@ -109,6 +113,8 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 		return m.updateForm(msg)
 	case statePicker:
 		return m.updatePicker(msg)
+	case stateAttributes:
+		return m.updateAttributes(msg)
 	case stateResults:
 		return m.updateResults(msg)
 	case stateDetail:
@@ -128,6 +134,17 @@ func (m searchModel) updateForm(msg tea.Msg) (searchModel, tea.Cmd) {
 			switch {
 			case m.form.focusedIsSubmit():
 				return m.submitSearch()
+			case m.form.focusedIsAttributes():
+				if m.form.categoryID == 0 {
+					m.err = "choose a category first"
+					return m, nil
+				}
+				m.err = ""
+				m.form.blurText()
+				m.attrs = newAttributeModel(m.ctx, m.gateway, m.form.categoryID,
+					m.width-2, m.height-2, m.form.attributeFilterMap())
+				m.state = stateAttributes
+				return m, m.attrs.fetch()
 			case m.form.focusedIsPicker():
 				kind, ok, reason := m.form.pickerForFocused()
 				if !ok {
@@ -216,6 +233,19 @@ func (m searchModel) updatePicker(msg tea.Msg) (searchModel, tea.Cmd) {
 
 	var cmd tea.Cmd
 	m.picker, cmd = m.picker.Update(msg)
+	return m, cmd
+}
+
+// ---- attributes ----
+
+func (m searchModel) updateAttributes(msg tea.Msg) (searchModel, tea.Cmd) {
+	var cmd tea.Cmd
+	var done bool
+	m.attrs, cmd, done = m.attrs.Update(msg)
+	if done {
+		m.form.setAttributeFilters(m.attrs.filters)
+		m.state = stateForm
+	}
 	return m, cmd
 }
 
@@ -322,6 +352,9 @@ func (m *searchModel) resize(width, height int) {
 	if m.state == statePicker {
 		m.picker.resize(width-2, height-2)
 	}
+	if m.state == stateAttributes {
+		m.attrs.resize(width-2, height-2)
+	}
 	if m.state == stateResults {
 		m.results.width, m.results.height = width-2, height-2
 	}
@@ -337,6 +370,8 @@ func (m searchModel) quittable() bool {
 		return !m.form.textFocused()
 	case statePicker:
 		return !m.picker.list.SettingFilter()
+	case stateAttributes:
+		return !m.attrs.list.SettingFilter() && m.attrs.step != attrStepNumber
 	default:
 		return true
 	}
@@ -347,7 +382,9 @@ func (m searchModel) hints() string {
 	case stateForm:
 		return "↑/↓ move · ←/→ cycle · enter open · ctrl+s search · ? help"
 	case statePicker:
-		return "type to filter · enter pick · esc back · ? help"
+		return "/ filter · enter pick · esc back · ? help"
+	case stateAttributes:
+		return m.attrs.hints()
 	case stateResults:
 		return "↑/↓ move · enter detail · o open · f filters · n/p page · ? help"
 	case stateDetail:
@@ -366,6 +403,15 @@ func (m searchModel) status() string {
 	if m.state == stateResults {
 		return m.results.pageInfo()
 	}
+	if m.state == stateAttributes {
+		if m.attrs.loading {
+			return styleDim.Render("loading attributes…")
+		}
+		if m.attrs.err != "" {
+			return styleError.Render(truncateWidth(m.attrs.err, 80))
+		}
+		return styleDim.Render(m.attrs.status())
+	}
 	if m.state == stateDetail {
 		if m.detail.loading {
 			return styleDim.Render("loading details…")
@@ -382,6 +428,7 @@ func (m searchModel) help() [][2]string {
 		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s or enter on Search button"},
 		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages"},
 		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · o open · r retry · esc back"},
+		{"attributes", "enter edit · / filter · d clear · c clear all · esc back; values: space toggle · enter apply"},
 	}
 }
 
@@ -392,6 +439,8 @@ func (m searchModel) View(width, height int) string {
 		return panel("Search", m.form.View(w), width, height, true)
 	case statePicker:
 		return panel(m.picker.kind.title(), m.picker.View(), width, height, true)
+	case stateAttributes:
+		return panel(m.attrs.title(), m.attrs.View(), width, height, true)
 	case stateResults:
 		return panel("Results", m.results.View(m.loading), width, height, true)
 	case stateDetail:
@@ -429,13 +478,15 @@ const (
 type formModel struct {
 	focus formField
 
-	keyword    textinput.Model
-	priceFrom  textinput.Model
-	priceTo    textinput.Model
-	attributes textinput.Model
+	keyword   textinput.Model
+	priceFrom textinput.Model
+	priceTo   textinput.Model
 
 	categoryID, brandID, modelID, cantonID, cityID           int
 	categoryName, brandName, modelName, cantonName, cityName string
+
+	// attrs holds interactive category-attribute filters keyed by attr code.
+	attrs map[string]domain.AttributeFilter
 
 	state       string // "" | StateNew | StateUsed
 	listingType string // "" | sell | buy | rent
@@ -462,11 +513,6 @@ func newFormModel() formModel {
 	f.priceTo.Width = 8
 	styleInput(&f.priceTo)
 
-	f.attributes = textinput.New()
-	f.attributes.Placeholder = `e.g. "Boja:Crvena;Godiste:2010-2020"`
-	f.attributes.CharLimit = 300
-	styleInput(&f.attributes)
-
 	f.keyword.Focus() //nolint:errcheck // blink cmd is cosmetic
 	return f
 }
@@ -474,7 +520,7 @@ func newFormModel() formModel {
 // textFocused reports whether the focused row is a text input.
 func (f formModel) textFocused() bool {
 	switch f.focus {
-	case fieldKeyword, fieldPriceFrom, fieldPriceTo, fieldAttributes:
+	case fieldKeyword, fieldPriceFrom, fieldPriceTo:
 		return true
 	}
 	return false
@@ -488,6 +534,10 @@ func (f formModel) focusedIsPicker() bool {
 	}
 	return false
 }
+
+// focusedIsAttributes reports whether the focused row opens the interactive
+// attribute editor.
+func (f formModel) focusedIsAttributes() bool { return f.focus == fieldAttributes }
 
 func (f formModel) focusedIsSubmit() bool { return f.focus == fieldSubmit }
 
@@ -526,6 +576,7 @@ func (f *formModel) setPicked(kind pickerKind, id int, name string) {
 		f.categoryID, f.categoryName = id, name
 		f.brandID, f.brandName = 0, ""
 		f.modelID, f.modelName = 0, ""
+		f.attrs = nil
 	case pickBrands:
 		f.brandID, f.brandName = id, name
 		f.modelID, f.modelName = 0, ""
@@ -548,7 +599,7 @@ func (f *formModel) setFocus(n formField) {
 }
 
 func (f *formModel) applyTextFocus() {
-	for _, in := range []*textinput.Model{&f.keyword, &f.priceFrom, &f.priceTo, &f.attributes} {
+	for _, in := range []*textinput.Model{&f.keyword, &f.priceFrom, &f.priceTo} {
 		in.Blur()
 	}
 	switch f.focus {
@@ -558,14 +609,12 @@ func (f *formModel) applyTextFocus() {
 		f.priceFrom.Focus() //nolint:errcheck
 	case fieldPriceTo:
 		f.priceTo.Focus() //nolint:errcheck
-	case fieldAttributes:
-		f.attributes.Focus() //nolint:errcheck
 	}
 }
 
 // blurText blurs every text input (used when opening a picker).
 func (f *formModel) blurText() {
-	for _, in := range []*textinput.Model{&f.keyword, &f.priceFrom, &f.priceTo, &f.attributes} {
+	for _, in := range []*textinput.Model{&f.keyword, &f.priceFrom, &f.priceTo} {
 		in.Blur()
 	}
 }
@@ -578,8 +627,6 @@ func (f formModel) blink() tea.Cmd {
 	case fieldPriceFrom:
 		return textinput.Blink
 	case fieldPriceTo:
-		return textinput.Blink
-	case fieldAttributes:
 		return textinput.Blink
 	}
 	return nil
@@ -612,12 +659,12 @@ func (f *formModel) cycleFocused(dir int) bool {
 // a user-facing validation error, empty when the query is valid.
 func (f formModel) query() (domain.SearchQuery, string) {
 	q := domain.SearchQuery{
-		Keyword:     strings.TrimSpace(f.keyword.Value()),
-		Attributes:  f.attributes.Value(),
-		State:       f.state,
-		ListingType: f.listingType,
-		SortBy:      f.sortBy,
-		SortOrder:   f.sortOrder,
+		Keyword:          strings.TrimSpace(f.keyword.Value()),
+		ServerAttributes: f.attributeFilters(),
+		State:            f.state,
+		ListingType:      f.listingType,
+		SortBy:           f.sortBy,
+		SortOrder:        f.sortOrder,
 	}
 	if f.categoryID != 0 {
 		id := f.categoryID
@@ -656,6 +703,56 @@ func (f formModel) query() (domain.SearchQuery, string) {
 	return q, ""
 }
 
+// attributeFilterMap returns a copy of the selected attribute filters. The
+// attribute editor owns a copy while it is open, so cancelling never mutates
+// the form mid-edit.
+func (f formModel) attributeFilterMap() map[string]domain.AttributeFilter {
+	out := make(map[string]domain.AttributeFilter, len(f.attrs))
+	for code, filter := range f.attrs {
+		out[code] = filter
+	}
+	return out
+}
+
+// attributeFilters returns the selected filters in a stable order so the
+// encoded request and the form summary do not depend on map iteration.
+func (f formModel) attributeFilters() []domain.AttributeFilter {
+	out := make([]domain.AttributeFilter, 0, len(f.attrs))
+	for _, filter := range f.attrs {
+		out = append(out, filter)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Descriptor.ID != out[j].Descriptor.ID {
+			return out[i].Descriptor.ID < out[j].Descriptor.ID
+		}
+		return out[i].Descriptor.Code < out[j].Descriptor.Code
+	})
+	return out
+}
+
+func (f *formModel) setAttributeFilters(filters map[string]domain.AttributeFilter) {
+	f.attrs = make(map[string]domain.AttributeFilter, len(filters))
+	for code, filter := range filters {
+		f.attrs[code] = filter
+	}
+}
+
+func (f formModel) attributesSummary() string {
+	filters := f.attributeFilters()
+	if len(filters) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(filters))
+	for _, filter := range filters {
+		name := filter.Descriptor.Name
+		if name == "" {
+			name = filter.Descriptor.Code
+		}
+		parts = append(parts, name+"="+formatAttributeFilter(filter))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // cycleStr moves cur one step (dir = ±1) through opts.
 func cycleStr(opts []string, cur string, dir int) string {
 	for i, o := range opts {
@@ -681,8 +778,6 @@ func (f formModel) Update(msg tea.Msg) (formModel, tea.Cmd) {
 		f.priceFrom, cmd = f.priceFrom.Update(msg)
 	case fieldPriceTo:
 		f.priceTo, cmd = f.priceTo.Update(msg)
-	case fieldAttributes:
-		f.attributes, cmd = f.attributes.Update(msg)
 	}
 	return f, cmd
 }
@@ -708,7 +803,7 @@ func (f formModel) View(width int) string {
 		f.segmentedRow("Order", fieldSortOrder,
 			[]segOption{{"asc", domain.SortOrderAsc}, {"desc", domain.SortOrderDesc}},
 			f.sortOrder, width),
-		f.inputRow("Attributes", &f.attributes, fieldAttributes, width),
+		f.pickerRow("Attributes", f.attributesSummary(), fieldAttributes, width),
 		f.submitRow(width),
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
@@ -743,6 +838,7 @@ func (f formModel) pickerRow(label, name string, field formField, width int) str
 	if value == "" {
 		value = "none"
 	}
+	value = truncateWidth(value, max(width-16, 8))
 	arrow := styleDim.Render("▸")
 	valueStyle := styleValue
 	if f.focus == field {
