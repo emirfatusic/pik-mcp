@@ -148,6 +148,11 @@ func inferFormat(flags OutputFlags) string {
 
 func openOutput(flags OutputFlags, fallback io.Writer) (outputTarget, error) {
 	format := inferFormat(flags)
+	switch format {
+	case "txt", "json", "jsonl", "csv", "tsv":
+	default:
+		return outputTarget{}, fmt.Errorf("unknown --format %q (use json, jsonl, csv, tsv or txt)", format)
+	}
 	if fallback == nil {
 		fallback = os.Stdout
 	}
@@ -172,6 +177,26 @@ func (t outputTarget) close() {
 	if t.closer != nil {
 		t.closer.Close() //nolint:errcheck
 	}
+}
+
+// writeJSONLines emits one object per line for --jsonl/--ndjson.
+func writeJSONLines[T any](w io.Writer, items []T) error {
+	for _, item := range items {
+		if err := writeJSONDoc(w, item, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rejectTabular keeps commands that only have text and JSON documents from
+// writing JSON into a .csv or .tsv file. Search, show and watch events have
+// real tabular renderers; taxonomy and attribute listings do not.
+func rejectTabular(t outputTarget, command string) error {
+	if t.format == "csv" || t.format == "tsv" {
+		return fmt.Errorf("%s supports text or JSON output, not %s", command, t.format)
+	}
+	return nil
 }
 
 func writeJSONDoc(w io.Writer, v any, indent bool) error {
@@ -459,7 +484,39 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 		}
 		return out
 	}
-	return ""
+	if s, ok := projectedScalar(item, field); ok {
+		return s
+	}
+	return "?"
+}
+
+// projectedScalar renders an arbitrary dotted field from the same schema the
+// JSON projection uses, so --fields price.amount works in tables and CSV too.
+func projectedScalar(v any, field string) (string, bool) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", false
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", false
+	}
+	val, ok := lookupMap(m, strings.Split(field, "."))
+	if !ok {
+		return "", false
+	}
+	switch t := val.(type) {
+	case nil:
+		return "", true
+	case float64:
+		return trimFloat(t), true
+	case bool:
+		return strconv.FormatBool(t), true
+	case string:
+		return t, true
+	default:
+		return fmt.Sprint(t), true
+	}
 }
 
 func triLabel(v any) string {

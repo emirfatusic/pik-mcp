@@ -25,7 +25,13 @@ func (c *CategoriesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx"); err != nil {
+		return err
+	}
 	if !t.human {
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, cats)
+		}
 		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "categories": cats}, true)
 	}
 	for _, cat := range cats {
@@ -56,7 +62,13 @@ func (c *LocationsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx"); err != nil {
+		return err
+	}
 	if !t.human {
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, countries)
+		}
 		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "countries": countries}, true)
 	}
 	for _, country := range countries {
@@ -92,7 +104,13 @@ func (c *CitiesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx"); err != nil {
+		return err
+	}
 	if !t.human {
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, cities)
+		}
 		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "cities": cities}, true)
 	}
 	for _, city := range cities {
@@ -117,7 +135,13 @@ func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx"); err != nil {
+		return err
+	}
 	if !t.human {
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, brands)
+		}
 		return writeJSONDoc(t.w, map[string]any{
 			"schema_version": domain.SchemaVersion,
 			"brands":         brands,
@@ -153,7 +177,13 @@ func (c *ModelsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx"); err != nil {
+		return err
+	}
 	if !t.human {
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, models)
+		}
 		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "models": models}, true)
 	}
 	for _, model := range models {

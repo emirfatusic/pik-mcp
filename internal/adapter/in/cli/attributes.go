@@ -28,9 +28,15 @@ func (c *AttributesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		return err
 	}
 	defer t.close()
+	if err := rejectTabular(t, "olx attributes"); err != nil {
+		return err
+	}
 
 	if !t.human {
 		if len(t.fields) == 0 {
+			if t.format == "jsonl" {
+				return writeJSONLines(t.w, set.Descriptors)
+			}
 			return writeJSONDoc(t.w, set.Descriptors, true)
 		}
 		projected := make([]map[string]any, 0, len(set.Descriptors))
@@ -40,6 +46,9 @@ func (c *AttributesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 				return err
 			}
 			projected = append(projected, m)
+		}
+		if t.format == "jsonl" {
+			return writeJSONLines(t.w, projected)
 		}
 		return writeJSONDoc(t.w, projected, true)
 	}
