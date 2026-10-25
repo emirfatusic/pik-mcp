@@ -224,3 +224,42 @@ func TestDiscountEndsAtAcceptsUnixAndString(t *testing.T) {
 		t.Error("null should be nil")
 	}
 }
+
+func TestDedupeDoesNotMergeDifferentYears(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, Title: "VW Golf 7 1.6 TDI", UserID: 9, Year: intPtr(2015), Price: 10000},
+		{ID: 2, Title: "VW Golf 7 1.6 TDI", UserID: 9, Year: intPtr(2018), Price: 15000},
+	}
+	res := Dedupe(ads, true)
+	if res.Groups != 0 || ads[1].DuplicateOf != nil {
+		t.Fatalf("different years merged: groups=%d duplicate=%v", res.Groups, ads[1].DuplicateOf)
+	}
+}
+
+func TestFindAttributeAcceptsEquipmentAliases(t *testing.T) {
+	d := ListingDetail{Attributes: []Attribute{
+		{Code: "klima", Name: "Klima uređaj", Value: true},
+		{Code: "tempomat", Name: "Tempomat", Value: true},
+	}}
+	for _, name := range []string{"klima", "ac", "air-conditioning", "cruise", "tempomat"} {
+		if _, ok := d.FindAttribute(name); !ok {
+			t.Errorf("FindAttribute(%q) = not found", name)
+		}
+	}
+	if _, ok := d.FindAttribute("abs"); ok {
+		t.Error("FindAttribute(abs) unexpectedly found")
+	}
+}
+
+func TestRequireAcceptsEnumEquipmentPresence(t *testing.T) {
+	ads := []Ad{{ID: 1, Title: "with climate"}, {ID: 2, Title: "no climate"}, {ID: 3, Title: "old style"}}
+	details := map[int]*ListingDetail{
+		1: {Attributes: []Attribute{{Code: "klima", Name: "Klimatizacija", Value: "Dvozonska"}}},
+		2: {Attributes: []Attribute{{Code: "klima", Name: "Klimatizacija", Value: nil}}},
+		3: {Attributes: []Attribute{{Code: "tempomat", Name: "Tempomat", Value: true}}},
+	}
+	res := ApplyFilters(ads, details, ListingFilters{Require: []string{"ac"}})
+	if len(res.Ads) != 1 || res.Ads[0].ID != 1 {
+		t.Fatalf("require ac = %+v, want only listing 1", res.Ads)
+	}
+}

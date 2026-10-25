@@ -89,6 +89,11 @@ func sameVehicle(a, b Ad) bool {
 	if a.ID == b.ID {
 		return true
 	}
+	// Two ads that disagree on the model year are not the same car, even
+	// when a seller reused the same title/photos.
+	if a.Year != nil && b.Year != nil && *a.Year != *b.Year {
+		return false
+	}
 	titleSim := titleSimilarity(a.Title, b.Title)
 	sameBrand := a.BrandID != 0 && a.BrandID == b.BrandID
 	yearKM := sameYearKM(a, b)

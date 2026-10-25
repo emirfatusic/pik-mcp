@@ -181,9 +181,24 @@ type AttributeGroup struct {
 	Attributes []Attribute
 }
 
-// FindAttribute resolves one attribute by attr_code/name.
+// FindAttribute resolves one attribute by attr_code/name, then by the same
+// friendly aliases accepted by --attr/--require (ac -> klima, cruise ->
+// tempomat, ...). The real code always wins, so a category's own attribute is
+// never shadowed.
 func (d ListingDetail) FindAttribute(name string) (Attribute, bool) {
 	want := NormaliseText(name)
+	if a, ok := d.findAttributeExact(want); ok {
+		return a, true
+	}
+	for _, alias := range attributeAliases[want] {
+		if a, ok := d.findAttributeExact(alias); ok {
+			return a, true
+		}
+	}
+	return Attribute{}, false
+}
+
+func (d ListingDetail) findAttributeExact(want string) (Attribute, bool) {
 	for _, a := range d.Attributes {
 		if NormaliseText(a.Code) == want || NormaliseText(a.Name) == want {
 			return a, true

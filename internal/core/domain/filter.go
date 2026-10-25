@@ -224,7 +224,15 @@ func isExplicitTrue(v any) bool {
 	case bool:
 		return t
 	case string:
-		return strings.EqualFold(strings.TrimSpace(t), "true")
+		s := strings.TrimSpace(t)
+		// Checkbox attributes are booleans, but some "equipment" fields
+		// (notably klima) are enums. A non-empty enum value is an explicit
+		// declaration that the car has the equipment, not a missing value.
+		return s != "" && !strings.EqualFold(s, "false") && s != "0"
+	case float64:
+		return t == 1
+	case int:
+		return t == 1
 	}
 	return false
 }
