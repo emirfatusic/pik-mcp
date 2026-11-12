@@ -111,7 +111,7 @@ func (c *Client) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.Se
 // Listing implements port.OlxGateway.
 func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, error) {
 	var resp domain.ListingDetail
-	url := fmt.Sprintf("%s/api/listings/%d", baseURL, id)
+	url := fmt.Sprintf("%s/listings/%d", baseURL, id)
 	if err := c.getJSON(ctx, url, &resp); err != nil {
 		return domain.ListingDetail{}, err
 	}
