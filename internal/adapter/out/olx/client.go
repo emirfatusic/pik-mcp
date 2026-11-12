@@ -19,7 +19,7 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-const baseURL = "https://olx.ba"
+const baseURL = "https://api.olx.ba"
 
 // Client is an outbound adapter implementing port.OlxGateway over the
 // OLX.ba JSON API.
@@ -121,7 +121,7 @@ func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, err
 // Categories implements port.OlxGateway.
 func (c *Client) Categories(ctx context.Context) ([]domain.Category, error) {
 	var resp categoryListResponse
-	if err := c.getJSON(ctx, baseURL+"/api/categories?include_all=1", &resp); err != nil {
+	if err := c.getJSON(ctx, baseURL+"/categories?include_all=1", &resp); err != nil {
 		return nil, err
 	}
 	return resp.Data, nil
@@ -130,7 +130,7 @@ func (c *Client) Categories(ctx context.Context) ([]domain.Category, error) {
 // CategoryAttributes implements port.OlxGateway.
 func (c *Client) CategoryAttributes(ctx context.Context, categoryID int) ([]domain.CategoryAttribute, error) {
 	var resp attributeListResponse
-	url := fmt.Sprintf("%s/api/categories/%d/attributes", baseURL, categoryID)
+	url := fmt.Sprintf("%s/categories/%d/attributes", baseURL, categoryID)
 	if err := c.getJSON(ctx, url, &resp); err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func (c *Client) CategoryAttributes(ctx context.Context, categoryID int) ([]doma
 // Locations implements port.OlxGateway.
 func (c *Client) Locations(ctx context.Context) ([]domain.Country, error) {
 	var resp locationListResponse
-	if err := c.getJSON(ctx, baseURL+"/api/country-states", &resp); err != nil {
+	if err := c.getJSON(ctx, baseURL+"/country-states", &resp); err != nil {
 		return nil, err
 	}
 	return resp.Data, nil
@@ -149,7 +149,7 @@ func (c *Client) Locations(ctx context.Context) ([]domain.Country, error) {
 // Cities implements port.OlxGateway.
 func (c *Client) Cities(ctx context.Context, cantonID int) ([]domain.City, error) {
 	var resp cityListResponse
-	url := fmt.Sprintf("%s/api/cantons/%d/cities", baseURL, cantonID)
+	url := fmt.Sprintf("%s/cantons/%d/cities", baseURL, cantonID)
 	if err := c.getJSON(ctx, url, &resp); err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (c *Client) Cities(ctx context.Context, cantonID int) ([]domain.City, error
 // Brands implements port.OlxGateway.
 func (c *Client) Brands(ctx context.Context, categoryID int) ([]domain.Brand, domain.BrandMeta, error) {
 	var resp brandListResponse
-	url := fmt.Sprintf("%s/api/categories/%d/brands", baseURL, categoryID)
+	url := fmt.Sprintf("%s/categories/%d/brands", baseURL, categoryID)
 	if err := c.getJSON(ctx, url, &resp); err != nil {
 		return nil, domain.BrandMeta{}, err
 	}
@@ -169,7 +169,7 @@ func (c *Client) Brands(ctx context.Context, categoryID int) ([]domain.Brand, do
 // Models implements port.OlxGateway.
 func (c *Client) Models(ctx context.Context, categoryID, brandID int) ([]domain.Model, error) {
 	var resp modelListResponse
-	url := fmt.Sprintf("%s/api/categories/%d/brands/%d/models", baseURL, categoryID, brandID)
+	url := fmt.Sprintf("%s/categories/%d/brands/%d/models", baseURL, categoryID, brandID)
 	if err := c.getJSON(ctx, url, &resp); err != nil {
 		return nil, err
 	}

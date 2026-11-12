@@ -22,7 +22,7 @@ func TestBuildSearchURL(t *testing.T) {
 			name:  "defaults only",
 			query: domain.SearchQuery{},
 			contains: []string{
-				"https://olx.ba/api/search?",
+				"https://api.olx.ba/search?",
 				"per_page=40",
 			},
 			absent: []string{"q=", "category_id=", "page=", "attr=", "state=", "listing_type=", "sort_by=", "sort_order="},

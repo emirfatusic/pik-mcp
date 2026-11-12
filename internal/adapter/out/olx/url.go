@@ -83,7 +83,7 @@ func buildSearchURL(q domain.SearchQuery) string {
 		v.Set("page", strconv.Itoa(q.Page))
 	}
 
-	return baseURL + "/api/search?" + v.Encode()
+	return baseURL + "/search?" + v.Encode()
 }
 
 func appendIDs(ids []int, single *int) []int {
