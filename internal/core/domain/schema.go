@@ -70,6 +70,7 @@ type SearchItem struct {
 	CreatedAt       *string    `json:"created_at"`
 	UpdatedAt       *string    `json:"updated_at"`
 	DuplicateOf     *int       `json:"duplicate_of"`
+	SimilarityScore *float64   `json:"similarity_score,omitempty"`
 	Detail          *DetailDoc `json:"detail"`
 }
 

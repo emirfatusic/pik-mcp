@@ -21,7 +21,7 @@ func TestShowCmdJSONAndResume(t *testing.T) {
 		2: {ID: 2, Title: "two", Price: 2000, Available: true},
 	}}
 	var out bytes.Buffer
-	cmd := &ShowCmd{IDs: []int{1}, OutputFlags: OutputFlags{JSON: true}}
+	cmd := &ShowCmd{IDs: []string{"1"}, OutputFlags: OutputFlags{JSON: true}}
 	if err := cmd.Run(context.Background(), gw, &out); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestShowCmdJSONAndResume(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "details.jsonl")
-	first := &ShowCmd{IDs: []int{1, 2}, OutputFlags: OutputFlags{JSONL: true, Out: path}}
+	first := &ShowCmd{IDs: []string{"https://olx.ba/artikal/1", "https://www.olx.ba/artikal/2/some-slug"}, OutputFlags: OutputFlags{JSONL: true, Out: path}}
 	if err := first.Run(context.Background(), gw, &bytes.Buffer{}); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestShowCmdJSONAndResume(t *testing.T) {
 	if lines := strings.Count(strings.TrimSpace(string(raw)), "\n") + 1; lines != 2 {
 		t.Fatalf("first run lines = %d\n%s", lines, raw)
 	}
-	second := &ShowCmd{IDs: []int{1, 2}, Resume: true, OutputFlags: OutputFlags{JSONL: true, Out: path}}
+	second := &ShowCmd{IDs: []string{"1", "2"}, Resume: true, OutputFlags: OutputFlags{JSONL: true, Out: path}}
 	if err := second.Run(context.Background(), gw, &bytes.Buffer{}); err != nil {
 		t.Fatalf("resume run: %v", err)
 	}

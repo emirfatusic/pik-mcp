@@ -95,6 +95,16 @@ var fieldAliases = map[string]string{
 	"seller_type": "seller",
 	"brand_name":  "brand", "model_name": "model",
 	"engine_cc": "engine_cc", "power_kw": "power_kw",
+	"score": "similarity_score",
+}
+
+func fieldsNeedDetails(fields []string) bool {
+	for _, f := range fields {
+		if f == "attributes" || f == "detail" || strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
+			return true
+		}
+	}
+	return false
 }
 
 func normaliseField(f string) string {
@@ -239,11 +249,21 @@ func project(v any, fields []string) (map[string]any, error) {
 	projected := make(map[string]any, len(fields))
 	for _, f := range fields {
 		parts := strings.Split(f, ".")
-		if val, ok := lookupMap(m, parts); ok {
+		if val, ok := lookupField(m, parts); ok {
 			setMap(projected, parts, val)
 		}
 	}
 	return projected, nil
+}
+
+func lookupField(m map[string]any, parts []string) (any, bool) {
+	if val, ok := lookupMap(m, parts); ok {
+		return val, true
+	}
+	if len(parts) >= 2 && parts[0] == "attributes" {
+		return lookupMap(m, append([]string{"detail"}, parts...))
+	}
+	return nil, false
 }
 
 func lookupMap(m map[string]any, path []string) (any, bool) {
@@ -463,6 +483,11 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 			return ""
 		}
 		return strconv.Itoa(*item.DuplicateOf)
+	case "similarity_score":
+		if item.SimilarityScore == nil {
+			return ""
+		}
+		return trimFloat(*item.SimilarityScore)
 	case "discount":
 		if !item.Price.HasDiscount || item.Price.Regular == nil {
 			return ""
@@ -501,7 +526,7 @@ func projectedScalar(v any, field string) (string, bool) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return "", false
 	}
-	val, ok := lookupMap(m, strings.Split(field, "."))
+	val, ok := lookupField(m, strings.Split(field, "."))
 	if !ok {
 		return "", false
 	}

@@ -20,7 +20,8 @@ type SearchCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	Keyword     string   `arg:"" optional:"" help:"Search keyword."`
+	Keyword     string   `arg:"" optional:"" help:"Search keyword (supports 'a | b' or 'a OR b')."`
+	Or          []string `name:"or" sep:"none" help:"Additional OR search keyword (repeatable; merged and deduplicated)."`
 	Category    *int     `name:"category" short:"c" help:"Category ID."`
 	Brand       []string `name:"brand" help:"Brand ID or name (repeatable/comma-separated; names need -c)."`
 	Model       []string `name:"model" help:"Model ID or name (repeatable/comma-separated; names need -c and --brand)."`
@@ -31,7 +32,7 @@ type SearchCmd struct {
 	City        []string `name:"city" help:"City ID or name (repeatable/comma-separated)."`
 	Near        string   `name:"near" help:"Centre for distance filtering: city name or lat,lon."`
 	Radius      float64  `name:"radius" default:"50" help:"Radius in km with --near (default 50)."`
-	Attr        []string `name:"attr" help:"Validated attribute filter CODE:VALUE (repeatable), e.g. gorivo:benzin."`
+	Attr        []string `name:"attr" sep:"none" help:"Validated attribute filter CODE:VALUE or CODE>=NUM (repeatable; comma or | for OR), e.g. display-incha:14,14.1."`
 	State       *string  `name:"state" help:"Item condition."`
 	ListingType *string  `name:"listing-type" help:"Listing type."`
 	SortBy      *string  `name:"sort-by" help:"Sort field: year,km,price,created,renewed,distance."`
@@ -152,7 +153,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		printExplain(gateway, plan.q, plan.reports, c.HTTPFlags)
 	}
 
-	ads, stats, err := c.fetch(ctx, gateway, plan.q)
+	ads, stats, err := c.fetchAll(ctx, gateway, plan)
 	if err != nil {
 		return err
 	}
@@ -231,9 +232,10 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 
 	items := make([]domain.SearchItem, 0, len(ads))
+	embedDetail := c.Details || fieldsNeedDetails(splitFields(c.Fields))
 	for _, ad := range ads {
 		var detail *domain.ListingDetail
-		if c.Details {
+		if embedDetail {
 			detail = details[ad.ID]
 		}
 		items = append(items, domain.NewSearchItem(ad, detail))
@@ -247,20 +249,29 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 // searchPlan is everything resolved before the first request.
 type searchPlan struct {
 	q           domain.SearchQuery
+	keywords    []string
 	filters     domain.ListingFilters
 	reports     []domain.FilterReport
 	needDetails bool
 }
 
 func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (searchPlan, error) {
-	plan := searchPlan{q: domain.SearchQuery{
-		Keyword:    c.Keyword,
-		CategoryID: c.Category,
-		PriceFrom:  c.PriceFrom,
-		PriceTo:    c.PriceTo,
-		PerPage:    c.PerPage,
-		Page:       c.Page,
-	}}
+	keywords := splitOrKeywords(c.Keyword, c.Or)
+	firstKeyword := ""
+	if len(keywords) > 0 {
+		firstKeyword = keywords[0]
+	}
+	plan := searchPlan{
+		keywords: keywords,
+		q: domain.SearchQuery{
+			Keyword:    firstKeyword,
+			CategoryID: c.Category,
+			PriceFrom:  c.PriceFrom,
+			PriceTo:    c.PriceTo,
+			PerPage:    c.PerPage,
+			Page:       c.Page,
+		},
+	}
 	if c.Page <= 0 {
 		plan.q.Page = 1
 	}
@@ -337,8 +348,10 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	if c.ListingType != nil {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "listing_type", Value: *c.ListingType, Kind: "enum", Source: domain.FilterServer, Applied: true})
 	}
-	if c.Keyword != "" {
-		plan.reports = append(plan.reports, domain.FilterReport{Name: "q", Value: c.Keyword, Kind: "text", Source: domain.FilterServer, Applied: true})
+	if len(keywords) == 1 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "q", Value: keywords[0], Kind: "text", Source: domain.FilterServer, Applied: true})
+	} else if len(keywords) > 1 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "q", Value: strings.Join(keywords, " | "), Kind: "text-or", Source: domain.FilterServer, Applied: true})
 	}
 	if c.Category != nil {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(*c.Category), Kind: "id", Source: domain.FilterServer, Applied: true})
@@ -432,7 +445,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	if c.HasDescription || len(c.DescContains) > 0 || len(c.DescExcludes) > 0 || len(plan.filters.Require) > 0 || c.UpdatedSince != "" {
 		plan.needDetails = true
 	}
-	if c.Details {
+	if c.Details || fieldsNeedDetails(splitFields(c.Fields)) {
 		plan.needDetails = true
 	}
 	if c.NewerThan != "" {
@@ -483,20 +496,22 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 		}
 	}
 
-	addServer := func(spec string) error {
-		if !haveSet {
-			return nil
+	var resolvedServer []domain.AttributeFilter
+	addFilter := func(f domain.AttributeFilter) {
+		isFreeString := f.Descriptor.Type == "string" && len(f.Descriptor.Values) == 0
+		if f.Descriptor.Filterable && !isFreeString {
+			resolvedServer = append(resolvedServer, f)
 		}
-		f, err := domain.ResolveAttributeSpec(set, spec)
-		if err != nil {
-			return err
+		if f.NeedsClientCheck() {
+			plan.filters.AttrChecks = append(plan.filters.AttrChecks, f)
+			plan.needDetails = true
+			if !f.Descriptor.Filterable || isFreeString {
+				plan.reports = append(plan.reports, domain.FilterReport{
+					Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
+					Source: domain.FilterClient, Applied: true, Note: "client-side over hydrated details",
+				})
+			}
 		}
-		plan.q.ServerAttributes = append(plan.q.ServerAttributes, f)
-		plan.reports = append(plan.reports, domain.FilterReport{
-			Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
-			Source: domain.FilterServer, Applied: true,
-		})
-		return nil
 	}
 	clientOnly := func(name, value, kind string, note string) {
 		plan.reports = append(plan.reports, domain.FilterReport{
@@ -504,11 +519,15 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 		})
 	}
 
-	for _, spec := range c.Attr {
+	if len(c.Attr) > 0 {
 		// Explicit --attr is a promise to the user: an unknown code or value
 		// must fail instead of being quietly downgraded.
-		if err := addServer(spec); err != nil {
+		fs, err := domain.ResolveAttributeSpecs(set, c.Attr)
+		if err != nil {
 			return plan, err
+		}
+		for _, f := range fs {
+			addFilter(f)
 		}
 	}
 	// Derived filters are best-effort: if the category has no such
@@ -521,7 +540,12 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 		if !ok || !d.Filterable {
 			return false, nil
 		}
-		return true, addServer(spec)
+		f, err := domain.ResolveAttributeSpec(set, spec)
+		if err != nil {
+			return false, err
+		}
+		addFilter(f)
+		return true, nil
 	}
 	if c.Fuel != "" {
 		fuel := canonicalFuel(c.Fuel)
@@ -579,6 +603,20 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 		return plan, err
 	}
 
+	if len(resolvedServer) > 0 {
+		plan.q.ServerAttributes = domain.MergeAttributeFilters(resolvedServer)
+		for _, f := range plan.q.ServerAttributes {
+			note := ""
+			if f.StrictMin || f.StrictMax {
+				note = "strict bound enforced client-side"
+			}
+			plan.reports = append(plan.reports, domain.FilterReport{
+				Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
+				Source: domain.FilterServer, Applied: true, Note: note,
+			})
+		}
+	}
+
 	// Client filter reports for things the API cannot do.
 	if c.Near != "" {
 		// added by Run once the point resolves
@@ -606,6 +644,36 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	}
 
 	return plan, nil
+}
+
+func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan searchPlan) ([]domain.Ad, domain.PageStats, error) {
+	if len(plan.keywords) <= 1 {
+		return c.fetch(ctx, gateway, plan.q)
+	}
+	seen := make(map[int]bool)
+	var merged []domain.Ad
+	stats := domain.PageStats{CurrentPage: 1, Pages: 1, PerPage: plan.q.PerPage}
+	for _, kw := range plan.keywords {
+		sub := plan.q
+		sub.Keyword = kw
+		ads, subStats, err := c.fetch(ctx, gateway, sub)
+		if err != nil {
+			return nil, stats, err
+		}
+		stats.Total += subStats.Total
+		for _, ad := range ads {
+			if seen[ad.ID] {
+				continue
+			}
+			seen[ad.ID] = true
+			merged = append(merged, ad)
+		}
+	}
+	stats.Fetched = len(merged)
+	if len(merged) > stats.Total {
+		stats.Total = len(merged)
+	}
+	return merged, stats, nil
 }
 
 func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain.SearchQuery) ([]domain.Ad, domain.PageStats, error) {
@@ -862,6 +930,53 @@ func joinInts(ids []int) string {
 	return strings.Join(parts, ",")
 }
 
+func splitOrKeywords(keyword string, extra []string) []string {
+	var raw []string
+	if strings.TrimSpace(keyword) != "" {
+		raw = append(raw, keyword)
+	}
+	raw = append(raw, extra...)
+
+	var out []string
+	seen := make(map[string]bool)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, s)
+	}
+	for _, item := range raw {
+		for _, pipePart := range strings.Split(item, "|") {
+			for _, orPart := range splitWordOR(pipePart) {
+				add(orPart)
+			}
+		}
+	}
+	return out
+}
+
+// splitWordOR splits on uppercase " OR " surrounded by whitespace so normal
+// lowercase words (e.g. "or") are never treated as boolean operators.
+func splitWordOR(s string) []string {
+	var parts []string
+	for {
+		idx := strings.Index(s, " OR ")
+		if idx < 0 {
+			parts = append(parts, s)
+			break
+		}
+		parts = append(parts, s[:idx])
+		s = s[idx+4:]
+	}
+	return parts
+}
+
 func splitList(values []string) []string {
 	var out []string
 	for _, v := range values {
@@ -903,6 +1018,9 @@ func (c *SearchCmd) commandLine() string {
 		} else {
 			b.WriteString(c.Keyword)
 		}
+	}
+	for _, v := range c.Or {
+		fmt.Fprintf(&b, " --or %q", v)
 	}
 	if c.Category != nil {
 		fmt.Fprintf(&b, " -c %d", *c.Category)

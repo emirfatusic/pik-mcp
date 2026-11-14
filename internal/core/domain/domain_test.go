@@ -277,3 +277,139 @@ func TestRequireAcceptsEnumEquipmentPresence(t *testing.T) {
 		t.Fatalf("require ac = %+v, want listings 1 and 4", res.Ads)
 	}
 }
+
+func TestParseListingID(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    int
+		wantErr bool
+	}{
+		{in: "79571154", want: 79571154},
+		{in: "https://olx.ba/artikal/79571154", want: 79571154},
+		{in: "https://www.olx.ba/artikal/79571154/laptop-lenovo?ref=1#top", want: 79571154},
+		{in: "http://olx.ba/artikal/80511083/", want: 80511083},
+		{in: "olx.ba/artikal/12345", want: 12345},
+		{in: "https://example.com/artikal/79571154", wantErr: true},
+		{in: "0", wantErr: true},
+		{in: "not-an-id", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := ParseListingID(tt.in)
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("ParseListingID(%q) = %d, want error", tt.in, got)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("ParseListingID(%q) = %d, %v; want %d", tt.in, got, err, tt.want)
+		}
+	}
+}
+
+func TestResolveAttributeOperatorsAndMerging(t *testing.T) {
+	set := AttributeSet{CategoryID: 39, Descriptors: []AttributeDescriptor{
+		{ID: 265, Code: "display-incha", Name: "Display", Type: "enum", Filterable: true, Values: []string{"14", "14.1", "15.6"}},
+		{ID: 4784, Code: "ssd-kapacitet-gb", Name: "SSD", Type: "number", Filterable: true},
+		{ID: 5054, Code: "model-procesora", Name: "Model procesora", Type: "string", Filterable: true},
+	}}
+
+	fs, err := ResolveAttributeSpecs(set, []string{
+		"display-incha:14|14.1",
+		"display-incha:14",
+		"ssd-kapacitet-gb>=256",
+		"ssd-kapacitet-gb<=512",
+		"model-procesora:1235U",
+	})
+	if err != nil {
+		t.Fatalf("ResolveAttributeSpecs: %v", err)
+	}
+	if len(fs) != 3 {
+		t.Fatalf("merged filters = %d (%+v), want 3", len(fs), fs)
+	}
+	if got := fs[0].Encode(); got != "265(14,14.1)" {
+		t.Errorf("enum OR encode = %q, want 265(14,14.1)", got)
+	}
+	if got := fs[1].Encode(); got != "4784(256-512)" {
+		t.Errorf("numeric merged encode = %q, want 4784(256-512)", got)
+	}
+	if !fs[2].NeedsClientCheck() || fs[2].Values[0] != "1235U" {
+		t.Errorf("string filter = %+v", fs[2])
+	}
+
+	strict, err := ResolveAttributeSpec(set, "ssd-kapacitet-gb>256")
+	if err != nil {
+		t.Fatalf("strict >: %v", err)
+	}
+	if !strict.StrictMin || !strict.NeedsClientCheck() || strict.Encode() != "4784(256-)" {
+		t.Errorf("strict filter = %+v", strict)
+	}
+
+	if _, err := ResolveAttributeSpec(set, "display-incha>=14"); err == nil {
+		t.Error("expected error for >= on enum attribute")
+	}
+}
+
+func TestApplyFiltersAttrChecksStrictAndString(t *testing.T) {
+	set := AttributeSet{CategoryID: 39, Descriptors: []AttributeDescriptor{
+		{ID: 4784, Code: "ssd-kapacitet-gb", Type: "number", Filterable: true},
+		{ID: 5054, Code: "model-procesora", Type: "string", Filterable: true},
+	}}
+	fs, err := ResolveAttributeSpecs(set, []string{"ssd-kapacitet-gb>256", "model-procesora:1235U"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads := []Ad{{ID: 1}, {ID: 2}, {ID: 3}}
+	details := map[int]*ListingDetail{
+		1: {ID: 1, Attributes: []Attribute{
+			{Code: "ssd-kapacitet-gb", Type: "number", Value: float64(256)},
+			{Code: "model-procesora", Type: "string", Value: "I5 1235U"},
+		}},
+		2: {ID: 2, Attributes: []Attribute{
+			{Code: "ssd-kapacitet-gb", Type: "number", Value: float64(512)},
+			{Code: "model-procesora", Type: "string", Value: "Intel Core i5-1235U"},
+		}},
+		3: {ID: 3, Attributes: []Attribute{
+			{Code: "ssd-kapacitet-gb", Type: "number", Value: float64(512)},
+			{Code: "model-procesora", Type: "string", Value: "i5-1135G7"},
+		}},
+	}
+	res := ApplyFilters(ads, details, ListingFilters{AttrChecks: fs})
+	if len(res.Ads) != 1 || res.Ads[0].ID != 2 {
+		t.Fatalf("filtered = %+v, want only ID 2", res.Ads)
+	}
+}
+
+func TestBuildSimilarQueriesAndScoreSimilarity(t *testing.T) {
+	src := ListingDetail{
+		ID:         79571154,
+		Title:      `Laptop Lenovo i5 1235U 12gen. 14" 256SSD`,
+		Price:      500,
+		State:      "used",
+		CategoryID: 39,
+		Brand:      Ref{ID: 986, Name: "Lenovo"},
+		Attributes: []Attribute{
+			{Code: "display-incha", Type: "string", Value: "14.1"},
+			{Code: "ram", Type: "string", Value: "8 GB"},
+			{Code: "model-procesora", Type: "string", Value: "I5 1235U"},
+		},
+	}
+	qs := BuildSimilarQueries(src, SimilarOptions{PriceMargin: 0.5})
+	if len(qs) < 2 {
+		t.Fatalf("expected >= 2 queries, got %+v", qs)
+	}
+	if qs[0].PriceFrom == nil || *qs[0].PriceFrom != 250 || qs[0].PriceTo == nil || *qs[0].PriceTo != 750 {
+		t.Errorf("price window = %v..%v", qs[0].PriceFrom, qs[0].PriceTo)
+	}
+
+	exact := Ad{ID: 10, Title: `Lenovo ThinkPad L14 Gen3 i5 1235U 14"`, BrandID: 986, BrandName: "Lenovo", Price: 520, State: "used"}
+	exactDet := &ListingDetail{ID: 10, Attributes: []Attribute{
+		{Code: "display-incha", Type: "string", Value: "14"},
+		{Code: "ram", Type: "string", Value: "8 GB"},
+		{Code: "model-procesora", Type: "string", Value: "i5-1235U"},
+	}}
+	far := Ad{ID: 11, Title: "HP Gaming 17.3 i7", BrandID: 200, BrandName: "HP", Price: 1800, State: "new"}
+	if s1, s2 := ScoreSimilarity(src, exact, exactDet), ScoreSimilarity(src, far, nil); s1 <= s2 {
+		t.Errorf("expected exact match (%v) > far match (%v)", s1, s2)
+	}
+}

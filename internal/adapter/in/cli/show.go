@@ -22,8 +22,8 @@ type ShowCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	IDs       []int  `arg:"" optional:"" help:"Listing IDs."`
-	IDsFile   string `name:"ids-file" help:"File with one listing ID per line ('-' reads stdin)."`
+	IDs       []string `arg:"" optional:"" help:"Listing IDs or OLX.ba article URLs."`
+	IDsFile   string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	Resume    bool   `name:"resume" help:"With --out, skip IDs already present in the output file."`
 	NoImages  bool   `name:"no-images" help:"Do not print image URLs."`
 	Specified bool   `name:"equipment-specified" help:"Hide equipment the seller did not declare."`
@@ -179,7 +179,14 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Write
 }
 
 func (c *ShowCmd) collectIDs() ([]int, error) {
-	ids := append([]int{}, c.IDs...)
+	ids := make([]int, 0, len(c.IDs))
+	for _, raw := range c.IDs {
+		id, err := domain.ParseListingID(raw)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
 	if c.IDsFile == "" {
 		return dedupeInts(ids), nil
 	}
@@ -202,9 +209,9 @@ func (c *ShowCmd) collectIDs() ([]int, error) {
 		}
 		fields := strings.Fields(line)
 		for _, f := range fields {
-			id, err := strconv.Atoi(f)
+			id, err := domain.ParseListingID(f)
 			if err != nil {
-				return nil, fmt.Errorf("invalid listing ID %q in %s", f, c.IDsFile)
+				return nil, fmt.Errorf("invalid listing ID or URL %q in %s: %w", f, c.IDsFile, err)
 			}
 			ids = append(ids, id)
 		}

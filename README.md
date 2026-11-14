@@ -18,13 +18,21 @@ pik search -c 18 --canton 3 --price-to 9780 --fuel benzin
 # Validated attribute filters (discover the real codes first).
 pik attributes 18
 pik search -c 18 --attr gorivo:benzin --attr godiste:2008-2013
+pik search -c 39 --attr "display-incha:14,14.1" --attr "ssd-kapacitet-gb>=256"
+
+# OR keywords (pipe, uppercase OR, or repeatable --or).
+pik search "1235U | 5650U" -c 39 --fields id,title,price,attributes.ram
+
+# Find and rank listings similar to a reference listing ID or URL.
+pik similar https://olx.ba/artikal/79571154 --limit 20
 
 # Full dataset: all pages, detail hydration, resumable JSONL export.
 pik search -c 18 --canton 3 --all --details --out cars.jsonl
 
-# Detail by ID, stdin or an ids file; --resume skips rows already in --out.
+# Detail by ID, OLX.ba URL, stdin or an ids file; --resume skips rows already in --out.
 pik show 80511083
-cat ids.txt | olx show --stdin --jsonl --out details.jsonl --resume
+pik show https://olx.ba/artikal/79571154
+cat ids.txt | olx show --ids-file - --jsonl --out details.jsonl --resume
 
 # Names instead of IDs, distance, sorting.
 pik search --canton "Tuzlanski kanton" --city Tuzla --near Tuzla --radius 80 --sort-by distance

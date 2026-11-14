@@ -27,7 +27,7 @@ var fieldHeaders = map[string]string{
 	"url": "LINK", "state": "STATE", "photo_count": "PHOTOS",
 	"brand": "BRAND", "model": "MODEL", "body": "BODY", "doors": "DOORS",
 	"listing_type": "TYPE", "duplicate_of": "DUP", "discount": "DISCOUNT",
-	"price_eur": "PRICE EUR",
+	"price_eur": "PRICE EUR", "similarity_score": "SCORE",
 }
 
 // printAds renders search results as a table, followed by pagination hints.
@@ -66,7 +66,11 @@ func printAds(w io.Writer, items []domain.SearchItem, stats domain.PageStats, cm
 	for i, f := range fields {
 		headers[i] = fieldHeaders[f]
 		if headers[i] == "" {
-			headers[i] = strings.ToUpper(f)
+			if strings.HasPrefix(f, "attributes.") {
+				headers[i] = strings.ToUpper(strings.TrimPrefix(f, "attributes."))
+			} else {
+				headers[i] = strings.ToUpper(f)
+			}
 		}
 	}
 	fmt.Fprintln(tw, strings.Join(headers, "\t"))

@@ -1,0 +1,480 @@
+package domain
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// SimilarOptions configures candidate query generation for `pik similar`.
+type SimilarOptions struct {
+	PriceMargin float64
+	PriceFrom   *int
+	PriceTo     *int
+	BrandIDs    []int
+	CantonIDs   []int
+	CityIDs     []int
+	SameBrand   bool
+	SameState   bool
+	PerPage     int
+}
+
+// BuildSimilarQueries produces a compact set of complementary SearchQueries to
+// collect candidate listings similar to src without hammering the API.
+func BuildSimilarQueries(src ListingDetail, opts SimilarOptions) []SearchQuery {
+	perPage := opts.PerPage
+	if perPage <= 0 {
+		perPage = MaxPerPage
+	}
+
+	priceFrom, priceTo := resolveSimilarPriceWindow(src.Price, opts)
+	state := ""
+	if opts.SameState && src.State != "" {
+		state = src.State
+	}
+
+	base := SearchQuery{
+		PriceFrom: priceFrom,
+		PriceTo:   priceTo,
+		CantonIDs: append([]int(nil), opts.CantonIDs...),
+		CityIDs:   append([]int(nil), opts.CityIDs...),
+		State:     state,
+		PerPage:   perPage,
+		Page:      1,
+	}
+	if src.CategoryID != 0 {
+		cat := src.CategoryID
+		base.CategoryID = &cat
+	}
+
+	var queries []SearchQuery
+	seenKeys := map[string]bool{}
+	add := func(q SearchQuery) {
+		k := querySignature(q)
+		if seenKeys[k] {
+			return
+		}
+		seenKeys[k] = true
+		queries = append(queries, q)
+	}
+
+	brandIDs := append([]int(nil), opts.BrandIDs...)
+	if len(brandIDs) == 0 && (opts.SameBrand || src.Brand.ID != 0) && src.Brand.ID != 0 {
+		brandIDs = []int{src.Brand.ID}
+	}
+
+	// 1. Same brand (and model if available) within category & price window.
+	if len(brandIDs) > 0 {
+		if src.ModelID != 0 {
+			qModel := base
+			qModel.BrandIDs = brandIDs
+			m := src.ModelID
+			qModel.ModelID = &m
+			add(qModel)
+		}
+		qBrand := base
+		qBrand.BrandIDs = brandIDs
+		add(qBrand)
+	}
+
+	// 2. Spec/model token queries (across all brands unless --same-brand).
+	if !opts.SameBrand || len(brandIDs) == 0 {
+		for _, kw := range extractSearchKeywords(src) {
+			qKW := base
+			qKW.Keyword = kw
+			if opts.SameBrand && len(brandIDs) > 0 {
+				qKW.BrandIDs = brandIDs
+			}
+			add(qKW)
+		}
+	} else {
+		// Even with --same-brand, add the top distinctive spec keyword so
+		// sellers who left the brand attribute unset or have >100 results match.
+		kws := extractSearchKeywords(src)
+		if len(kws) > 0 {
+			qKW := base
+			qKW.BrandIDs = brandIDs
+			qKW.Keyword = kws[0]
+			add(qKW)
+		}
+	}
+
+	// 3. Fallback broad category query when neither brand nor keywords yielded anything.
+	if len(queries) == 0 {
+		add(base)
+	}
+	return queries
+}
+
+func resolveSimilarPriceWindow(srcPrice float64, opts SimilarOptions) (*int, *int) {
+	pf, pt := opts.PriceFrom, opts.PriceTo
+	if srcPrice > 0 && opts.PriceMargin > 0 {
+		if pf == nil {
+			v := int(math.Floor(srcPrice * (1 - opts.PriceMargin)))
+			if v < 1 {
+				v = 1
+			}
+			pf = &v
+		}
+		if pt == nil {
+			v := int(math.Ceil(srcPrice * (1 + opts.PriceMargin)))
+			if v < 1 {
+				v = 1
+			}
+			pt = &v
+		}
+	}
+	return pf, pt
+}
+
+func querySignature(q SearchQuery) string {
+	var b strings.Builder
+	b.WriteString(q.Keyword)
+	b.WriteByte('|')
+	if q.CategoryID != nil {
+		b.WriteString(strconv.Itoa(*q.CategoryID))
+	}
+	b.WriteByte('|')
+	for i, id := range q.BrandIDs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.Itoa(id))
+	}
+	b.WriteByte('|')
+	if q.ModelID != nil {
+		b.WriteString(strconv.Itoa(*q.ModelID))
+	}
+	b.WriteByte('|')
+	b.WriteString(q.State)
+	return b.String()
+}
+
+var similarStopWords = map[string]bool{
+	"prodajem": true, "prodaja": true, "akcija": true, "hitno": true, "novo": true, "nov": true,
+	"polovan": true, "polovno": true, "stanje": true, "odlicno": true, "odlican": true, "kao": true,
+	"top": true, "super": true, "extra": true, "bez": true, "zamjena": true, "zamjene": true,
+	"garancija": true, "mjeseci": true, "godina": true, "laptop": true, "racunar": true,
+	"auto": true, "automobil": true, "vozilo": true, "stan": true, "kuca": true, "mobitel": true,
+	"telefon": true, "sa": true, "za": true, "na": true, "od": true, "do": true, "ili": true,
+	"je": true, "su": true, "ima": true, "nema": true, "full": true, "oprema": true,
+	"gb": true, "tb": true, "ssd": true, "hdd": true, "ram": true, "ddr4": true, "ddr5": true,
+	"fhd": true, "ips": true, "led": true, "win": true, "windows": true, "refurb": true,
+}
+
+// extractSearchKeywords picks up to 2 high-signal search keywords from src
+// (for example a CPU model like "1235U" or a concise model phrase from title).
+func extractSearchKeywords(src ListingDetail) []string {
+	var kws []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		key := strings.ToLower(s)
+		if s == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		kws = append(kws, s)
+	}
+
+	brandNorm := NormaliseText(src.Brand.Name)
+	attrs := src.TriStateAttributes()
+	for _, code := range []string{"model-procesora", "model", "oznaka"} {
+		if raw, ok := attrs[code]; ok && raw != nil {
+			tokens := alphaNumTokens(fmtString(raw))
+			// Prefer a specific alphanumeric code (contains both letters and digits).
+			for _, tok := range tokens {
+				if hasLetterAndDigit(tok) && len(tok) >= 4 {
+					add(tok)
+					break
+				}
+			}
+		}
+	}
+
+	// Look for high-signal alphanumeric model codes in the title (e.g. 1235U, L14, T14s, 5650U).
+	titleTokens := alphaNumTokens(src.Title)
+	for _, tok := range titleTokens {
+		norm := NormaliseText(tok)
+		if norm == brandNorm || similarStopWords[norm] {
+			continue
+		}
+		if hasLetterAndDigit(tok) && len(tok) >= 3 && len(kws) < 2 {
+			add(tok)
+		}
+	}
+
+	// If still fewer than 2 keywords, build a short 2-token title phrase excluding brand/stopwords.
+	if len(kws) < 2 {
+		var parts []string
+		for _, tok := range titleTokens {
+			norm := NormaliseText(tok)
+			if norm == brandNorm || similarStopWords[norm] || len(tok) < 2 {
+				continue
+			}
+			parts = append(parts, tok)
+			if len(parts) == 2 {
+				break
+			}
+		}
+		if len(parts) > 0 {
+			add(strings.Join(parts, " "))
+		}
+	}
+	return kws
+}
+
+// ScoreSimilarity computes a similarity score (>= 0) between src and cand.
+// When candDetail is non-nil, full attributes and description are included.
+func ScoreSimilarity(src ListingDetail, cand Ad, candDetail *ListingDetail) float64 {
+	var score float64
+
+	// 1. Brand match (+25).
+	if src.Brand.ID != 0 && cand.BrandID == src.Brand.ID {
+		score += 25
+	} else if src.Brand.Name != "" && cand.BrandName != "" && sameText(src.Brand.Name, cand.BrandName) {
+		score += 25
+	} else if src.Brand.Name != "" && strings.Contains(NormaliseText(cand.Title), NormaliseText(src.Brand.Name)) {
+		score += 20
+	}
+
+	// 2. Model match (+20).
+	if src.Model.Name != "" && cand.ModelName != "" && sameText(src.Model.Name, cand.ModelName) {
+		score += 20
+	} else if src.Model.Name != "" && strings.Contains(NormaliseText(cand.Title), NormaliseText(src.Model.Name)) {
+		score += 15
+	}
+
+	// 3. State match (+8).
+	if src.State != "" && cand.State == src.State {
+		score += 8
+	}
+
+	// 4. Price proximity (up to +25; penalize 0/missing price when source has price).
+	if src.Price > 0 {
+		if cand.Price > 0 {
+			ratioDiff := math.Abs(cand.Price-src.Price) / src.Price
+			if ratioDiff < 1 {
+				score += 25 * (1 - ratioDiff)
+			}
+		} else {
+			score -= 10
+		}
+	}
+
+	// 5. Structured attribute overlap.
+	srcAttrs := src.TriStateAttributes()
+	if candDetail != nil {
+		score += scoreDetailAttributes(srcAttrs, candDetail.TriStateAttributes())
+	} else {
+		score += scoreCardAttributes(srcAttrs, cand)
+	}
+
+	// 6. Title & description token overlap.
+	candText := cand.Title
+	if candDetail != nil && candDetail.DescriptionText() != "" {
+		candText += " " + candDetail.DescriptionText()
+	}
+	score += scoreTokenOverlap(src.Title+" "+src.DescriptionText(), candText, src.Title, cand.Title)
+
+	if score < 0 {
+		return 0
+	}
+	return math.Round(score*10) / 10
+}
+
+func scoreDetailAttributes(srcAttrs, candAttrs map[string]any) float64 {
+	var attrScore float64
+	var boolPts float64
+	for code, sv := range srcAttrs {
+		if sv == nil {
+			continue
+		}
+		cv, ok := candAttrs[code]
+		if !ok || cv == nil {
+			continue
+		}
+		switch s := sv.(type) {
+		case bool:
+			if cb, ok := cv.(bool); ok && s && cb {
+				boolPts += 1.5
+			}
+		case float64:
+			if cf := floatFromAny(cv); cf != nil {
+				denom := math.Max(math.Abs(s), math.Max(math.Abs(*cf), 1))
+				diff := math.Abs(s-*cf) / denom
+				if diff <= 0.5 {
+					attrScore += 8 * (1 - diff/0.5)
+				}
+			}
+		default:
+			ss := NormaliseText(fmtString(s))
+			cs := NormaliseText(fmtString(cv))
+			if ss == "" || cs == "" {
+				continue
+			}
+			if ss == cs {
+				attrScore += 8
+				continue
+			}
+			// Compare numeric-prefixed enum strings like "14" vs "14.1" or "8 GB" vs "16 GB".
+			if sn, sok := leadingFloat(fmtString(s)); sok {
+				if cn, cok := leadingFloat(fmtString(cv)); cok {
+					denom := math.Max(math.Abs(sn), math.Max(math.Abs(cn), 1))
+					diff := math.Abs(sn-cn) / denom
+					if diff <= 0.5 {
+						attrScore += 6 * (1 - diff/0.5)
+						continue
+					}
+				}
+			}
+			if strings.Contains(cs, ss) || strings.Contains(ss, cs) {
+				attrScore += 5
+			} else if sharedAlphaNum(fmtString(s), fmtString(cv)) {
+				attrScore += 4
+			}
+		}
+	}
+	if boolPts > 8 {
+		boolPts = 8
+	}
+	if attrScore > 45 {
+		attrScore = 45
+	}
+	return attrScore + boolPts
+}
+
+func scoreCardAttributes(srcAttrs map[string]any, cand Ad) float64 {
+	var score float64
+	if cand.Year != nil {
+		if sy := floatFromAny(srcAttrs["godiste"]); sy != nil {
+			diff := math.Abs(*sy - float64(*cand.Year))
+			if diff <= 5 {
+				score += 10 * (1 - diff/5)
+			}
+		}
+	}
+	if cand.Fuel != "" {
+		if sf, ok := srcAttrs["gorivo"]; ok && sameText(fmtString(sf), cand.Fuel) {
+			score += 10
+		}
+	}
+	if cand.Transmission != "" {
+		if st, ok := srcAttrs["transmisija"]; ok && sameText(fmtString(st), cand.Transmission) {
+			score += 8
+		}
+	}
+	if cand.PowerKW != nil {
+		if sp := floatFromAny(srcAttrs["kilovata-kw"]); sp != nil {
+			denom := math.Max(*sp, 1)
+			diff := math.Abs(*sp-float64(*cand.PowerKW)) / denom
+			if diff <= 0.4 {
+				score += 8 * (1 - diff/0.4)
+			}
+		}
+	}
+	return score
+}
+
+func scoreTokenOverlap(srcText, candText, srcTitle, candTitle string) float64 {
+	srcTokens := meaningfulTokens(srcText)
+	candSet := toTokenSet(candText)
+	candTitleSet := toTokenSet(candTitle)
+	srcTitleSet := toTokenSet(srcTitle)
+
+	var pts float64
+	seen := map[string]bool{}
+	for _, tok := range srcTokens {
+		if seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		if !candSet[tok] {
+			continue
+		}
+		weight := 2.0
+		if hasLetterAndDigit(tok) {
+			weight = 6.0
+		}
+		if srcTitleSet[tok] && candTitleSet[tok] {
+			weight *= 1.5
+		}
+		pts += weight
+	}
+	if pts > 35 {
+		pts = 35
+	}
+	return pts
+}
+
+func alphaNumTokens(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+func meaningfulTokens(s string) []string {
+	raw := alphaNumTokens(s)
+	out := make([]string, 0, len(raw))
+	for _, t := range raw {
+		norm := NormaliseText(t)
+		if len(norm) < 2 || similarStopWords[norm] {
+			continue
+		}
+		out = append(out, norm)
+	}
+	return out
+}
+
+func toTokenSet(s string) map[string]bool {
+	tokens := meaningfulTokens(s)
+	m := make(map[string]bool, len(tokens))
+	for _, t := range tokens {
+		m[t] = true
+	}
+	return m
+}
+
+func hasLetterAndDigit(s string) bool {
+	hasL, hasD := false, false
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			hasL = true
+		} else if unicode.IsDigit(r) {
+			hasD = true
+		}
+	}
+	return hasL && hasD
+}
+
+func sharedAlphaNum(a, b string) bool {
+	aset := toTokenSet(a)
+	for _, t := range meaningfulTokens(b) {
+		if aset[t] && len(t) >= 3 {
+			return true
+		}
+	}
+	return false
+}
+
+func leadingFloat(s string) (float64, bool) {
+	fields := strings.Fields(strings.TrimSpace(s))
+	if len(fields) == 0 {
+		return 0, false
+	}
+	return parseNumber(strings.ReplaceAll(fields[0], ",", "."))
+}
+
+func fmtString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case float64:
+		return formatNum(t)
+	case int:
+		return strconv.Itoa(t)
+	default:
+		return ""
+	}
+}

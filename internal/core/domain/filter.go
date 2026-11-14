@@ -38,6 +38,8 @@ type ListingFilters struct {
 	RadiusKM     float64
 	CreatedSince *time.Time
 	UpdatedSince *time.Time
+
+	AttrChecks []AttributeFilter
 }
 
 // FilterResult is the outcome of applying ListingFilters.
@@ -177,6 +179,12 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	for _, want := range f.Require {
 		verified["equipment"] = true
 		if d == nil || !d.HasEquipment(want) {
+			return false
+		}
+	}
+	for _, chk := range f.AttrChecks {
+		verified[chk.Descriptor.Code] = true
+		if !chk.MatchDetail(d) {
 			return false
 		}
 	}

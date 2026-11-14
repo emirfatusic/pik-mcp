@@ -1,0 +1,206 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+)
+
+type multiSearchGateway struct {
+	fakeGateway
+	byKeyword map[string]domain.SearchResult
+	queries   []domain.SearchQuery
+}
+
+func (m *multiSearchGateway) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	m.queries = append(m.queries, q)
+	m.gotQuery = q
+	if m.byKeyword != nil {
+		if res, ok := m.byKeyword[q.Keyword]; ok {
+			return res, m.err
+		}
+	}
+	return m.result, m.err
+}
+
+func TestSearchCmdAttrCommaPreservedByKong(t *testing.T) {
+	gw := &multiSearchGateway{
+		fakeGateway: fakeGateway{
+			attrs: []domain.CategoryAttribute{
+				{ID: 265, Type: "enum", Name: "display-incha", DisplayName: "Display", Options: []string{"14", "14.1", "15.6"}},
+				{ID: 4784, Type: "number", Name: "ssd-kapacitet-gb", DisplayName: "SSD"},
+			},
+			result: domain.SearchResult{Meta: domain.SearchMeta{Total: 0, LastPage: 1}},
+		},
+	}
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "-c", "39",
+		"--attr", "display-incha:14,14.1",
+		"--attr", "ssd-kapacitet-gb>=256",
+		"--attr", "ssd-kapacitet-gb<=512",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	if len(gw.gotQuery.ServerAttributes) != 2 {
+		t.Fatalf("server attrs = %+v", gw.gotQuery.ServerAttributes)
+	}
+	if got := gw.gotQuery.EncodeServerAttributes(); got != "265(14,14.1):4784(256-512)" {
+		t.Errorf("encoded attrs = %q, want 265(14,14.1):4784(256-512)", got)
+	}
+}
+
+func TestSearchCmdORKeywordsMergeAndDedupe(t *testing.T) {
+	gw := &multiSearchGateway{
+		byKeyword: map[string]domain.SearchResult{
+			"1235U": {
+				Ads: []domain.Ad{
+					{ID: 1, Title: "Lenovo 1235U", Price: 500, Available: true, Status: "active"},
+					{ID: 2, Title: "HP 1235U", Price: 650, Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 2, LastPage: 1},
+			},
+			"5650U": {
+				Ads: []domain.Ad{
+					{ID: 2, Title: "HP 1235U", Price: 650, Available: true, Status: "active"},
+					{ID: 3, Title: "ThinkPad 5650U", Price: 700, Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 2, LastPage: 1},
+			},
+		},
+	}
+	var out bytes.Buffer
+	cmd := &SearchCmd{
+		Keyword:     "1235U | 5650U",
+		OutputFlags: OutputFlags{JSON: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(doc.Items) != 3 {
+		t.Fatalf("merged items = %d, want 3: %+v", len(doc.Items), doc.Items)
+	}
+	if len(gw.queries) != 2 {
+		t.Errorf("expected 2 sub-queries, got %d", len(gw.queries))
+	}
+}
+
+func TestSearchCmdFieldsAttributesAutoHydrates(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads:  []domain.Ad{{ID: 10, Title: "ThinkPad L14", Price: 500, Available: true, Status: "active"}},
+			Meta: domain.SearchMeta{Total: 1, LastPage: 1},
+		},
+		listing: map[int]domain.ListingDetail{
+			10: {
+				ID: 10, Title: "ThinkPad L14", Price: 500, Available: true, Status: "active",
+				Attributes: []domain.Attribute{
+					{Code: "ram", Type: "enum", Value: "16 GB"},
+					{Code: "ssd-kapacitet-gb", Type: "number", Value: float64(256)},
+				},
+			},
+		},
+	}
+
+	var jsonOut bytes.Buffer
+	cmdJSON := &SearchCmd{
+		Keyword:     "L14",
+		OutputFlags: OutputFlags{JSON: true, Fields: "id,attributes.ram,attributes.ssd-kapacitet-gb"},
+	}
+	if err := cmdJSON.Run(context.Background(), gw, &jsonOut); err != nil {
+		t.Fatalf("Run JSON: %v", err)
+	}
+	var doc struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	attrs, ok := doc.Items[0]["attributes"].(map[string]any)
+	if !ok || attrs["ram"] != "16 GB" || attrs["ssd-kapacitet-gb"] != float64(256) {
+		t.Fatalf("projected attributes = %#v", doc.Items[0])
+	}
+
+	var txtOut bytes.Buffer
+	cmdTxt := &SearchCmd{
+		Keyword:     "L14",
+		OutputFlags: OutputFlags{Fields: "id,attributes.ram"},
+	}
+	if err := cmdTxt.Run(context.Background(), gw, &txtOut); err != nil {
+		t.Fatalf("Run txt: %v", err)
+	}
+	if !strings.Contains(txtOut.String(), "RAM") || !strings.Contains(txtOut.String(), "16 GB") {
+		t.Errorf("human table missing projected attribute:\n%s", txtOut.String())
+	}
+}
+
+func TestSimilarCmdRanksAndAcceptsURL(t *testing.T) {
+	gw := &multiSearchGateway{
+		fakeGateway: fakeGateway{
+			listing: map[int]domain.ListingDetail{
+				79571154: {
+					ID: 79571154, Title: `Laptop Lenovo i5 1235U 14"`, Price: 500, State: "used",
+					Available: true, Status: "active", CategoryID: 39,
+					Brand: domain.Ref{ID: 986, Name: "Lenovo"},
+					Attributes: []domain.Attribute{
+						{Code: "display-incha", Type: "string", Value: "14.1"},
+						{Code: "ram", Type: "string", Value: "8 GB"},
+					},
+				},
+				101: {
+					ID: 101, Title: "Lenovo ThinkPad L14 i5 1235U", Price: 520, State: "used",
+					Available: true, Status: "active", CategoryID: 39,
+					Brand: domain.Ref{ID: 986, Name: "Lenovo"},
+					Attributes: []domain.Attribute{
+						{Code: "display-incha", Type: "string", Value: "14"},
+						{Code: "ram", Type: "string", Value: "8 GB"},
+					},
+				},
+				102: {
+					ID: 102, Title: "HP 17 inch Celeron", Price: 450, State: "new",
+					Available: true, Status: "active", CategoryID: 39,
+					Brand: domain.Ref{ID: 200, Name: "HP"},
+					Attributes: []domain.Attribute{
+						{Code: "display-incha", Type: "string", Value: "17.3"},
+					},
+				},
+			},
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 79571154, Title: `Laptop Lenovo i5 1235U 14"`, Price: 500, BrandID: 986, State: "used", Available: true, Status: "active"},
+					{ID: 102, Title: "HP 17 inch Celeron", Price: 450, BrandID: 200, State: "new", Available: true, Status: "active"},
+					{ID: 101, Title: "Lenovo ThinkPad L14 i5 1235U", Price: 520, BrandID: 986, State: "used", Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 3, LastPage: 1},
+			},
+		},
+	}
+
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "similar", "https://olx.ba/artikal/79571154",
+		"--limit", "1", "--json",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 101 {
+		t.Fatalf("similar items = %+v, want only ID 101 (excluding 79571154)", doc.Items)
+	}
+	if doc.Items[0].SimilarityScore == nil || *doc.Items[0].SimilarityScore <= 0 {
+		t.Errorf("expected positive similarity_score, got %v", doc.Items[0].SimilarityScore)
+	}
+}
