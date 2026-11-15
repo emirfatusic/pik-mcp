@@ -148,7 +148,7 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Write
 			if near != nil {
 				applyDetailDistance(doc, &r.raw, near)
 			}
-			if err := writeDetailLine(streamW, doc, splitFields(c.Fields)); err != nil {
+			if err := writeDetailLine(streamW, doc, splitFields(c.Fields), c.Slim); err != nil {
 				return err
 			}
 		}
@@ -247,7 +247,7 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 				}
 				arr = append(arr, m)
 			}
-			return writeJSONDoc(target.w, map[string]any{
+			return target.writeJSON(map[string]any{
 				"schema_version": domain.SchemaVersion,
 				"items":          arr,
 			}, true)
@@ -260,10 +260,10 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 			if err != nil {
 				return err
 			}
-			return writeJSONDoc(target.w, merged, true)
+			return target.writeJSON(merged, true)
 		}
 		if len(docs) == 1 {
-			return writeDetailJSON(target.w, docs[0], fields, true)
+			return writeDetailJSON(target.w, docs[0], fields, true, c.Slim)
 		}
 		arr := make([]any, 0, len(docs))
 		for _, d := range docs {
@@ -273,7 +273,7 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 			}
 			arr = append(arr, m)
 		}
-		return writeJSONDoc(target.w, arr, true)
+		return target.writeJSON(arr, true)
 	case "csv", "tsv":
 		return writeDetailsCSV(target, raws, fields)
 	default:
@@ -291,26 +291,34 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 	}
 }
 
-func writeDetailLine(w io.Writer, d *domain.DetailDoc, fields []string) error {
-	if len(fields) == 0 {
-		return writeJSONDoc(w, d, false)
+func writeDetailLine(w io.Writer, d *domain.DetailDoc, fields []string, slim bool) error {
+	var payload any = d
+	if len(fields) > 0 {
+		m, err := project(d, fields)
+		if err != nil {
+			return err
+		}
+		payload = m
 	}
-	m, err := project(d, fields)
-	if err != nil {
-		return err
+	if slim {
+		return writeSlimJSON(w, payload, false, hasFieldName(fields, "images"))
 	}
-	return writeJSONDoc(w, m, false)
+	return writeJSONDoc(w, payload, false)
 }
 
-func writeDetailJSON(w io.Writer, d *domain.DetailDoc, fields []string, indent bool) error {
-	if len(fields) == 0 {
-		return writeJSONDoc(w, d, indent)
+func writeDetailJSON(w io.Writer, d *domain.DetailDoc, fields []string, indent, slim bool) error {
+	var payload any = d
+	if len(fields) > 0 {
+		m, err := project(d, fields)
+		if err != nil {
+			return err
+		}
+		payload = m
 	}
-	m, err := project(d, fields)
-	if err != nil {
-		return err
+	if slim {
+		return writeSlimJSON(w, payload, indent, hasFieldName(fields, "images"))
 	}
-	return writeJSONDoc(w, m, indent)
+	return writeJSONDoc(w, payload, indent)
 }
 
 func applyDetailDistance(doc *domain.DetailDoc, raw *domain.ListingDetail, near *domain.GeoPoint) {

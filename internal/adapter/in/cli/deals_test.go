@@ -72,6 +72,26 @@ func TestSearchMultiCategoryPriceStatsAndFilters(t *testing.T) {
 	if doc.Items[0].Category == nil || doc.Items[0].Category.Name != "Mobiteli" {
 		t.Fatalf("item[0].Category = %+v", doc.Items[0].Category)
 	}
+
+	var slimOut bytes.Buffer
+	cmd.OutputFlags.Slim = true
+	if err := cmd.Run(context.Background(), gw, &slimOut); err != nil {
+		t.Fatalf("slim Run: %v", err)
+	}
+	var slimDoc map[string]any
+	if err := json.Unmarshal(slimOut.Bytes(), &slimDoc); err != nil {
+		t.Fatalf("slim JSON: %v\n%s", err, slimOut.String())
+	}
+	if slimDoc["schema_version"] != float64(domain.SchemaVersion) {
+		t.Fatalf("top schema_version = %#v", slimDoc["schema_version"])
+	}
+	slimItems := slimDoc["items"].([]any)
+	first := slimItems[0].(map[string]any)
+	for _, omitted := range []string{"year", "km", "fuel", "detail", "images", "schema_version"} {
+		if _, exists := first[omitted]; exists {
+			t.Errorf("expected --slim to omit %q, got %#v", omitted, first[omitted])
+		}
+	}
 }
 
 func TestDealsCmdMarketBenchmark(t *testing.T) {

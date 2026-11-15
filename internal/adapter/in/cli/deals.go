@@ -277,7 +277,7 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 	switch target.format {
 	case "json":
 		if len(fields) == 0 {
-			return writeJSONDoc(target.w, DealsDocument{
+			return target.writeJSON(DealsDocument{
 				SchemaVersion: domain.SchemaVersion,
 				Items:         deals,
 			}, true)
@@ -290,7 +290,7 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 			}
 			arr = append(arr, m)
 		}
-		return writeJSONDoc(target.w, map[string]any{
+		return target.writeJSON(map[string]any{
 			"schema_version": domain.SchemaVersion,
 			"items":          arr,
 		}, true)
@@ -300,7 +300,7 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 			if err != nil {
 				return err
 			}
-			if err := writeJSONDoc(target.w, m, false); err != nil {
+			if err := target.writeJSON(m, false); err != nil {
 				return err
 			}
 		}

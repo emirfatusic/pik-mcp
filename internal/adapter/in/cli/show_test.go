@@ -114,4 +114,19 @@ func TestShowCmdCompactAndPhotoCount(t *testing.T) {
 	if !ok || len(items) != 1 {
 		t.Errorf("items = %#v, want 1 item", env["items"])
 	}
+
+	var slimEnvOut bytes.Buffer
+	if err := (&ShowCmd{IDs: []string{"10"}, Envelope: true, OutputFlags: OutputFlags{JSON: true, Slim: true}}).Run(context.Background(), gw, &slimEnvOut); err != nil {
+		t.Fatalf("slim envelope Run: %v", err)
+	}
+	var slimEnv map[string]any
+	if err := json.Unmarshal(slimEnvOut.Bytes(), &slimEnv); err != nil {
+		t.Fatalf("slim envelope JSON: %v", err)
+	}
+	slimItem := slimEnv["items"].([]any)[0].(map[string]any)
+	for _, omitted := range []string{"images", "schema_version", "distance_km"} {
+		if _, exists := slimItem[omitted]; exists {
+			t.Errorf("expected --slim to omit %q on show item", omitted)
+		}
+	}
 }

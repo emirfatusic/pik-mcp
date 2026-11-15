@@ -27,6 +27,7 @@ type OutputFlags struct {
 	NoColor bool   `name:"no-color" help:"Disable ANSI colours (NO_COLOR is also honoured)."`
 	Wide    bool   `name:"wide" help:"Do not truncate columns."`
 	NoTrunc bool   `name:"no-truncate" help:"Do not truncate columns."`
+	Slim    bool   `name:"slim" help:"Omit null/empty fields, image URLs, and per-item schema_version in JSON/JSONL output."`
 	Quiet   bool   `name:"quiet" short:"q" help:"Suppress diagnostic messages on stderr."`
 }
 
@@ -83,6 +84,7 @@ type outputTarget struct {
 	format string
 	fields []string
 	human  bool
+	slim   bool
 }
 
 var fieldAliases = map[string]string{
@@ -175,6 +177,7 @@ func openOutput(flags OutputFlags, fallback io.Writer) (outputTarget, error) {
 		format: format,
 		fields: splitFields(flags.Fields),
 		human:  format == "txt",
+		slim:   flags.Slim,
 	}
 	if flags.Out != "" {
 		f, err := os.Create(flags.Out)
@@ -223,6 +226,69 @@ func writeJSONDoc(w io.Writer, v any, indent bool) error {
 		return fmt.Errorf("encoding JSON: %w", err)
 	}
 	return nil
+}
+
+func (t outputTarget) writeJSON(v any, indent bool) error {
+	if !t.slim {
+		return writeJSONDoc(t.w, v, indent)
+	}
+	return writeSlimJSON(t.w, v, indent, hasFieldName(t.fields, "images"))
+}
+
+func writeSlimJSON(w io.Writer, v any, indent, keepImages bool) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("encoding JSON: %w", err)
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return fmt.Errorf("encoding JSON: %w", err)
+	}
+	return writeJSONDoc(w, slimValue(decoded, 0, keepImages), indent)
+}
+
+func slimValue(v any, depth int, keepImages bool) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if depth > 0 && k == "schema_version" {
+				continue
+			}
+			if k == "images" && !keepImages {
+				continue
+			}
+			sv := slimValue(val, depth+1, keepImages)
+			if sv == nil {
+				continue
+			}
+			if m, ok := sv.(map[string]any); ok && len(m) == 0 {
+				continue
+			}
+			if arr, ok := sv.([]any); ok && len(arr) == 0 && depth > 0 {
+				continue
+			}
+			out[k] = sv
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(x))
+		for _, elem := range x {
+			out = append(out, slimValue(elem, depth+1, keepImages))
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func hasFieldName(fields []string, target string) bool {
+	for _, f := range fields {
+		if f == target {
+			return true
+		}
+	}
+	return false
 }
 
 // projectItems applies --fields to search items for machine output.
@@ -313,12 +379,12 @@ func writeSearchDocument(t outputTarget, items []domain.SearchItem, stats domain
 				if err != nil {
 					return err
 				}
-				if err := writeJSONDoc(t.w, m, false); err != nil {
+				if err := t.writeJSON(m, false); err != nil {
 					return err
 				}
 				continue
 			}
-			if err := writeJSONDoc(t.w, item, false); err != nil {
+			if err := t.writeJSON(item, false); err != nil {
 				return err
 			}
 		}
@@ -345,10 +411,10 @@ func writeSearchDocument(t outputTarget, items []domain.SearchItem, stats domain
 		if len(facets) > 0 {
 			raw["facets"] = facets
 		}
-		return writeJSONDoc(t.w, raw, true)
+		return t.writeJSON(raw, true)
 	}
 	doc.Items = items
-	return writeJSONDoc(t.w, doc, true)
+	return t.writeJSON(doc, true)
 }
 
 var csvFields = []string{

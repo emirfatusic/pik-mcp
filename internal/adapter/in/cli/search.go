@@ -858,7 +858,7 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 				stats.PerPage = q.PerPage
 			}
 		}
-		if all {
+		if all && !c.Quiet {
 			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, max(res.Meta.LastPage, page), len(ads), strings.Repeat(" ", 8))
 		}
 		if !all {
@@ -875,7 +875,7 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 		}
 		page++
 	}
-	if all {
+	if all && !c.Quiet {
 		fmt.Fprintln(os.Stderr)
 	}
 	stats.Fetched = len(ads)
@@ -917,7 +917,7 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 			}
 		}
 		rawTotal += len(sr.Ads)
-		if all {
+		if all && !c.Quiet {
 			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, max(sr.Meta.LastPage, page), rawTotal, strings.Repeat(" ", 8))
 		}
 
@@ -939,7 +939,7 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 					}
 					row = m
 				}
-				if err := writeJSONDoc(target.w, row, false); err != nil {
+				if err := target.writeJSON(row, false); err != nil {
 					return err
 				}
 				keptTotal++
@@ -951,11 +951,11 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 		}
 		page++
 	}
-	if all {
+	if all && !c.Quiet {
 		fmt.Fprintln(os.Stderr)
 	}
 	stats.Fetched = rawTotal
-	if rawTotal > 0 && removedTotal > 0 {
+	if rawTotal > 0 && removedTotal > 0 && !c.Quiet {
 		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", keptTotal, rawTotal, removedTotal)
 	}
 	if c.Stats {
