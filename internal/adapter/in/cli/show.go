@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"text/tabwriter"
 	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -29,6 +30,7 @@ type ShowCmd struct {
 	Specified bool   `name:"equipment-specified" help:"Hide equipment the seller did not declare."`
 	Currency  string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency for the human output."`
 	Near      string `name:"near" help:"Show distance from this city or lat,lon."`
+	Compact   bool   `name:"compact" help:"Print a compact comparison table in human mode."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -257,6 +259,10 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 	case "csv", "tsv":
 		return writeDetailsCSV(target, raws, fields)
 	default:
+		if c.Compact {
+			printCompactDetails(target.w, raws, c.Currency, c.Wide)
+			return nil
+		}
 		for i := range docs {
 			if i > 0 {
 				fmt.Fprintln(target.w, strings.Repeat("─", 72))
@@ -584,4 +590,27 @@ func normaliseSeller(t string) string {
 		return "shop"
 	}
 	return "private"
+}
+
+func printCompactDetails(w io.Writer, raws []domain.ListingDetail, currency string, wide bool) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tPRICE\tCITY\tPHOTOS\tTITLE\tDESCRIPTION")
+	for _, d := range raws {
+		price := "Po dogovoru"
+		if !d.PriceByAgreement && d.Price > 0 {
+			price = domain.FormatMoney(d.Price, currency)
+		}
+		city := "-"
+		if c := d.MainCity(); c != nil && c.Name != "" {
+			city = c.Name
+		}
+		desc := strings.Join(strings.Fields(d.DescriptionText()), " ")
+		title := d.Title
+		if !wide {
+			title = truncate(title, 48)
+			desc = truncate(desc, 64)
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\n", d.ID, price, city, len(d.Images), title, desc)
+	}
+	tw.Flush()
 }

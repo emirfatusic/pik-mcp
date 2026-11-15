@@ -289,3 +289,45 @@ func TestSearchDeliverySummaryAndRegexExclude(t *testing.T) {
 		t.Errorf("description = %v", payload.Items[0]["description"])
 	}
 }
+
+func TestSearchTitleRegexAndFastCount(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 1, Title: "ThinkPad L14 i5-1235U", Price: 500, Available: true, Status: "active"},
+				{ID: 2, Title: "Latitude 5420 i5-1135G7", Price: 500, Available: true, Status: "active"},
+			},
+			Meta: domain.SearchMeta{Total: 2, LastPage: 1},
+		},
+	}
+
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search",
+		"--title-regex", "/1235u/",
+		"--json",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	var payload struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(payload.Items) != 1 || payload.Items[0]["id"] != float64(1) {
+		t.Fatalf("items = %+v, want only ID 1", payload.Items)
+	}
+
+	var countOut bytes.Buffer
+	code = Run(context.Background(), []string{
+		"olx", "search", "--fast-count",
+	}, gw, &countOut)
+	if code != 0 {
+		t.Fatalf("fast-count exit code = %d", code)
+	}
+	if strings.TrimSpace(countOut.String()) != "2" {
+		t.Errorf("fast-count = %q, want 2", countOut.String())
+	}
+}

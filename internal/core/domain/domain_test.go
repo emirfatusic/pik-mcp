@@ -461,3 +461,17 @@ func TestDeliveryAndRegexFilters(t *testing.T) {
 		t.Fatalf("filtered ads = %+v, want only ID 1", got.Ads)
 	}
 }
+
+func TestTitleContainsFilter(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, Title: "Lenovo ThinkPad L14 Gen 3 i5-1235U", Status: "active", Available: true},
+		{ID: 2, Title: "HP EliteBook 845 G8 Ryzen 5 5650U", Status: "active", Available: true},
+		{ID: 3, Title: "Dell Latitude 5400 i5-8365U", Status: "active", Available: true},
+	}
+	got := ApplyFilters(ads, nil, ListingFilters{
+		TitleContains: []string{"/1235u|5650u/"},
+	})
+	if len(got.Ads) != 2 || got.Ads[0].ID != 1 || got.Ads[1].ID != 2 {
+		t.Fatalf("filtered ads = %+v, want IDs 1 and 2", got.Ads)
+	}
+}

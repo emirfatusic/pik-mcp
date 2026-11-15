@@ -110,6 +110,7 @@ type DetailDoc struct {
 	City             *CityInfo      `json:"city"`
 	Cities           []CityInfo     `json:"cities,omitempty"`
 	Images           []string       `json:"images"`
+	PhotoCount       int            `json:"photo_count"`
 	CreatedAt        *string        `json:"created_at"`
 	UpdatedAt        *string        `json:"updated_at"`
 	Date             *string        `json:"date"`
@@ -352,6 +353,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 			Medals:          d.User.Medals,
 		},
 		Images:       d.Images,
+		PhotoCount:   len(d.Images),
 		CreatedAt:    timeString(d.CreatedAt),
 		UpdatedAt:    timeString(d.Additional.UpdatedAt),
 		Date:         timeString(d.Date),

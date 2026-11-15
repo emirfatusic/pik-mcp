@@ -58,3 +58,36 @@ func TestShowCmdJSONAndResume(t *testing.T) {
 		t.Errorf("resume duplicated rows (%d lines)\n%s", lines, raw)
 	}
 }
+
+func TestShowCmdCompactAndPhotoCount(t *testing.T) {
+	gw := &fakeGateway{listing: map[int]domain.ListingDetail{
+		10: {
+			ID: 10, Title: "Lenovo ThinkPad L14 Gen 3", Price: 500, Available: true,
+			Images:     []string{"a.jpg", "b.jpg", "c.jpg"},
+			Cities:     []domain.City{{ID: 1, Name: "Banja Luka"}},
+			Additional: domain.Additional{Description: "i5-1235U\n16GB DDR4"},
+		},
+	}}
+	var jsonOut bytes.Buffer
+	if err := (&ShowCmd{IDs: []string{"10"}, OutputFlags: OutputFlags{JSON: true}}).Run(context.Background(), gw, &jsonOut); err != nil {
+		t.Fatalf("json Run: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if doc["photo_count"] != float64(3) {
+		t.Errorf("photo_count = %#v, want 3", doc["photo_count"])
+	}
+
+	var compactOut bytes.Buffer
+	if err := (&ShowCmd{IDs: []string{"10"}, Compact: true}).Run(context.Background(), gw, &compactOut); err != nil {
+		t.Fatalf("compact Run: %v", err)
+	}
+	got := compactOut.String()
+	for _, want := range []string{"ID", "PRICE", "CITY", "PHOTOS", "Banja Luka", "Lenovo ThinkPad L14 Gen 3", "i5-1235U 16GB DDR4"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("compact output missing %q:\n%s", want, got)
+		}
+	}
+}

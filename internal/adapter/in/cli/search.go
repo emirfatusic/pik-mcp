@@ -65,6 +65,7 @@ type SearchCmd struct {
 	HasDescription bool     `name:"has-description" help:"Only listings with a description (implies --details)."`
 	DescContains   []string `name:"desc-contains" help:"Description must match text or /regex/ (repeatable; implies --details)."`
 	DescExcludes   []string `name:"desc-excludes" help:"Description must not match text or /regex/ (repeatable; implies --details)."`
+	TitleContains  []string `name:"title-contains" aliases:"title-regex" help:"Title must match text or /regex/ (repeatable)."`
 	ExcludeTitle   []string `name:"exclude-title" help:"Title must not match text or /regex/ (repeatable)."`
 	Require        []string `name:"require" help:"Require explicitly true equipment, e.g. abs,esp,ac (implies --details)."`
 	NewerThan      string   `name:"newer-than" help:"Only ads created within this age, e.g. 7d."`
@@ -75,6 +76,7 @@ type SearchCmd struct {
 
 	Facets        string `name:"facets" help:"Aggregate counts, e.g. brand,fuel,year."`
 	Count         bool   `name:"count" help:"Print only the result count."`
+	FastCount     bool   `name:"fast-count" help:"Return the raw server total from page 1 without fetching all pages (implies --count; skips client filters)."`
 	Currency      string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
 	BudgetEUR     int    `name:"budget-eur" help:"Maximum budget in EUR (applied as KM)."`
 	ShowDiscounts bool   `name:"show-discounts" help:"Add the old → new price and discount."`
@@ -89,6 +91,9 @@ type SearchCmd struct {
 }
 
 func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+	if c.FastCount {
+		c.Count = true
+	}
 	port.Configure(gateway, c.HTTPFlags.options())
 	res := newResolver(ctx, gateway)
 	plan, err := c.buildPlan(ctx, gateway, res)
@@ -163,6 +168,13 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	ads, stats, err := c.fetchAll(ctx, gateway, plan)
 	if err != nil {
 		return err
+	}
+	if c.FastCount {
+		fmt.Fprintln(os.Stderr, "note: --fast-count returns raw server total from page 1 (client filters like availability=available were skipped)")
+		if c.Stats {
+			printStats(stats)
+		}
+		return c.renderCount(out, stats.Total, stats, plan.reports, nil)
 	}
 	rawFetched := len(ads)
 	if len(ads) == 0 {
@@ -472,6 +484,11 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 			return plan, fmt.Errorf("--desc-excludes: %w", err)
 		}
 	}
+	for _, s := range c.TitleContains {
+		if err := domain.ValidateTextPattern(s); err != nil {
+			return plan, fmt.Errorf("--title-contains: %w", err)
+		}
+	}
 	for _, s := range c.ExcludeTitle {
 		if err := domain.ValidateTextPattern(s); err != nil {
 			return plan, fmt.Errorf("--exclude-title: %w", err)
@@ -479,6 +496,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	}
 	plan.filters.DescContains = c.DescContains
 	plan.filters.DescExcludes = c.DescExcludes
+	plan.filters.TitleContains = c.TitleContains
 	plan.filters.ExcludeTitle = c.ExcludeTitle
 	plan.filters.Require = splitList(c.Require)
 	plan.filters.Delivery = c.Delivery
@@ -677,6 +695,9 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	for _, s := range c.DescExcludes {
 		clientOnly("desc_excludes", s, "text", "")
 	}
+	for _, s := range c.TitleContains {
+		clientOnly("title_contains", s, "text", "")
+	}
 	for _, s := range c.ExcludeTitle {
 		clientOnly("exclude_title", s, "text", "")
 	}
@@ -721,7 +742,7 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 }
 
 func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain.SearchQuery) ([]domain.Ad, domain.PageStats, error) {
-	all := c.All || c.MaxPages > 0 || c.Limit > 0 || c.Facets != "" || c.Count
+	all := (c.All || c.MaxPages > 0 || c.Limit > 0 || c.Facets != "" || c.Count) && !c.FastCount
 	page := q.Page
 	if page <= 0 {
 		page = 1
@@ -875,6 +896,9 @@ func printExplain(gateway port.OlxGateway, q domain.SearchQuery, reports []domai
 			note = " — " + r.Note
 		}
 		fmt.Fprintf(os.Stderr, "  %-16s %-24s %s%s\n", r.Name+"="+r.Value, "("+r.Kind+")", r.Source, note)
+	}
+	if len(q.ServerAttributes) > 0 {
+		fmt.Fprintln(os.Stderr, "note: server-side --attr filters exclude listings where the seller left that attribute blank")
 	}
 }
 
@@ -1147,6 +1171,9 @@ func (c *SearchCmd) commandLine() string {
 	}
 	for _, v := range c.DescExcludes {
 		fmt.Fprintf(&b, " --desc-excludes %q", v)
+	}
+	for _, v := range c.TitleContains {
+		fmt.Fprintf(&b, " --title-contains %q", v)
 	}
 	for _, v := range c.ExcludeTitle {
 		fmt.Fprintf(&b, " --exclude-title %q", v)

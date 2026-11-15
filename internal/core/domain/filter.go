@@ -33,6 +33,7 @@ type ListingFilters struct {
 	HasDescription bool
 	DescContains   []string
 	DescExcludes   []string
+	TitleContains  []string
 	ExcludeTitle   []string
 	Require        []string
 	Delivery       bool
@@ -173,6 +174,12 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 		}
 	}
 	title := NormaliseText(ad.Title)
+	for _, s := range f.TitleContains {
+		verified["title_contains"] = true
+		if !matchTextPattern(title, s) {
+			return false
+		}
+	}
 	for _, s := range f.ExcludeTitle {
 		verified["exclude_title"] = true
 		if matchTextPattern(title, s) {
