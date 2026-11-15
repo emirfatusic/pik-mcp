@@ -22,7 +22,7 @@ type SearchCmd struct {
 
 	Keyword     string   `arg:"" optional:"" help:"Search keyword (supports 'a | b' or 'a OR b')."`
 	Or          []string `name:"or" sep:"none" help:"Additional OR search keyword (repeatable; merged and deduplicated)."`
-	Category    string   `name:"category" short:"c" help:"Category ID or name."`
+	Category    []string `name:"category" short:"c" help:"Category ID or name (repeatable/comma-separated)."`
 	Brand       []string `name:"brand" help:"Brand ID or name (repeatable/comma-separated; names need -c)."`
 	Model       []string `name:"model" help:"Model ID or name (repeatable/comma-separated; names need -c and --brand)."`
 	PriceFrom   *int     `name:"price-from" help:"Minimum price in KM."`
@@ -35,7 +35,7 @@ type SearchCmd struct {
 	Attr        []string `name:"attr" sep:"none" help:"Validated attribute filter CODE:VALUE or CODE>=NUM (repeatable; comma or | for OR), e.g. display-incha:14,14.1."`
 	State       *string  `name:"state" help:"Item condition."`
 	ListingType *string  `name:"listing-type" help:"Listing type."`
-	SortBy      *string  `name:"sort-by" help:"Sort field: year,km,price,created,renewed,distance."`
+	SortBy      *string  `name:"sort-by" help:"Sort field: year,km,price,created,renewed,distance,discount."`
 	SortOrder   *string  `name:"sort-order" help:"Sort direction."`
 	PerPage     int      `name:"per-page" help:"Results per page (default 40, max 100)."`
 	Page        int      `name:"page" short:"p" default:"1" help:"Result page."`
@@ -77,9 +77,13 @@ type SearchCmd struct {
 	Facets        string `name:"facets" help:"Aggregate counts, e.g. brand,fuel,year."`
 	Count         bool   `name:"count" help:"Print only the result count."`
 	FastCount     bool   `name:"fast-count" help:"Return the raw server total from page 1 without fetching all pages (implies --count; skips client filters)."`
-	Currency      string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
-	BudgetEUR     int    `name:"budget-eur" help:"Maximum budget in EUR (applied as KM)."`
-	ShowDiscounts bool   `name:"show-discounts" help:"Add the old → new price and discount."`
+	Currency       string  `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
+	BudgetEUR      int     `name:"budget-eur" help:"Maximum budget in EUR (applied as KM)."`
+	ShowDiscounts  bool    `name:"show-discounts" help:"Add the old → new price and discount."`
+	OnlyDiscounted bool    `name:"only-discounted" help:"Only keep listings with an active discount."`
+	MinDiscount    float64 `name:"min-discount" help:"Minimum discount percentage (0-100)."`
+	ExcludeNoise   bool    `name:"exclude-noise" aliases:"clean,working-only" help:"Exclude likely replicas, broken, or parts-only listings."`
+	PriceStats     bool    `name:"price-stats" help:"Compute price statistics (min, median, mean, max) in meta and stderr."`
 
 	Explain bool `name:"explain" help:"Print the resolved request and each filter's server/client source."`
 	Stats   bool `name:"stats" help:"Print machine-readable pagination metadata on stderr."`
@@ -159,14 +163,14 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 
 	// Echo filters to stderr, as required: validated and never silent.
-	if len(plan.reports) > 0 {
+	if len(plan.reports) > 0 && !c.Quiet {
 		fmt.Fprintf(os.Stderr, "filters: %s\n", formatReports(plan.reports))
 	}
 	if c.Explain {
 		printExplain(gateway, plan.q, plan.reports, c.HTTPFlags)
 	}
 
-	canStreamJSONL := inferFormat(c.OutputFlags) == "jsonl" && !plan.needDetails && c.SortBy == nil && !c.Dedupe && c.Facets == "" && !c.Count && !c.IDsOnly && len(plan.keywords) <= 1
+	canStreamJSONL := inferFormat(c.OutputFlags) == "jsonl" && !plan.needDetails && c.SortBy == nil && !c.Dedupe && c.Facets == "" && !c.Count && !c.IDsOnly && !c.PriceStats && len(plan.keywords) <= 1 && len(plan.categoryIDs) <= 1
 	if canStreamJSONL {
 		return c.streamJSONL(ctx, gateway, res, plan, out)
 	}
@@ -205,7 +209,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	fres := domain.ApplyFilters(ads, details, plan.filters)
 	ads = fres.Ads
 	stats.Fetched = rawFetched
-	if rawFetched > 0 && fres.Removed > 0 {
+	if rawFetched > 0 && fres.Removed > 0 && !c.Quiet {
 		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, fres.Removed)
 	}
 
@@ -215,7 +219,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 			order = *c.SortOrder
 		} else {
 			switch *c.SortBy {
-			case domain.SortByCreatedAt, domain.SortByRenewedAt:
+			case domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByDiscount:
 				order = domain.SortOrderDesc
 			default:
 				order = domain.SortOrderAsc
@@ -249,6 +253,19 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	// Count is computed after filtering/dedupe and before --limit, so
 	// `--count` always reports the size of the filtered result set.
 	count := len(ads)
+	if c.PriceStats {
+		stats.PriceStats = domain.ComputePriceStats(ads)
+		if !c.Quiet && stats.PriceStats != nil {
+			ps := stats.PriceStats
+			fmt.Fprintf(os.Stderr, "price stats (%d ads): min %s | median %s | avg %s | max %s\n",
+				ps.Count,
+				domain.FormatMoney(ps.Min, c.Currency),
+				domain.FormatMoney(ps.Median, c.Currency),
+				domain.FormatMoney(ps.Mean, c.Currency),
+				domain.FormatMoney(ps.Max, c.Currency),
+			)
+		}
+	}
 	if c.Count {
 		if c.Stats {
 			printStats(stats)
@@ -299,6 +316,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 type searchPlan struct {
 	q           domain.SearchQuery
 	keywords    []string
+	categoryIDs []*int
 	filters     domain.ListingFilters
 	reports     []domain.FilterReport
 	needDetails bool
@@ -320,12 +338,28 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	if len(keywords) > 0 {
 		firstKeyword = keywords[0]
 	}
-	categoryID, err := res.ResolveCategory(c.Category)
+	catIDs, err := res.ResolveCategories(c.Category)
 	if err != nil {
 		return searchPlan{}, err
 	}
+	var categoryID *int
+	var categoryIDs []*int
+	if len(catIDs) == 1 {
+		id := catIDs[0]
+		categoryID = &id
+		categoryIDs = []*int{&id}
+	} else if len(catIDs) > 1 {
+		if len(c.Attr) > 0 || len(c.Model) > 0 {
+			return searchPlan{}, fmt.Errorf("--attr and --model require a single -c category")
+		}
+		for _, id := range catIDs {
+			v := id
+			categoryIDs = append(categoryIDs, &v)
+		}
+	}
 	plan := searchPlan{
-		keywords: keywords,
+		keywords:    keywords,
+		categoryIDs: categoryIDs,
 		q: domain.SearchQuery{
 			Keyword:    firstKeyword,
 			CategoryID: categoryID,
@@ -346,6 +380,9 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	}
 	if c.PerPage < 0 || c.PerPage > 100 {
 		return plan, fmt.Errorf("--per-page must be zero (server default) or 1-100")
+	}
+	if c.MinDiscount < 0 || c.MinDiscount > 100 {
+		return plan, fmt.Errorf("--min-discount must be between 0 and 100")
 	}
 	if c.BudgetEUR < 0 {
 		return plan, fmt.Errorf("--budget-eur must be positive")
@@ -383,9 +420,9 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	}
 	if c.SortBy != nil {
 		switch *c.SortBy {
-		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance:
+		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance, domain.SortByDiscount:
 		default:
-			return plan, fmt.Errorf("--sort-by must be price, created_at, renewed_at, year, km or distance, got %q", *c.SortBy)
+			return plan, fmt.Errorf("--sort-by must be price, created_at, renewed_at, year, km, distance or discount, got %q", *c.SortBy)
 		}
 	}
 	if c.SortOrder != nil {
@@ -413,8 +450,10 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	} else if len(keywords) > 1 {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "q", Value: strings.Join(keywords, " | "), Kind: "text-or", Source: domain.FilterServer, Applied: true})
 	}
-	if categoryID != nil {
-		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(*categoryID), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if len(catIDs) == 1 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(catIDs[0]), Kind: "id", Source: domain.FilterServer, Applied: true})
+	} else if len(catIDs) > 1 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: joinInts(catIDs), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
 	if c.PriceFrom != nil {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "price_from", Value: fmt.Sprint(*c.PriceFrom), Kind: "number", Source: domain.FilterServer, Applied: true})
@@ -423,23 +462,29 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "price_to", Value: fmt.Sprint(*c.PriceTo), Kind: "number", Source: domain.FilterServer, Applied: true})
 	}
 	if c.SortBy != nil {
-		plan.q.SortBy = *c.SortBy
+		if *c.SortBy != domain.SortByDiscount {
+			plan.q.SortBy = *c.SortBy
+		}
 		order := ""
 		if c.SortOrder != nil {
 			order = *c.SortOrder
 		} else {
 			switch *c.SortBy {
-			case domain.SortByCreatedAt, domain.SortByRenewedAt:
+			case domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByDiscount:
 				order = domain.SortOrderDesc
 			default:
 				order = domain.SortOrderAsc
 			}
 		}
+		src := domain.FilterSort
+		if *c.SortBy == domain.SortByDiscount {
+			src = domain.FilterClient
+		}
 		plan.reports = append(plan.reports, domain.FilterReport{
-			Name: "sort", Value: *c.SortBy + " " + order, Kind: "sort", Source: domain.FilterSort, Applied: true,
+			Name: "sort", Value: *c.SortBy + " " + order, Kind: "sort", Source: src, Applied: true,
 		})
 	}
-	if c.SortOrder != nil {
+	if c.SortOrder != nil && (c.SortBy == nil || *c.SortBy != domain.SortByDiscount) {
 		plan.q.SortOrder = *c.SortOrder
 	}
 
@@ -497,6 +542,18 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	plan.filters.SellerType = c.SellerType
 	plan.filters.MinPhotos = c.MinPhotos
 	plan.filters.HasDescription = c.HasDescription
+	plan.filters.OnlyDiscounted = c.OnlyDiscounted
+	plan.filters.MinDiscount = c.MinDiscount
+	plan.filters.ExcludeNoise = c.ExcludeNoise
+	if c.OnlyDiscounted {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "only_discounted", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	}
+	if c.MinDiscount > 0 {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "min_discount", Value: fmt.Sprintf("%.0f%%", c.MinDiscount), Kind: "number", Source: domain.FilterClient, Applied: true})
+	}
+	if c.ExcludeNoise {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "exclude_noise", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	}
 	for _, s := range c.DescContains {
 		if err := domain.ValidateTextPattern(s); err != nil {
 			return plan, fmt.Errorf("--desc-contains: %w", err)
@@ -735,26 +792,37 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 }
 
 func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan searchPlan) ([]domain.Ad, domain.PageStats, error) {
-	if len(plan.keywords) <= 1 {
+	kws := plan.keywords
+	if len(kws) == 0 {
+		kws = []string{plan.q.Keyword}
+	}
+	cats := plan.categoryIDs
+	if len(cats) == 0 {
+		cats = []*int{plan.q.CategoryID}
+	}
+	if len(kws) <= 1 && len(cats) <= 1 {
 		return c.fetch(ctx, gateway, plan.q)
 	}
 	seen := make(map[int]bool)
 	var merged []domain.Ad
 	stats := domain.PageStats{CurrentPage: 1, Pages: 1, PerPage: plan.q.PerPage}
-	for _, kw := range plan.keywords {
-		sub := plan.q
-		sub.Keyword = kw
-		ads, subStats, err := c.fetch(ctx, gateway, sub)
-		if err != nil {
-			return nil, stats, err
-		}
-		stats.Total += subStats.Total
-		for _, ad := range ads {
-			if seen[ad.ID] {
-				continue
+	for _, cat := range cats {
+		for _, kw := range kws {
+			sub := plan.q
+			sub.CategoryID = cat
+			sub.Keyword = kw
+			ads, subStats, err := c.fetch(ctx, gateway, sub)
+			if err != nil {
+				return nil, stats, err
 			}
-			seen[ad.ID] = true
-			merged = append(merged, ad)
+			stats.Total += subStats.Total
+			for _, ad := range ads {
+				if seen[ad.ID] {
+					continue
+				}
+				seen[ad.ID] = true
+				merged = append(merged, ad)
+			}
 		}
 	}
 	stats.Fetched = len(merged)
@@ -1195,11 +1263,11 @@ func (c *SearchCmd) commandLine() string {
 	for _, v := range c.Or {
 		fmt.Fprintf(&b, " --or %q", v)
 	}
-	if c.Category != "" {
-		if strings.ContainsAny(c.Category, " \t") {
-			fmt.Fprintf(&b, " -c %q", c.Category)
+	for _, cat := range c.Category {
+		if strings.ContainsAny(cat, " \t") {
+			fmt.Fprintf(&b, " -c %q", cat)
 		} else {
-			fmt.Fprintf(&b, " -c %s", c.Category)
+			fmt.Fprintf(&b, " -c %s", cat)
 		}
 	}
 	if c.PriceFrom != nil {

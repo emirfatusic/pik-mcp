@@ -32,6 +32,7 @@ type ShowCmd struct {
 	Near      string `name:"near" help:"Show distance from this city or lat,lon."`
 	Compact   bool   `name:"compact" help:"Print a compact comparison table in human mode."`
 	NoLink    bool   `name:"no-link" help:"Omit the URL column in --compact mode."`
+	Envelope  bool   `name:"envelope" help:"Wrap JSON output in {schema_version, items} regardless of listing count."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -63,7 +64,9 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Write
 		}
 		ids = kept
 		if len(ids) == 0 {
-			fmt.Fprintln(os.Stderr, "resume: nothing new")
+			if !c.Quiet {
+				fmt.Fprintln(os.Stderr, "resume: nothing new")
+			}
 			return nil
 		}
 	}
@@ -107,7 +110,7 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Write
 	results := make(chan result, len(ids))
 	var wg sync.WaitGroup
 	var done atomic.Int64
-	showProgress := len(ids) > 20
+	showProgress := len(ids) > 20 && !c.Quiet
 	for i, id := range ids {
 		i, id := i, id
 		wg.Add(1)
@@ -235,6 +238,20 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 
 	switch format {
 	case "json":
+		if c.Envelope {
+			arr := make([]any, 0, len(docs))
+			for _, d := range docs {
+				m, err := project(d, fields)
+				if err != nil {
+					return err
+				}
+				arr = append(arr, m)
+			}
+			return writeJSONDoc(target.w, map[string]any{
+				"schema_version": domain.SchemaVersion,
+				"items":          arr,
+			}, true)
+		}
 		if len(docs) == 0 {
 			return nil
 		}

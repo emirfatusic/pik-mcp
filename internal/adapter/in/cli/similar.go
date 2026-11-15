@@ -68,7 +68,9 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 	if err != nil {
 		return fmt.Errorf("loading reference listing %d: %w", srcID, err)
 	}
-	fmt.Fprintf(os.Stderr, "similar to #%d: %s (%s)\n", src.ID, src.Title, domain.FormatMoney(src.Price, c.Currency))
+	if !c.Quiet {
+		fmt.Fprintf(os.Stderr, "similar to #%d: %s (%s)\n", src.ID, src.Title, domain.FormatMoney(src.Price, c.Currency))
+	}
 
 	var catPtr *int
 	if src.CategoryID != 0 {

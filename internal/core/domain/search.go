@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Listing conditions and types accepted by the search API.
 const (
@@ -23,6 +26,7 @@ const (
 	SortByYear      = "year"
 	SortByKM        = "km"
 	SortByDistance  = "distance"
+	SortByDiscount  = "discount"
 
 	SortOrderAsc  = "asc"
 	SortOrderDesc = "desc"
@@ -120,13 +124,23 @@ type SearchResult struct {
 	Meta SearchMeta `json:"meta"`
 }
 
+// PriceStats summarises the prices of a result set.
+type PriceStats struct {
+	Count  int     `json:"count"`
+	Min    float64 `json:"min"`
+	Median float64 `json:"median"`
+	Mean   float64 `json:"mean"`
+	Max    float64 `json:"max"`
+}
+
 // PageStats is the extended pagination metadata printed by --stats.
 type PageStats struct {
-	Total       int `json:"total"`
-	Pages       int `json:"pages"`
-	CurrentPage int `json:"current_page,omitempty"`
-	Fetched     int `json:"fetched"`
-	PerPage     int `json:"per_page,omitempty"`
+	Total       int         `json:"total"`
+	Pages       int         `json:"pages"`
+	CurrentPage int         `json:"current_page,omitempty"`
+	Fetched     int         `json:"fetched"`
+	PerPage     int         `json:"per_page,omitempty"`
+	PriceStats  *PriceStats `json:"price_stats,omitempty"`
 }
 
 // FilterSource says where a filter was applied.
@@ -146,6 +160,37 @@ type FilterReport struct {
 	Source  FilterSource `json:"source"`
 	Applied bool         `json:"applied"`
 	Note    string       `json:"note,omitempty"`
+}
+
+// ComputePriceStats computes min, median, mean and max across ads with a
+// positive price. Returns nil when no ad has a positive price.
+func ComputePriceStats(ads []Ad) *PriceStats {
+	prices := make([]float64, 0, len(ads))
+	var sum float64
+	for _, ad := range ads {
+		if ad.Price > 0 {
+			prices = append(prices, ad.Price)
+			sum += ad.Price
+		}
+	}
+	if len(prices) == 0 {
+		return nil
+	}
+	sort.Float64s(prices)
+	n := len(prices)
+	var median float64
+	if n%2 == 1 {
+		median = prices[n/2]
+	} else {
+		median = (prices[n/2-1] + prices[n/2]) / 2
+	}
+	return &PriceStats{
+		Count:  n,
+		Min:    round2(prices[0]),
+		Median: round2(median),
+		Mean:   round2(sum / float64(n)),
+		Max:    round2(prices[n-1]),
+	}
 }
 
 // ReportsHaveClient reports whether any of the filters is client-side.

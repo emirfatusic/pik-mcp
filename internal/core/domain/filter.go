@@ -31,6 +31,9 @@ type ListingFilters struct {
 	SellerType     string
 	MinPhotos      int
 	HasDescription bool
+	OnlyDiscounted bool
+	MinDiscount    float64
+	ExcludeNoise   bool
 	DescContains   []string
 	DescExcludes   []string
 	TitleContains  []string
@@ -146,6 +149,24 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	if f.MinPhotos > 0 {
 		verified["photos"] = true
 		if len(ad.Images) < f.MinPhotos {
+			return false
+		}
+	}
+	if f.OnlyDiscounted {
+		verified["discount"] = true
+		if ad.DiscountPercent() <= 0 {
+			return false
+		}
+	}
+	if f.MinDiscount > 0 {
+		verified["min_discount"] = true
+		if ad.DiscountPercent() < f.MinDiscount {
+			return false
+		}
+	}
+	if f.ExcludeNoise {
+		verified["exclude_noise"] = true
+		if IsNoiseTitle(ad.Title) {
 			return false
 		}
 	}
@@ -356,6 +377,8 @@ func SortAds(ads []Ad, field, order string) {
 		}
 	case SortByCreatedAt, SortByRenewedAt, "created":
 		less = func(a, b Ad) bool { return a.Date < b.Date }
+	case SortByDiscount:
+		less = func(a, b Ad) bool { return a.DiscountPercent() < b.DiscountPercent() }
 	default:
 		return
 	}
@@ -411,4 +434,23 @@ var diacriticReplacer = strings.NewReplacer(
 
 func foldDiacritics(s string) string {
 	return diacriticReplacer.Replace(s)
+}
+
+var noiseTitleTerms = []string{
+	"replika", "kopija", "klon",
+	"za dijelove", "u dijelove", "za djelove", "u djelove",
+	"neispravn", "pokvaren", "razbijen", "polomljen",
+	"ostecen", "ne radi", "crkao", "crko",
+}
+
+// IsNoiseTitle reports whether a listing title matches common replica, broken,
+// or parts-only noise terms.
+func IsNoiseTitle(title string) bool {
+	norm := NormaliseText(title)
+	for _, term := range noiseTitleTerms {
+		if strings.Contains(norm, NormaliseText(term)) {
+			return true
+		}
+	}
+	return false
 }

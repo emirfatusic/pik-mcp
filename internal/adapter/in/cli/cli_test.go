@@ -120,7 +120,7 @@ func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 	sortOrder := "asc"
 	cmd := SearchCmd{
 		Keyword:     "audi a4",
-		Category:    "18",
+		Category:    []string{"18"},
 		PriceFrom:   intPtr(1000),
 		PriceTo:     intPtr(5000),
 		State:       &state,
@@ -177,7 +177,7 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 	}}
 	var out bytes.Buffer
 
-	cmd := &SearchCmd{Keyword: "thinkpad", Page: 2, Category: "39", Dedupe: true}
+	cmd := &SearchCmd{Keyword: "thinkpad", Page: 2, Category: []string{"39"}, Dedupe: true}
 	if err := cmd.Run(context.Background(), gw, &out); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestSearchCmdValidatedAttributeFilter(t *testing.T) {
 		},
 		result: domain.SearchResult{Meta: domain.SearchMeta{Total: 0, LastPage: 1}},
 	}
-	cmd := &SearchCmd{Category: "18", Attr: []string{"gorivo:benzin", "godiste:2008-2013"}, PerPage: 5}
+	cmd := &SearchCmd{Category: []string{"18"}, Attr: []string{"gorivo:benzin", "godiste:2008-2013"}, PerPage: 5}
 	var out bytes.Buffer
 	if err := cmd.Run(context.Background(), gw, &out); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -355,7 +355,7 @@ func TestSearchCmdRejectsUnknownAttribute(t *testing.T) {
 			{ID: 7, Type: "enum", Name: "gorivo", DisplayName: "Gorivo", Options: []string{"Dizel", "Benzin"}},
 		},
 	}
-	cmd := &SearchCmd{Category: "18", Attr: []string{"gorivo:nuklearno"}}
+	cmd := &SearchCmd{Category: []string{"18"}, Attr: []string{"gorivo:nuklearno"}}
 	err := cmd.Run(context.Background(), gw, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "Dizel") {
 		t.Fatalf("error = %v", err)

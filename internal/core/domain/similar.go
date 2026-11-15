@@ -178,7 +178,6 @@ func extractSearchKeywords(src ListingDetail) []string {
 		kws = append(kws, s)
 	}
 
-	brandNorm := NormaliseText(src.Brand.Name)
 	attrs := src.TriStateAttributes()
 	for _, code := range []string{"model-procesora", "model", "oznaka"} {
 		if raw, ok := attrs[code]; ok && raw != nil {
@@ -194,7 +193,31 @@ func extractSearchKeywords(src ListingDetail) []string {
 	}
 
 	// Look for high-signal alphanumeric model codes in the title (e.g. 1235U, L14, T14s, 5650U).
-	titleTokens := alphaNumTokens(src.Title)
+	for _, kw := range ExtractTitleKeywords(src.Title, src.Brand.Name) {
+		if len(kws) >= 2 {
+			break
+		}
+		add(kw)
+	}
+	return kws
+}
+
+// ExtractTitleKeywords picks up to 2 high-signal search keywords from a listing
+// title, preferring alphanumeric model codes and falling back to a 2-token phrase.
+func ExtractTitleKeywords(title, brand string) []string {
+	var kws []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		key := strings.ToLower(s)
+		if s == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		kws = append(kws, s)
+	}
+	brandNorm := NormaliseText(brand)
+	titleTokens := alphaNumTokens(title)
 	for _, tok := range titleTokens {
 		norm := NormaliseText(tok)
 		if norm == brandNorm || similarStopWords[norm] {
@@ -204,8 +227,6 @@ func extractSearchKeywords(src ListingDetail) []string {
 			add(tok)
 		}
 	}
-
-	// If still fewer than 2 keywords, build a short 2-token title phrase excluding brand/stopwords.
 	if len(kws) < 2 {
 		var parts []string
 		for _, tok := range titleTokens {

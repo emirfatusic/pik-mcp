@@ -27,6 +27,7 @@ type OutputFlags struct {
 	NoColor bool   `name:"no-color" help:"Disable ANSI colours (NO_COLOR is also honoured)."`
 	Wide    bool   `name:"wide" help:"Do not truncate columns."`
 	NoTrunc bool   `name:"no-truncate" help:"Do not truncate columns."`
+	Quiet   bool   `name:"quiet" short:"q" help:"Suppress diagnostic messages on stderr."`
 }
 
 // HTTPFlags configure pacing, retries, cache and verbosity.

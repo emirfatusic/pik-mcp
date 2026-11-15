@@ -99,6 +99,29 @@ func (r *resolver) loadCategories() error {
 	return nil
 }
 
+// ResolveCategories resolves repeatable/comma-separated category IDs or names.
+func (r *resolver) ResolveCategories(values []string) ([]int, error) {
+	var out []int
+	seen := map[int]bool{}
+	for _, raw := range values {
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := r.ResolveCategory(part)
+			if err != nil {
+				return nil, err
+			}
+			if id != nil && !seen[*id] {
+				seen[*id] = true
+				out = append(out, *id)
+			}
+		}
+	}
+	return out, nil
+}
+
 // ResolveCategory resolves a category ID or name to its numeric ID.
 func (r *resolver) ResolveCategory(value string) (*int, error) {
 	v := strings.TrimSpace(value)
@@ -277,8 +300,9 @@ func (r *resolver) ResolveNear(value string) (*domain.GeoPoint, error) {
 	return &domain.GeoPoint{Lat: lat, Lon: lon, Name: city.Name}, nil
 }
 
-// Enrich fills city name/canton/coordinates on ads by city id.
+// Enrich fills city name/canton/coordinates and category name on ads.
 func (r *resolver) Enrich(ads []domain.Ad) {
+	r.enrichCategories(ads)
 	if err := r.loadAllCities(); err != nil {
 		return
 	}
@@ -295,6 +319,35 @@ func (r *resolver) Enrich(ads []domain.Ad) {
 		ads[i].CantonName = r.cantonName(city.CantonID)
 		if lat, lon, ok := city.Location.Float(); ok {
 			ads[i].CityLat, ads[i].CityLon = lat, lon
+		}
+	}
+}
+
+func (r *resolver) enrichCategories(ads []domain.Ad) {
+	need := false
+	for i := range ads {
+		if ads[i].CategoryID != 0 && ads[i].CategoryName == "" {
+			need = true
+			break
+		}
+	}
+	if !need || r.loadCategories() != nil || len(r.categories) == 0 {
+		return
+	}
+	byID := make(map[int]string)
+	var walk func([]domain.Category)
+	walk = func(list []domain.Category) {
+		for _, c := range list {
+			byID[c.ID] = c.Name
+			if len(c.SubCategories) > 0 {
+				walk(c.SubCategories)
+			}
+		}
+	}
+	walk(r.categories)
+	for i := range ads {
+		if ads[i].CategoryID != 0 && ads[i].CategoryName == "" {
+			ads[i].CategoryName = byID[ads[i].CategoryID]
 		}
 	}
 }

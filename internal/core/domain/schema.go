@@ -46,6 +46,7 @@ type SearchItem struct {
 	URL             string     `json:"url"`
 	Title           string     `json:"title"`
 	Price           PriceInfo  `json:"price"`
+	Category        *Ref       `json:"category,omitempty"`
 	Brand           *Ref       `json:"brand,omitempty"`
 	Model           *Ref       `json:"model,omitempty"`
 	Year            *int       `json:"year"`
@@ -83,6 +84,12 @@ type SearchDocument struct {
 	Meta          PageStats      `json:"meta"`
 	Filters       []FilterReport `json:"filters,omitempty"`
 	Facets        []Facet        `json:"facets,omitempty"`
+}
+
+// ShowDocument is the envelope output of `show --envelope --json`.
+type ShowDocument struct {
+	SchemaVersion int          `json:"schema_version"`
+	Items         []*DetailDoc `json:"items"`
 }
 
 // PriceHistory is the discount history object of a detail.
@@ -225,6 +232,9 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		CreatedAt:     timeString(a.Date),
 		DuplicateOf:   a.DuplicateOf,
 	}
+	if a.CategoryID != 0 || a.CategoryName != "" {
+		item.Category = &Ref{ID: a.CategoryID, Name: a.CategoryName}
+	}
 	if a.BrandID != 0 || a.BrandName != "" {
 		item.Brand = &Ref{ID: a.BrandID, Name: a.BrandName}
 	}
@@ -258,6 +268,10 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 
 	if d != nil {
 		item.Detail = NewDetailDoc(*d)
+		if (d.Category.ID != 0 || d.Category.Name != "") && (item.Category == nil || item.Category.Name == "") {
+			c := d.Category
+			item.Category = &c
+		}
 		attrs := d.TriStateAttributes()
 		if v, ok := attrs["godiste"]; ok {
 			item.Year = intFromAny(v)

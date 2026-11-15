@@ -475,3 +475,37 @@ func TestTitleContainsFilter(t *testing.T) {
 		t.Fatalf("filtered ads = %+v, want IDs 1 and 2", got.Ads)
 	}
 }
+
+func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
+	orig1, orig2 := 500.0, 400.0
+	ads := []Ad{
+		{ID: 1, Title: "Lenovo ThinkPad L490", CategoryID: 39, CategoryName: "Laptopi", Price: 350, HasDiscount: true, OriginalPrice: &orig1, Status: "active", Available: true},
+		{ID: 2, Title: "Rolex Sat Replika", CategoryID: 244, Price: 100, HasDiscount: true, OriginalPrice: &orig2, Status: "active", Available: true},
+		{ID: 3, Title: "iPhone 13 za dijelove neispravan", CategoryID: 31, Price: 150, Status: "active", Available: true},
+		{ID: 4, Title: "Honor Magic5 Lite", CategoryID: 31, Price: 450, HasDiscount: false, Status: "active", Available: true},
+	}
+
+	got := ApplyFilters(ads, nil, ListingFilters{
+		OnlyDiscounted: true,
+		MinDiscount:    25,
+		ExcludeNoise:   true,
+	})
+	if len(got.Ads) != 1 || got.Ads[0].ID != 1 {
+		t.Fatalf("filtered ads = %+v, want only ID 1", got.Ads)
+	}
+
+	SortAds(ads, SortByDiscount, SortOrderDesc)
+	if ads[0].ID != 2 || ads[1].ID != 1 {
+		t.Fatalf("sorted by discount desc = [%d, %d], want [2, 1]", ads[0].ID, ads[1].ID)
+	}
+
+	ps := ComputePriceStats(ads)
+	if ps == nil || ps.Count != 4 || ps.Min != 100 || ps.Max != 450 || ps.Median != 250 || ps.Mean != 262.5 {
+		t.Fatalf("price stats = %+v", ps)
+	}
+
+	item := NewSearchItem(ads[1], nil)
+	if item.Category == nil || item.Category.ID != 39 || item.Category.Name != "Laptopi" {
+		t.Fatalf("item.Category = %+v", item.Category)
+	}
+}

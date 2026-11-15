@@ -98,4 +98,20 @@ func TestShowCmdCompactAndPhotoCount(t *testing.T) {
 	if strings.Contains(compactNoLink.String(), "https://olx.ba/artikal/10") {
 		t.Errorf("expected --no-link to omit URL:\n%s", compactNoLink.String())
 	}
+
+	var envOut bytes.Buffer
+	if err := (&ShowCmd{IDs: []string{"10"}, Envelope: true, OutputFlags: OutputFlags{JSON: true}}).Run(context.Background(), gw, &envOut); err != nil {
+		t.Fatalf("envelope Run: %v", err)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(envOut.Bytes(), &env); err != nil {
+		t.Fatalf("envelope JSON: %v", err)
+	}
+	if env["schema_version"] != float64(domain.SchemaVersion) {
+		t.Errorf("schema_version = %#v", env["schema_version"])
+	}
+	items, ok := env["items"].([]any)
+	if !ok || len(items) != 1 {
+		t.Errorf("items = %#v, want 1 item", env["items"])
+	}
 }

@@ -60,6 +60,7 @@ type Ad struct {
 	RegisteredUntil string   `json:"-"`
 	Registered      *bool    `json:"-"`
 	SellerUsername  string   `json:"-"`
+	CategoryName    string   `json:"-"`
 	BrandName       string   `json:"-"`
 	ModelName       string   `json:"-"`
 	CityName        string   `json:"-"`
@@ -74,6 +75,22 @@ type Ad struct {
 // URL returns the public article URL for the ad.
 func (a Ad) URL() string {
 	return fmt.Sprintf("https://olx.ba/artikal/%d", a.ID)
+}
+
+// DiscountPercent returns the percentage discount (0-100) when the ad has an
+// active discount and a positive regular price, or 0 otherwise.
+func (a Ad) DiscountPercent() float64 {
+	if !a.HasDiscount || a.OriginalPrice == nil || *a.OriginalPrice <= 0 {
+		return 0
+	}
+	current := a.Price
+	if a.DiscountedPrice != nil && *a.DiscountedPrice > 0 {
+		current = *a.DiscountedPrice
+	}
+	if current >= *a.OriginalPrice {
+		return 0
+	}
+	return (1 - current / *a.OriginalPrice) * 100
 }
 
 // ListingKind returns the wire listing type, defaulting to sell.
