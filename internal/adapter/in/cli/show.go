@@ -253,7 +253,7 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 			}, true)
 		}
 		if len(docs) == 0 {
-			return nil
+			return target.writeJSON([]any{}, true)
 		}
 		if c.Resume && len(existing) > 0 {
 			merged, err := mergeDetailJSON(existing, docs, fields)

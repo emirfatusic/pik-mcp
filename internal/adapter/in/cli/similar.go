@@ -7,17 +7,22 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// SimilarCmd finds and ranks listings most similar to a reference listing ID or URL.
+// SimilarCmd finds and ranks listings most similar to a reference listing ID,
+// URL, or synthesized --query description.
 type SimilarCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	Ref           string   `arg:"" help:"Reference listing ID or OLX.ba article URL."`
+	Ref           string   `arg:"" optional:"" help:"Reference listing ID or OLX.ba article URL."`
+	Query         string   `name:"query" help:"Reference title/specs when you have no listing ID/URL (e.g. 'HP ZBook 15 G4 i7-7700HQ 16GB')."`
+	Category      []string `name:"category" short:"c" help:"Category ID or name (used with --query)."`
+	State         string   `name:"state" help:"Condition (new or used) when using --query."`
 	Limit         int      `name:"limit" default:"20" help:"Maximum number of similar listings to return."`
 	PriceMargin   float64  `name:"price-margin" default:"0.5" help:"Price window ratio around the source listing (0.5 = ±50%; 0 disables)."`
 	PriceFrom     *int     `name:"price-from" help:"Minimum price in KM (overrides --price-margin)."`
@@ -34,6 +39,8 @@ type SimilarCmd struct {
 	MaxPages      int      `name:"max-pages" default:"1" help:"Pages to fetch per candidate query."`
 	Details       bool     `name:"details" help:"Embed full listing detail in machine output."`
 	IncludeSold   bool     `name:"include-sold" help:"Include sold/reserved listings."`
+	ExcludeNoise  bool     `name:"exclude-noise" aliases:"clean,working-only" help:"Exclude likely replicas, broken, or parts-only listings."`
+	PriceStats    bool     `name:"price-stats" help:"Compute price statistics (min, quartiles, median, mean, max, active/sold, private/shop)."`
 	Dedupe        bool     `name:"dedupe" default:"true" negatable:"" help:"Group duplicate ads (use --no-dedupe to disable)."`
 	Currency      string   `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
 	ShowDiscounts bool     `name:"show-discounts" help:"Add the old → new price and discount."`
@@ -57,28 +64,63 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 	if c.MaxPages <= 0 {
 		c.MaxPages = 1
 	}
+	ref := strings.TrimSpace(c.Ref)
+	query := strings.TrimSpace(c.Query)
+	if ref == "" && query == "" {
+		return fmt.Errorf("pass a listing ID/URL or --query")
+	}
+	if ref != "" && query != "" {
+		return fmt.Errorf("pass either a listing ID/URL or --query, not both")
+	}
+	if c.State != "" {
+		s := strings.ToLower(strings.TrimSpace(c.State))
+		if s != "new" && s != "used" {
+			return fmt.Errorf("--state must be new or used, got %q", c.State)
+		}
+		c.State = s
+	}
 
 	port.Configure(gateway, c.HTTPFlags.options())
-
-	srcID, err := domain.ParseListingID(c.Ref)
-	if err != nil {
-		return err
-	}
-	src, err := gateway.Listing(ctx, srcID)
-	if err != nil {
-		return fmt.Errorf("loading reference listing %d: %w", srcID, err)
-	}
-	if !c.Quiet {
-		fmt.Fprintf(os.Stderr, "similar to #%d: %s (%s)\n", src.ID, src.Title, domain.FormatMoney(src.Price, c.Currency))
-	}
-
-	var catPtr *int
-	if src.CategoryID != 0 {
-		cat := src.CategoryID
-		catPtr = &cat
-	}
-
 	res := newResolver(ctx, gateway)
+
+	var src domain.ListingDetail
+	var catPtr *int
+	if ref != "" {
+		srcID, err := domain.ParseListingID(ref)
+		if err != nil {
+			return err
+		}
+		loaded, err := gateway.Listing(ctx, srcID)
+		if err != nil {
+			return fmt.Errorf("loading reference listing %d: %w", srcID, err)
+		}
+		src = loaded
+		if src.CategoryID != 0 {
+			cat := src.CategoryID
+			catPtr = &cat
+		}
+		if !c.Quiet {
+			fmt.Fprintf(os.Stderr, "similar to #%d: %s (%s)\n", src.ID, src.Title, domain.FormatMoney(src.Price, c.Currency))
+		}
+	} else {
+		src = domain.ListingDetail{Title: query, State: c.State}
+		catIDs, err := res.ResolveCategories(c.Category)
+		if err != nil {
+			return err
+		}
+		if len(catIDs) > 1 {
+			return fmt.Errorf("--category accepts at most 1 category in similar")
+		}
+		if len(catIDs) == 1 {
+			cat := catIDs[0]
+			src.CategoryID = cat
+			catPtr = &cat
+		}
+		if !c.Quiet {
+			fmt.Fprintf(os.Stderr, "similar to query: %s\n", src.Title)
+		}
+	}
+
 	cantons, err := res.ResolveCantons(c.Canton)
 	if err != nil {
 		return err
@@ -90,6 +132,9 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 	brands, err := res.ResolveBrands(catPtr, c.Brand)
 	if err != nil {
 		return err
+	}
+	if ref == "" && len(brands) == 1 && len(c.Brand) > 0 {
+		src.Brand = domain.Ref{ID: brands[0], Name: c.Brand[0]}
 	}
 
 	var near *domain.GeoPoint
@@ -151,6 +196,7 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 		Availability: domain.AvailabilityAvailable,
 		Near:         near,
 		RadiusKM:     c.Radius,
+		ExcludeNoise: c.ExcludeNoise,
 	}
 	if c.IncludeSold {
 		filters.Availability = domain.AvailabilityAll
@@ -214,6 +260,18 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 		final = final[:c.Limit]
 	}
 
+	var priceStats *domain.PriceStats
+	if c.PriceStats {
+		rankedAds := make([]domain.Ad, len(final))
+		for i, s := range final {
+			rankedAds[i] = s.ad
+		}
+		priceStats = domain.ComputePriceStats(rankedAds)
+		if !c.Quiet && priceStats != nil {
+			printPriceStatsSummary(os.Stderr, priceStats, c.Currency)
+		}
+	}
+
 	embedDetail := c.Details || fieldsNeedDetails(splitFields(c.Fields))
 	items := make([]domain.SearchItem, 0, len(final))
 	for _, s := range final {
@@ -233,6 +291,7 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 		CurrentPage: 1,
 		Fetched:     len(candidates),
 		PerPage:     len(items),
+		PriceStats:  priceStats,
 	}
 	if c.Stats {
 		printStats(stats)
@@ -264,10 +323,18 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 			return err
 		}
 	default:
+		refName := "similar_to"
+		refVal := fmt.Sprint(src.ID)
+		refKind := "id"
+		if ref == "" {
+			refName = "similar_to_query"
+			refVal = src.Title
+			refKind = "text"
+		}
 		reports := []domain.FilterReport{{
-			Name:    "similar_to",
-			Value:   fmt.Sprint(src.ID),
-			Kind:    "id",
+			Name:    refName,
+			Value:   refVal,
+			Kind:    refKind,
 			Source:  domain.FilterClient,
 			Applied: true,
 		}}

@@ -129,4 +129,13 @@ func TestShowCmdCompactAndPhotoCount(t *testing.T) {
 			t.Errorf("expected --slim to omit %q on show item", omitted)
 		}
 	}
+
+	var emptyOut bytes.Buffer
+	err := (&ShowCmd{IDs: []string{"999"}, OutputFlags: OutputFlags{JSON: true}}).Run(context.Background(), &fakeGateway{err: context.Canceled}, &emptyOut)
+	if err == nil {
+		t.Fatal("expected error when all listings fail")
+	}
+	if strings.TrimSpace(emptyOut.String()) != "[]" {
+		t.Errorf("expected valid empty JSON array [] when 0 listings succeed, got %q", emptyOut.String())
+	}
 }

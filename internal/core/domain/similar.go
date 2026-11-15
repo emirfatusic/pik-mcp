@@ -225,7 +225,35 @@ func extractSearchKeywords(src ListingDetail) []string {
 		}
 		add(kw)
 	}
+
+	// Fall back to high-signal spec/model codes in description when title and
+	// structured attributes yielded fewer than 2 keywords.
+	if len(kws) < 2 && src.DescriptionText() != "" {
+		brandNorm := NormaliseText(src.Brand.Name)
+		for _, tok := range alphaNumTokens(src.DescriptionText()) {
+			if len(kws) >= 2 {
+				break
+			}
+			norm := NormaliseText(tok)
+			if norm == brandNorm || similarStopWords[norm] || isSpecUnitToken(tok) {
+				continue
+			}
+			if hasLetterAndDigit(tok) && len(tok) >= 4 && len(tok) <= 10 && digitCount(tok) <= 5 {
+				add(tok)
+			}
+		}
+	}
 	return kws
+}
+
+func digitCount(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			n++
+		}
+	}
+	return n
 }
 
 // ExtractTitleKeywords picks up to 2 high-signal search keywords from a listing
@@ -357,12 +385,20 @@ func ScoreSimilarity(src ListingDetail, cand Ad, candDetail *ListingDetail) floa
 		score += scoreCardAttributes(srcAttrs, cand)
 	}
 
-	// 6. Title & description token overlap.
+	// 6. Title, description & key hardware attribute token overlap.
+	srcText := src.Title + " " + src.DescriptionText()
+	for _, code := range []string{"model-procesora", "graficka-karta-model", "ram", "model", "oznaka"} {
+		if v, ok := srcAttrs[code]; ok && v != nil {
+			if s := fmtString(v); s != "" {
+				srcText += " " + s
+			}
+		}
+	}
 	candText := cand.Title
 	if candDetail != nil && candDetail.DescriptionText() != "" {
 		candText += " " + candDetail.DescriptionText()
 	}
-	score += scoreTokenOverlap(src.Title+" "+src.DescriptionText(), candText, src.Title, cand.Title)
+	score += scoreTokenOverlap(srcText, candText, src.Title, cand.Title)
 
 	if score < 0 {
 		return 0

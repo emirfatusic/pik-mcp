@@ -353,3 +353,108 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 		t.Errorf("streaming jsonl lines = %d, want 2\n%s", lines, jsonlOut.String())
 	}
 }
+
+func TestFieldsAutoHydrateUpdatedAtAndSellerUsername(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 10, Title: "HP ZBook 15 G4", Price: 550, State: "used", UserType: "shop", BrandName: "HP", Available: true, Status: "active", Date: 1700007200},
+			},
+			Meta: domain.SearchMeta{Total: 1, LastPage: 1},
+		},
+		listing: map[int]domain.ListingDetail{
+			10: {
+				ID: 10, Title: "HP ZBook 15 G4", Price: 550, State: "used", Available: true, Status: "active",
+				CreatedAt: 1700000000, Date: 1700007200,
+				User:       domain.User{ID: 55, Username: "pcstore", Type: "shop"},
+				Additional: domain.Additional{UpdatedAt: 1700003600},
+			},
+		},
+	}
+
+	var jsonOut bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "zbook", "--fields", "id,updated_at,seller.username,seller_type", "--json",
+	}, gw, &jsonOut)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	var doc struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, jsonOut.String())
+	}
+	item := doc.Items[0]
+	if item["updated_at"] == nil || item["updated_at"] == "" {
+		t.Errorf("expected hydrated updated_at, got %#v", item)
+	}
+	seller, _ := item["seller"].(map[string]any)
+	if seller["username"] != "pcstore" || seller["type"] != "shop" {
+		t.Errorf("expected hydrated seller.username & seller.type, got %#v", item["seller"])
+	}
+
+	// Non-vehicle results should use compact general columns instead of car columns.
+	var tblOut bytes.Buffer
+	code = Run(context.Background(), []string{"olx", "search", "zbook"}, gw, &tblOut)
+	if code != 0 {
+		t.Fatalf("table Run exit code = %d", code)
+	}
+	tbl := tblOut.String()
+	header := strings.SplitN(tbl, "\n", 2)[0]
+	for _, unwanted := range []string{"YEAR", "FUEL", "KM", "CC", "KW", "REG"} {
+		if strings.Contains(header, unwanted) {
+			t.Errorf("non-vehicle table header should omit %s:\n%s", unwanted, tbl)
+		}
+	}
+	for _, wanted := range []string{"BRAND", "STATE", "HP", "used"} {
+		if !strings.Contains(tbl, wanted) {
+			t.Errorf("non-vehicle table missing %s:\n%s", wanted, tbl)
+		}
+	}
+}
+
+func TestSimilarCmdQueryModeAndPriceStats(t *testing.T) {
+	gw := &multiSearchGateway{
+		fakeGateway: fakeGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 1, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 500, UserType: "private", Available: true, Status: "active"},
+					{ID: 2, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 600, UserType: "shop", Available: true, Status: "active"},
+					{ID: 3, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 450, UserType: "private", Available: false, Status: "active"},
+					{ID: 4, Title: "HP ZBook 15 G4 za dijelove neispravan", Price: 150, UserType: "private", Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 4, LastPage: 1},
+			},
+			listing: map[int]domain.ListingDetail{
+				1: {ID: 1, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 500, Available: true, User: domain.User{Type: "private"}},
+				2: {ID: 2, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 600, Available: true, User: domain.User{Type: "shop"}},
+				3: {ID: 3, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 450, Available: false, User: domain.User{Type: "private"}},
+			},
+		},
+	}
+
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "similar",
+		"--query", "HP ZBook 15 G4 i7-7700HQ",
+		"--include-sold",
+		"--exclude-noise",
+		"--price-stats",
+		"--json",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(doc.Items) != 3 {
+		t.Fatalf("expected 3 non-noise items, got %d", len(doc.Items))
+	}
+	ps := doc.Meta.PriceStats
+	if ps == nil || ps.Count != 3 || ps.Median != 500 || ps.Sold == nil || ps.Sold.Median != 450 || ps.Shop == nil || ps.Shop.Median != 600 {
+		t.Fatalf("unexpected price_stats: %+v", ps)
+	}
+}

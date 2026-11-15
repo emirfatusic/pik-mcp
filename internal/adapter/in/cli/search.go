@@ -256,14 +256,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if c.PriceStats {
 		stats.PriceStats = domain.ComputePriceStats(ads)
 		if !c.Quiet && stats.PriceStats != nil {
-			ps := stats.PriceStats
-			fmt.Fprintf(os.Stderr, "price stats (%d ads): min %s | median %s | avg %s | max %s\n",
-				ps.Count,
-				domain.FormatMoney(ps.Min, c.Currency),
-				domain.FormatMoney(ps.Median, c.Currency),
-				domain.FormatMoney(ps.Mean, c.Currency),
-				domain.FormatMoney(ps.Max, c.Currency),
-			)
+			printPriceStatsSummary(os.Stderr, stats.PriceStats, c.Currency)
 		}
 	}
 	if c.Count {

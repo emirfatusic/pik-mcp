@@ -11,11 +11,17 @@ import (
 
 const maxNameWidth = 60
 
-// defaultSearchFields is the decision-grade default table.
+// defaultSearchFields is the decision-grade default table for vehicle searches.
 var defaultSearchFields = []string{
 	"id", "title", "year", "km", "fuel", "engine_cc", "power_kw",
 	"price", "city", "distance_km", "registered_until", "available",
 	"seller", "created_at",
+}
+
+// defaultGeneralFields is the compact default table for non-vehicle categories.
+var defaultGeneralFields = []string{
+	"id", "title", "brand", "state", "price", "city",
+	"distance_km", "available", "seller", "created_at",
 }
 
 var fieldHeaders = map[string]string{
@@ -23,11 +29,51 @@ var fieldHeaders = map[string]string{
 	"engine_cc": "CC", "power_kw": "KW", "transmission": "GEAR", "price": "PRICE",
 	"city": "CITY", "canton": "CANTON", "distance_km": "DIST",
 	"registered_until": "REG", "available": "AVAIL", "status": "STATUS",
-	"seller": "SELLER", "created_at": "DATE", "updated_at": "UPDATED",
+	"seller": "SELLER", "seller.type": "SELLER", "created_at": "DATE", "updated_at": "UPDATED", "bumped_at": "BUMPED",
 	"url": "LINK", "state": "STATE", "photo_count": "PHOTOS",
 	"brand": "BRAND", "model": "MODEL", "body": "BODY", "doors": "DOORS",
 	"listing_type": "TYPE", "duplicate_of": "DUP", "discount": "DISCOUNT",
 	"price_eur": "PRICE EUR", "similarity_score": "SCORE",
+}
+
+func hasVehicleFields(items []domain.SearchItem) bool {
+	for _, it := range items {
+		if it.Year != nil || it.KM != nil || it.Fuel != nil || it.EngineCC != nil || it.PowerKW != nil || it.RegisteredUntil != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func printPriceStatsSummary(w io.Writer, ps *domain.PriceStats, currency string) {
+	if ps == nil {
+		return
+	}
+	fmt.Fprintf(w, "price stats (%d ads): min %s | p25 %s | median %s | p75 %s | avg %s | max %s\n",
+		ps.Count,
+		domain.FormatMoney(ps.Min, currency),
+		domain.FormatMoney(ps.P25, currency),
+		domain.FormatMoney(ps.Median, currency),
+		domain.FormatMoney(ps.P75, currency),
+		domain.FormatMoney(ps.Mean, currency),
+		domain.FormatMoney(ps.Max, currency),
+	)
+	if ps.Active != nil && ps.Sold != nil {
+		fmt.Fprintf(w, "  availability: active (%d) median %s (p25 %s – p75 %s) | sold (%d) median %s (p25 %s – p75 %s)\n",
+			ps.Active.Count,
+			domain.FormatMoney(ps.Active.Median, currency), domain.FormatMoney(ps.Active.P25, currency), domain.FormatMoney(ps.Active.P75, currency),
+			ps.Sold.Count,
+			domain.FormatMoney(ps.Sold.Median, currency), domain.FormatMoney(ps.Sold.P25, currency), domain.FormatMoney(ps.Sold.P75, currency),
+		)
+	}
+	if ps.Private != nil && ps.Shop != nil {
+		fmt.Fprintf(w, "  seller type: private (%d) median %s (p25 %s – p75 %s) | shop (%d) median %s (p25 %s – p75 %s)\n",
+			ps.Private.Count,
+			domain.FormatMoney(ps.Private.Median, currency), domain.FormatMoney(ps.Private.P25, currency), domain.FormatMoney(ps.Private.P75, currency),
+			ps.Shop.Count,
+			domain.FormatMoney(ps.Shop.Median, currency), domain.FormatMoney(ps.Shop.P25, currency), domain.FormatMoney(ps.Shop.P75, currency),
+		)
+	}
 }
 
 // printAds renders search results as a table, followed by pagination hints.
@@ -45,10 +91,17 @@ func printAds(w io.Writer, items []domain.SearchItem, stats domain.PageStats, cm
 	}
 
 	if len(fields) == 0 {
-		fields = append([]string{}, defaultSearchFields...)
 		usingDefault := true
-		if opts.IncludeSold {
-			fields = append(fields[:12], append([]string{"status"}, fields[12:]...)...)
+		if hasVehicleFields(items) {
+			fields = append([]string{}, defaultSearchFields...)
+			if opts.IncludeSold {
+				fields = append(fields[:12], append([]string{"status"}, fields[12:]...)...)
+			}
+		} else {
+			fields = append([]string{}, defaultGeneralFields...)
+			if opts.IncludeSold {
+				fields = append(fields[:8], append([]string{"status"}, fields[8:]...)...)
+			}
 		}
 		if opts.ShowDiscount {
 			fields = append(fields, "discount")

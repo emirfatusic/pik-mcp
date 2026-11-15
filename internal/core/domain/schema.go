@@ -71,6 +71,7 @@ type SearchItem struct {
 	PhotoCount      int        `json:"photo_count"`
 	CreatedAt       *string    `json:"created_at"`
 	UpdatedAt       *string    `json:"updated_at"`
+	BumpedAt        *string    `json:"bumped_at,omitempty"`
 	DuplicateOf     *int       `json:"duplicate_of"`
 	SimilarityScore *float64   `json:"similarity_score,omitempty"`
 	Delivery        *bool      `json:"delivery,omitempty"`
@@ -230,6 +231,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		Images:        a.Images,
 		PhotoCount:    len(a.Images),
 		CreatedAt:     timeString(a.Date),
+		BumpedAt:      timeString(a.Date),
 		DuplicateOf:   a.DuplicateOf,
 	}
 	if a.CategoryID != 0 || a.CategoryName != "" {
@@ -327,7 +329,13 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			item.PhotoCount = len(d.Images)
 		}
 		item.CreatedAt = timeString(d.CreatedAt)
+		if item.CreatedAt == nil {
+			item.CreatedAt = timeString(d.Additional.CreatedAt)
+		}
 		item.UpdatedAt = timeString(d.Additional.UpdatedAt)
+		if d.Date > 0 {
+			item.BumpedAt = timeString(d.Date)
+		}
 		item.Delivery = boolPtr(d.HasDelivery())
 		item.Seller = SellerInfo{
 			Type:            normaliseSellerType(d.User.Type),

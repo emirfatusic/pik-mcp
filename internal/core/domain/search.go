@@ -124,13 +124,31 @@ type SearchResult struct {
 	Meta SearchMeta `json:"meta"`
 }
 
-// PriceStats summarises the prices of a result set.
-type PriceStats struct {
+// PriceSummary holds summary statistics for a price slice.
+type PriceSummary struct {
 	Count  int     `json:"count"`
 	Min    float64 `json:"min"`
+	P25    float64 `json:"p25,omitempty"`
 	Median float64 `json:"median"`
+	P75    float64 `json:"p75,omitempty"`
 	Mean   float64 `json:"mean"`
 	Max    float64 `json:"max"`
+}
+
+// PriceStats summarises the prices of a result set, optionally broken down by
+// availability (active vs sold) and seller type (private vs shop).
+type PriceStats struct {
+	Count   int           `json:"count"`
+	Min     float64       `json:"min"`
+	P25     float64       `json:"p25,omitempty"`
+	Median  float64       `json:"median"`
+	P75     float64       `json:"p75,omitempty"`
+	Mean    float64       `json:"mean"`
+	Max     float64       `json:"max"`
+	Active  *PriceSummary `json:"active,omitempty"`
+	Sold    *PriceSummary `json:"sold,omitempty"`
+	Private *PriceSummary `json:"private,omitempty"`
+	Shop    *PriceSummary `json:"shop,omitempty"`
 }
 
 // PageStats is the extended pagination metadata printed by --stats.
@@ -162,35 +180,87 @@ type FilterReport struct {
 	Note    string       `json:"note,omitempty"`
 }
 
-// ComputePriceStats computes min, median, mean and max across ads with a
-// positive price. Returns nil when no ad has a positive price.
+// ComputePriceStats computes min, quartiles, median, mean and max across ads
+// with a positive price, including active/sold and private/shop breakdowns
+// when distinct segments exist. Returns nil when no ad has a positive price.
 func ComputePriceStats(ads []Ad) *PriceStats {
-	prices := make([]float64, 0, len(ads))
-	var sum float64
+	var all, active, sold, priv, shop []float64
 	for _, ad := range ads {
-		if ad.Price > 0 {
-			prices = append(prices, ad.Price)
-			sum += ad.Price
+		if ad.Price <= 0 {
+			continue
+		}
+		all = append(all, ad.Price)
+		if ad.Available {
+			active = append(active, ad.Price)
+		} else {
+			sold = append(sold, ad.Price)
+		}
+		switch ad.SellerType() {
+		case "private":
+			priv = append(priv, ad.Price)
+		case "shop":
+			shop = append(shop, ad.Price)
 		}
 	}
+	base := computePriceSummary(all)
+	if base == nil {
+		return nil
+	}
+	ps := &PriceStats{
+		Count:  base.Count,
+		Min:    base.Min,
+		P25:    base.P25,
+		Median: base.Median,
+		P75:    base.P75,
+		Mean:   base.Mean,
+		Max:    base.Max,
+	}
+	if len(sold) > 0 {
+		ps.Active = computePriceSummary(active)
+		ps.Sold = computePriceSummary(sold)
+	}
+	if len(priv) > 0 && len(shop) > 0 {
+		ps.Private = computePriceSummary(priv)
+		ps.Shop = computePriceSummary(shop)
+	}
+	return ps
+}
+
+func computePriceSummary(prices []float64) *PriceSummary {
 	if len(prices) == 0 {
 		return nil
 	}
-	sort.Float64s(prices)
-	n := len(prices)
-	var median float64
-	if n%2 == 1 {
-		median = prices[n/2]
-	} else {
-		median = (prices[n/2-1] + prices[n/2]) / 2
+	sorted := append([]float64(nil), prices...)
+	sort.Float64s(sorted)
+	var sum float64
+	for _, p := range sorted {
+		sum += p
 	}
-	return &PriceStats{
+	n := len(sorted)
+	return &PriceSummary{
 		Count:  n,
-		Min:    round2(prices[0]),
-		Median: round2(median),
+		Min:    round2(sorted[0]),
+		P25:    round2(percentile(sorted, 0.25)),
+		Median: round2(percentile(sorted, 0.50)),
+		P75:    round2(percentile(sorted, 0.75)),
 		Mean:   round2(sum / float64(n)),
-		Max:    round2(prices[n-1]),
+		Max:    round2(sorted[n-1]),
 	}
+}
+
+func percentile(sorted []float64, p float64) float64 {
+	n := len(sorted)
+	if n == 1 {
+		return sorted[0]
+	}
+	pos := p * float64(n-1)
+	lo := int(pos)
+	hi := lo + 1
+	if hi >= n {
+		return sorted[n-1]
+	}
+	frac := pos - float64(lo)
+	return sorted[lo] + frac*(sorted[hi]-sorted[lo])
 }
 
 // ReportsHaveClient reports whether any of the filters is client-side.

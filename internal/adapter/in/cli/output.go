@@ -94,8 +94,9 @@ var fieldAliases = map[string]string{
 	"reg": "registered_until", "registered": "registered_until",
 	"avail": "available", "availability": "available",
 	"date": "created_at", "created": "created_at",
+	"renewed_at": "bumped_at", "renewed": "bumped_at", "bumped": "bumped_at",
 	"link": "url", "photos": "photo_count", "photo_count": "photo_count",
-	"seller_type": "seller",
+	"seller_type": "seller.type",
 	"brand_name":  "brand", "model_name": "model",
 	"engine_cc": "engine_cc", "power_kw": "power_kw",
 	"score": "similarity_score",
@@ -104,9 +105,14 @@ var fieldAliases = map[string]string{
 
 func fieldsNeedDetails(fields []string) bool {
 	for _, f := range fields {
-		if f == "attributes" || f == "detail" || f == "description" || f == "short_description" ||
-			f == "delivery" || f == "shipping" || f == "free_delivery" ||
-			strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
+		switch f {
+		case "attributes", "detail", "description", "short_description",
+			"delivery", "shipping", "free_delivery",
+			"updated_at", "views",
+			"seller.username", "seller.avg_response_time", "seller.delivery_enabled", "seller.medals":
+			return true
+		}
+		if strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
 			return true
 		}
 	}
@@ -528,6 +534,8 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 			s += ":" + item.Seller.Username
 		}
 		return s
+	case "seller.type":
+		return item.Seller.Type
 	case "state":
 		return item.State
 	case "photo_count":
@@ -542,6 +550,11 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 			return "?"
 		}
 		return shortDate(*item.UpdatedAt)
+	case "bumped_at":
+		if item.BumpedAt == nil {
+			return "?"
+		}
+		return shortDate(*item.BumpedAt)
 	case "brand":
 		if item.Brand == nil {
 			return "?"

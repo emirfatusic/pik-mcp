@@ -519,3 +519,88 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 		t.Fatalf("ExtractDealBenchmarkQuery monitor = %q", q)
 	}
 }
+
+func TestBumpedAtPriceBreakdownsAndDescriptionSpecMatching(t *testing.T) {
+	ad := Ad{ID: 1, Title: "HP ZBook 15 G4", Date: 1700003600, Available: true}
+	cardItem := NewSearchItem(ad, nil)
+	if cardItem.BumpedAt == nil || cardItem.CreatedAt == nil || *cardItem.BumpedAt != *cardItem.CreatedAt {
+		t.Fatalf("expected BumpedAt and CreatedAt from ad.Date, got bumped=%v created=%v", cardItem.BumpedAt, cardItem.CreatedAt)
+	}
+
+	det := &ListingDetail{
+		ID:        1,
+		Title:     "HP ZBook 15 G4",
+		CreatedAt: 1700000000,
+		Date:      1700007200,
+		Available: true,
+		Additional: Additional{
+			UpdatedAt: 1700003600,
+		},
+	}
+	detItem := NewSearchItem(ad, det)
+	if detItem.CreatedAt == nil || detItem.UpdatedAt == nil || detItem.BumpedAt == nil {
+		t.Fatalf("expected all timestamps populated, got created=%v updated=%v bumped=%v", detItem.CreatedAt, detItem.UpdatedAt, detItem.BumpedAt)
+	}
+	if *detItem.CreatedAt == *detItem.BumpedAt {
+		t.Errorf("expected CreatedAt (%s) != BumpedAt (%s)", *detItem.CreatedAt, *detItem.BumpedAt)
+	}
+
+	ads := []Ad{
+		{ID: 1, Price: 400, Available: true, UserType: "private"},
+		{ID: 2, Price: 500, Available: false, UserType: "private"},
+		{ID: 3, Price: 600, Available: true, UserType: "shop"},
+		{ID: 4, Price: 800, Available: true, UserType: "shop"},
+	}
+	ps := ComputePriceStats(ads)
+	if ps == nil || ps.P25 != 475 || ps.Median != 550 || ps.P75 != 650 {
+		t.Fatalf("price quartiles = %+v", ps)
+	}
+	if ps.Active == nil || ps.Active.Count != 3 || ps.Sold == nil || ps.Sold.Count != 1 || ps.Sold.Median != 500 {
+		t.Fatalf("availability breakdown = active:%+v sold:%+v", ps.Active, ps.Sold)
+	}
+	if ps.Private == nil || ps.Private.Count != 2 || ps.Private.Median != 450 || ps.Shop == nil || ps.Shop.Count != 2 || ps.Shop.Median != 700 {
+		t.Fatalf("seller breakdown = private:%+v shop:%+v", ps.Private, ps.Shop)
+	}
+
+	src := ListingDetail{
+		ID:         10,
+		Title:      "HP ZBook",
+		CategoryID: 39,
+		Brand:      Ref{ID: 456, Name: "HP"},
+		Additional: Additional{Description: "Procesor Intel Core i7-7700HQ, grafika Quadro M1200 4GB"},
+		Attributes: []Attribute{{Code: "graficka-karta-model", Type: "string", Value: "Quadro M1200"}},
+	}
+	qs := BuildSimilarQueries(src, SimilarOptions{})
+	joined := ""
+	for _, q := range qs {
+		joined += " " + q.Keyword
+	}
+	if !containsFold(joined, "7700HQ") {
+		t.Errorf("expected description spec keyword 7700HQ in queries: %+v", qs)
+	}
+
+	cand := Ad{ID: 20, Title: "HP ZBook 15", Price: 550, BrandID: 456}
+	withSpec := &ListingDetail{ID: 20, Title: "HP ZBook 15", Additional: Additional{Description: "i7-7700HQ Quadro M1200 16GB"}}
+	withoutSpec := &ListingDetail{ID: 21, Title: "HP ZBook 15", Additional: Additional{Description: "Intel Celeron"}}
+	if s1, s2 := ScoreSimilarity(src, cand, withSpec), ScoreSimilarity(src, cand, withoutSpec); s1 <= s2 {
+		t.Errorf("expected description hardware match score (%v) > mismatch (%v)", s1, s2)
+	}
+}
+
+func containsFold(haystack, needle string) bool {
+	return len(needle) > 0 && len(haystack) >= len(needle) &&
+		(NormaliseText(haystack) != "" && stringsContains(NormaliseText(haystack), NormaliseText(needle)))
+}
+
+func stringsContains(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexString(s, sub) >= 0)
+}
+
+func indexString(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
