@@ -85,9 +85,17 @@ func TestShowCmdCompactAndPhotoCount(t *testing.T) {
 		t.Fatalf("compact Run: %v", err)
 	}
 	got := compactOut.String()
-	for _, want := range []string{"ID", "PRICE", "CITY", "PHOTOS", "Banja Luka", "Lenovo ThinkPad L14 Gen 3", "i5-1235U 16GB DDR4"} {
+	for _, want := range []string{"ID", "PRICE", "CITY", "PHOTOS", "URL", "Banja Luka", "Lenovo ThinkPad L14 Gen 3", "i5-1235U 16GB DDR4", "https://olx.ba/artikal/10"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("compact output missing %q:\n%s", want, got)
 		}
+	}
+
+	var compactNoLink bytes.Buffer
+	if err := (&ShowCmd{IDs: []string{"10"}, Compact: true, NoLink: true}).Run(context.Background(), gw, &compactNoLink); err != nil {
+		t.Fatalf("compact --no-link Run: %v", err)
+	}
+	if strings.Contains(compactNoLink.String(), "https://olx.ba/artikal/10") {
+		t.Errorf("expected --no-link to omit URL:\n%s", compactNoLink.String())
 	}
 }

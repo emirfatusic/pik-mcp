@@ -15,11 +15,13 @@ import (
 // AttributesCmd lists the validated filter descriptors of a category.
 type AttributesCmd struct {
 	OutputFlags `embed:""`
+	HTTPFlags   `embed:""`
 	Category    int    `arg:"" help:"Category ID (see 'olx categories')."`
 	Attribute   string `arg:"" optional:"" help:"Optional attribute code to inspect in full."`
 }
 
 func (c *AttributesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+	port.Configure(gateway, c.HTTPFlags.options())
 	attrs, err := gateway.CategoryAttributes(ctx, c.Category)
 	if err != nil {
 		return err

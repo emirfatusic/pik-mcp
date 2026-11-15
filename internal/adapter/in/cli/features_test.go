@@ -330,4 +330,26 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 	if strings.TrimSpace(countOut.String()) != "2" {
 		t.Errorf("fast-count = %q, want 2", countOut.String())
 	}
+
+	var idsOut bytes.Buffer
+	code = Run(context.Background(), []string{
+		"olx", "search", "--title-regex", "/1235u/", "--ids-only",
+	}, gw, &idsOut)
+	if code != 0 {
+		t.Fatalf("ids-only exit code = %d", code)
+	}
+	if strings.TrimSpace(idsOut.String()) != "1" {
+		t.Errorf("ids-only = %q, want 1", idsOut.String())
+	}
+
+	var jsonlOut bytes.Buffer
+	code = Run(context.Background(), []string{
+		"olx", "search", "--no-dedupe", "--jsonl",
+	}, gw, &jsonlOut)
+	if code != 0 {
+		t.Fatalf("streaming jsonl exit code = %d", code)
+	}
+	if lines := strings.Count(strings.TrimSpace(jsonlOut.String()), "\n") + 1; lines != 2 {
+		t.Errorf("streaming jsonl lines = %d, want 2\n%s", lines, jsonlOut.String())
+	}
 }

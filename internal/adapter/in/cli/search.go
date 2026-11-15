@@ -86,6 +86,7 @@ type SearchCmd struct {
 
 	NoLink   bool `name:"no-link" help:"Omit the link column."`
 	URLOnly  bool `name:"url" help:"Print only links."`
+	IDsOnly  bool `name:"ids-only" help:"Print only matching listing IDs, one per line."`
 	Open     bool `name:"open" help:"Open the first result in the default browser."`
 	CopyLink bool `name:"copy-link" help:"Copy the first result link to the clipboard."`
 }
@@ -165,6 +166,11 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		printExplain(gateway, plan.q, plan.reports, c.HTTPFlags)
 	}
 
+	canStreamJSONL := inferFormat(c.OutputFlags) == "jsonl" && !plan.needDetails && c.SortBy == nil && !c.Dedupe && c.Facets == "" && !c.Count && !c.IDsOnly && len(plan.keywords) <= 1
+	if canStreamJSONL {
+		return c.streamJSONL(ctx, gateway, res, plan, out)
+	}
+
 	ads, stats, err := c.fetchAll(ctx, gateway, plan)
 	if err != nil {
 		return err
@@ -199,6 +205,9 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	fres := domain.ApplyFilters(ads, details, plan.filters)
 	ads = fres.Ads
 	stats.Fetched = rawFetched
+	if rawFetched > 0 && fres.Removed > 0 {
+		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, fres.Removed)
+	}
 
 	if c.SortBy != nil {
 		order := ""
@@ -248,6 +257,20 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	if c.Limit > 0 && len(ads) > c.Limit {
 		ads = ads[:c.Limit]
+	}
+	if c.IDsOnly {
+		if c.Stats {
+			printStats(stats)
+		}
+		target, err := openOutput(c.OutputFlags, out)
+		if err != nil {
+			return err
+		}
+		defer target.close()
+		for _, ad := range ads {
+			fmt.Fprintln(target.w, ad.ID)
+		}
+		return nil
 	}
 
 	items := make([]domain.SearchItem, 0, len(ads))
@@ -789,6 +812,88 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 	}
 	stats.Fetched = len(ads)
 	return ads, stats, nil
+}
+
+func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, res *resolver, plan searchPlan, out io.Writer) error {
+	target, err := openOutput(c.OutputFlags, out)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+
+	q := plan.q
+	all := c.All || c.MaxPages > 0 || c.Limit > 0
+	page := q.Page
+	if page <= 0 {
+		page = 1
+	}
+	stats := domain.PageStats{CurrentPage: page, PerPage: q.PerPage}
+	pages := 0
+	rawTotal := 0
+	keptTotal := 0
+	removedTotal := 0
+
+	for {
+		q.Page = page
+		sr, err := gateway.SearchAds(ctx, q)
+		if err != nil {
+			return err
+		}
+		pages++
+		if pages == 1 {
+			stats.Total = sr.Meta.Total
+			stats.Pages = sr.Meta.LastPage
+			stats.PerPage = sr.Meta.PerPage
+			if stats.PerPage == 0 {
+				stats.PerPage = q.PerPage
+			}
+		}
+		rawTotal += len(sr.Ads)
+		if all {
+			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, max(sr.Meta.LastPage, page), rawTotal, strings.Repeat(" ", 8))
+		}
+
+		if len(sr.Ads) > 0 {
+			res.Enrich(sr.Ads)
+			res.EnrichBrands(plan.q.CategoryID, sr.Ads)
+			fres := domain.ApplyFilters(sr.Ads, nil, plan.filters)
+			removedTotal += fres.Removed
+			for _, ad := range fres.Ads {
+				if c.Limit > 0 && keptTotal >= c.Limit {
+					break
+				}
+				item := domain.NewSearchItem(ad, nil)
+				var row any = item
+				if len(target.fields) > 0 {
+					m, err := project(item, target.fields)
+					if err != nil {
+						return err
+					}
+					row = m
+				}
+				if err := writeJSONDoc(target.w, row, false); err != nil {
+					return err
+				}
+				keptTotal++
+			}
+		}
+
+		if !all || (c.Limit > 0 && keptTotal >= c.Limit) || (c.MaxPages > 0 && pages >= c.MaxPages) || sr.Meta.LastPage <= 0 || page >= sr.Meta.LastPage || len(sr.Ads) == 0 {
+			break
+		}
+		page++
+	}
+	if all {
+		fmt.Fprintln(os.Stderr)
+	}
+	stats.Fetched = rawTotal
+	if rawTotal > 0 && removedTotal > 0 {
+		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", keptTotal, rawTotal, removedTotal)
+	}
+	if c.Stats {
+		printStats(stats)
+	}
+	return nil
 }
 
 func (c *SearchCmd) render(out io.Writer, items []domain.SearchItem, stats domain.PageStats, facets []domain.Facet, plan searchPlan) error {

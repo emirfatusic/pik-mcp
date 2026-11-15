@@ -36,7 +36,7 @@ func TestAttributesCmdSingleAndWide(t *testing.T) {
 	}}
 
 	var single bytes.Buffer
-	cmd := &AttributesCmd{Category: 39, Attribute: "display-incha"}
+	cmd := &AttributesCmd{Category: 39, Attribute: "display-incha", HTTPFlags: HTTPFlags{Offline: true}}
 	if err := cmd.Run(context.Background(), gw, &single); err != nil {
 		t.Fatalf("single attr Run: %v", err)
 	}

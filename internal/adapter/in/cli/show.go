@@ -31,6 +31,7 @@ type ShowCmd struct {
 	Currency  string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency for the human output."`
 	Near      string `name:"near" help:"Show distance from this city or lat,lon."`
 	Compact   bool   `name:"compact" help:"Print a compact comparison table in human mode."`
+	NoLink    bool   `name:"no-link" help:"Omit the URL column in --compact mode."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -260,7 +261,7 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 		return writeDetailsCSV(target, raws, fields)
 	default:
 		if c.Compact {
-			printCompactDetails(target.w, raws, c.Currency, c.Wide)
+			printCompactDetails(target.w, raws, c.Currency, c.Wide, c.NoLink)
 			return nil
 		}
 		for i := range docs {
@@ -592,9 +593,13 @@ func normaliseSeller(t string) string {
 	return "private"
 }
 
-func printCompactDetails(w io.Writer, raws []domain.ListingDetail, currency string, wide bool) {
+func printCompactDetails(w io.Writer, raws []domain.ListingDetail, currency string, wide bool, noLink bool) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tPRICE\tCITY\tPHOTOS\tTITLE\tDESCRIPTION")
+	if noLink {
+		fmt.Fprintln(tw, "ID\tPRICE\tCITY\tPHOTOS\tTITLE\tDESCRIPTION")
+	} else {
+		fmt.Fprintln(tw, "ID\tPRICE\tCITY\tPHOTOS\tTITLE\tDESCRIPTION\tURL")
+	}
 	for _, d := range raws {
 		price := "Po dogovoru"
 		if !d.PriceByAgreement && d.Price > 0 {
@@ -610,7 +615,11 @@ func printCompactDetails(w io.Writer, raws []domain.ListingDetail, currency stri
 			title = truncate(title, 48)
 			desc = truncate(desc, 64)
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\n", d.ID, price, city, len(d.Images), title, desc)
+		if noLink {
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\n", d.ID, price, city, len(d.Images), title, desc)
+		} else {
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\t%s\n", d.ID, price, city, len(d.Images), title, desc, d.URL())
+		}
 	}
 	tw.Flush()
 }
