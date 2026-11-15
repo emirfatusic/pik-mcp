@@ -22,7 +22,7 @@ type SearchCmd struct {
 
 	Keyword     string   `arg:"" optional:"" help:"Search keyword (supports 'a | b' or 'a OR b')."`
 	Or          []string `name:"or" sep:"none" help:"Additional OR search keyword (repeatable; merged and deduplicated)."`
-	Category    *int     `name:"category" short:"c" help:"Category ID."`
+	Category    string   `name:"category" short:"c" help:"Category ID or name."`
 	Brand       []string `name:"brand" help:"Brand ID or name (repeatable/comma-separated; names need -c)."`
 	Model       []string `name:"model" help:"Model ID or name (repeatable/comma-separated; names need -c and --brand)."`
 	PriceFrom   *int     `name:"price-from" help:"Minimum price in KM."`
@@ -31,7 +31,7 @@ type SearchCmd struct {
 	Cantons     string   `name:"cantons" help:"Comma-separated canton IDs/names (alias of repeated --canton)."`
 	City        []string `name:"city" help:"City ID or name (repeatable/comma-separated)."`
 	Near        string   `name:"near" help:"Centre for distance filtering: city name or lat,lon."`
-	Radius      float64  `name:"radius" default:"50" help:"Radius in km with --near (default 50)."`
+	Radius      *float64 `name:"radius" help:"Radius in km with --near (default 50; 0 or --sort-by distance sorts without filtering)."`
 	Attr        []string `name:"attr" sep:"none" help:"Validated attribute filter CODE:VALUE or CODE>=NUM (repeatable; comma or | for OR), e.g. display-incha:14,14.1."`
 	State       *string  `name:"state" help:"Item condition."`
 	ListingType *string  `name:"listing-type" help:"Listing type."`
@@ -45,6 +45,8 @@ type SearchCmd struct {
 	Limit    int  `name:"limit" help:"Keep at most N rows after filtering and sorting."`
 
 	Details     bool `name:"details" help:"Hydrate every row with its listing detail."`
+	Summary     bool `name:"summary" help:"Compact summary view with description snippet and delivery (implies --details)."`
+	Delivery    bool `name:"delivery" help:"Only listings with delivery/shipping enabled (implies --details)."`
 	Available   bool `name:"available" help:"Only available=true (the default)."`
 	IncludeSold bool `name:"include-sold" help:"Include sold/reserved listings, flagged."`
 	OnlySold    bool `name:"only-sold" help:"Only sold/reserved listings (QC/debug)."`
@@ -61,9 +63,9 @@ type SearchCmd struct {
 	SellerType     string   `name:"seller-type" help:"Shop or private seller."`
 	MinPhotos      int      `name:"min-photos" help:"Minimum number of photos."`
 	HasDescription bool     `name:"has-description" help:"Only listings with a description (implies --details)."`
-	DescContains   []string `name:"desc-contains" help:"Description must contain this text (repeatable; implies --details)."`
-	DescExcludes   []string `name:"desc-excludes" help:"Description must not contain this text (repeatable; implies --details)."`
-	ExcludeTitle   []string `name:"exclude-title" help:"Title must not contain this text (repeatable)."`
+	DescContains   []string `name:"desc-contains" help:"Description must match text or /regex/ (repeatable; implies --details)."`
+	DescExcludes   []string `name:"desc-excludes" help:"Description must not match text or /regex/ (repeatable; implies --details)."`
+	ExcludeTitle   []string `name:"exclude-title" help:"Title must not match text or /regex/ (repeatable)."`
 	Require        []string `name:"require" help:"Require explicitly true equipment, e.g. abs,esp,ac (implies --details)."`
 	NewerThan      string   `name:"newer-than" help:"Only ads created within this age, e.g. 7d."`
 	UpdatedSince   string   `name:"updated-since" help:"Only ads updated since YYYY-MM-DD (implies --details)."`
@@ -88,7 +90,8 @@ type SearchCmd struct {
 
 func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
-	plan, err := c.buildPlan(ctx, gateway)
+	res := newResolver(ctx, gateway)
+	plan, err := c.buildPlan(ctx, gateway, res)
 	if err != nil {
 		return err
 	}
@@ -100,7 +103,6 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if c.Cantons != "" {
 		cantonValues = append(cantonValues, c.Cantons)
 	}
-	res := newResolver(ctx, gateway)
 	cantons, err := res.ResolveCantons(cantonValues)
 	if err != nil {
 		return err
@@ -109,11 +111,11 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if err != nil {
 		return err
 	}
-	brands, err := res.ResolveBrands(c.Category, c.Brand)
+	brands, err := res.ResolveBrands(plan.q.CategoryID, c.Brand)
 	if err != nil {
 		return err
 	}
-	models, err := res.ResolveModels(c.Category, brandIDsOr(brands, c.Brand), c.Model)
+	models, err := res.ResolveModels(plan.q.CategoryID, brandIDsOr(brands, c.Brand), c.Model)
 	if err != nil {
 		return err
 	}
@@ -138,10 +140,15 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		if err != nil {
 			return err
 		}
+		radiusKM := c.effectiveRadius()
 		plan.filters.Near = near
-		plan.filters.RadiusKM = c.Radius
+		plan.filters.RadiusKM = radiusKM
+		nearVal := c.Near
+		if radiusKM == 0 {
+			nearVal = fmt.Sprintf("%s (sort only)", c.Near)
+		}
 		plan.reports = append(plan.reports, domain.FilterReport{
-			Name: "near", Value: c.Near, Kind: "distance", Source: domain.FilterClient, Applied: true,
+			Name: "near", Value: nearVal, Kind: "distance", Source: domain.FilterClient, Applied: true,
 		})
 	}
 
@@ -170,7 +177,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 
 	res.Enrich(ads)
-	res.EnrichBrands(c.Category, ads)
+	res.EnrichBrands(plan.q.CategoryID, ads)
 
 	var details map[int]*domain.ListingDetail
 	if plan.needDetails {
@@ -232,13 +239,20 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 
 	items := make([]domain.SearchItem, 0, len(ads))
-	embedDetail := c.Details || fieldsNeedDetails(splitFields(c.Fields))
+	embedDetail := c.Details || c.Summary || fieldsNeedDetails(splitFields(c.Fields))
 	for _, ad := range ads {
 		var detail *domain.ListingDetail
 		if embedDetail {
 			detail = details[ad.ID]
 		}
 		items = append(items, domain.NewSearchItem(ad, detail))
+	}
+	if c.Summary && strings.TrimSpace(c.Fields) == "" {
+		if c.Near != "" {
+			c.Fields = "id,title,price,city,distance_km,delivery,description,url"
+		} else {
+			c.Fields = "id,title,price,city,delivery,description,url"
+		}
 	}
 	if c.Stats {
 		printStats(stats)
@@ -255,17 +269,31 @@ type searchPlan struct {
 	needDetails bool
 }
 
-func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (searchPlan, error) {
+func (c *SearchCmd) effectiveRadius() float64 {
+	if c.Radius != nil {
+		return *c.Radius
+	}
+	if c.SortBy != nil && strings.EqualFold(strings.TrimSpace(*c.SortBy), domain.SortByDistance) {
+		return 0
+	}
+	return 50
+}
+
+func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res *resolver) (searchPlan, error) {
 	keywords := splitOrKeywords(c.Keyword, c.Or)
 	firstKeyword := ""
 	if len(keywords) > 0 {
 		firstKeyword = keywords[0]
 	}
+	categoryID, err := res.ResolveCategory(c.Category)
+	if err != nil {
+		return searchPlan{}, err
+	}
 	plan := searchPlan{
 		keywords: keywords,
 		q: domain.SearchQuery{
 			Keyword:    firstKeyword,
-			CategoryID: c.Category,
+			CategoryID: categoryID,
 			PriceFrom:  c.PriceFrom,
 			PriceTo:    c.PriceTo,
 			PerPage:    c.PerPage,
@@ -287,11 +315,8 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	if c.BudgetEUR < 0 {
 		return plan, fmt.Errorf("--budget-eur must be positive")
 	}
-	if c.Radius < 0 {
-		return plan, fmt.Errorf("--radius must be positive")
-	}
-	if c.Radius == 0 {
-		c.Radius = 50
+	if c.Radius != nil && *c.Radius < 0 {
+		return plan, fmt.Errorf("--radius must be zero or positive")
 	}
 	if c.State != nil {
 		normalised := strings.ToLower(strings.TrimSpace(*c.State))
@@ -353,8 +378,8 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	} else if len(keywords) > 1 {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "q", Value: strings.Join(keywords, " | "), Kind: "text-or", Source: domain.FilterServer, Applied: true})
 	}
-	if c.Category != nil {
-		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(*c.Category), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if categoryID != nil {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(*categoryID), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
 	if c.PriceFrom != nil {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "price_from", Value: fmt.Sprint(*c.PriceFrom), Kind: "number", Source: domain.FilterServer, Applied: true})
@@ -437,15 +462,31 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	plan.filters.SellerType = c.SellerType
 	plan.filters.MinPhotos = c.MinPhotos
 	plan.filters.HasDescription = c.HasDescription
+	for _, s := range c.DescContains {
+		if err := domain.ValidateTextPattern(s); err != nil {
+			return plan, fmt.Errorf("--desc-contains: %w", err)
+		}
+	}
+	for _, s := range c.DescExcludes {
+		if err := domain.ValidateTextPattern(s); err != nil {
+			return plan, fmt.Errorf("--desc-excludes: %w", err)
+		}
+	}
+	for _, s := range c.ExcludeTitle {
+		if err := domain.ValidateTextPattern(s); err != nil {
+			return plan, fmt.Errorf("--exclude-title: %w", err)
+		}
+	}
 	plan.filters.DescContains = c.DescContains
 	plan.filters.DescExcludes = c.DescExcludes
 	plan.filters.ExcludeTitle = c.ExcludeTitle
 	plan.filters.Require = splitList(c.Require)
+	plan.filters.Delivery = c.Delivery
 
-	if c.HasDescription || len(c.DescContains) > 0 || len(c.DescExcludes) > 0 || len(plan.filters.Require) > 0 || c.UpdatedSince != "" {
+	if c.HasDescription || len(c.DescContains) > 0 || len(c.DescExcludes) > 0 || len(plan.filters.Require) > 0 || c.UpdatedSince != "" || c.Delivery {
 		plan.needDetails = true
 	}
-	if c.Details || fieldsNeedDetails(splitFields(c.Fields)) {
+	if c.Details || c.Summary || fieldsNeedDetails(splitFields(c.Fields)) {
 		plan.needDetails = true
 	}
 	if c.NewerThan != "" {
@@ -473,7 +514,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	var set domain.AttributeSet
 	haveSet := false
 	if needAttrs {
-		if c.Category == nil {
+		if categoryID == nil {
 			if len(c.Attr) > 0 {
 				return plan, fmt.Errorf("--attr requires --category (-c) so the attribute codes can be validated")
 			}
@@ -482,15 +523,15 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 				plan.needDetails = true
 			}
 		} else {
-			attrs, err := gateway.CategoryAttributes(ctx, *c.Category)
+			attrs, err := gateway.CategoryAttributes(ctx, *categoryID)
 			if err != nil {
 				if len(c.Attr) > 0 {
-					return plan, fmt.Errorf("loading attributes of category %d: %w", *c.Category, err)
+					return plan, fmt.Errorf("loading attributes of category %d: %w", *categoryID, err)
 				}
 				fmt.Fprintf(os.Stderr, "warning: could not load attributes (%v); filtering derived fields on the client\n", err)
 				plan.needDetails = true
 			} else {
-				set = domain.AttributeSetFor(*c.Category, attrs)
+				set = domain.AttributeSetFor(*categoryID, attrs)
 				haveSet = true
 			}
 		}
@@ -638,6 +679,9 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway) (sea
 	}
 	for _, s := range c.ExcludeTitle {
 		clientOnly("exclude_title", s, "text", "")
+	}
+	if c.Delivery {
+		clientOnly("delivery", "true", "bool", "")
 	}
 	for _, s := range plan.filters.Require {
 		clientOnly("require", s, "equipment", "")
@@ -1022,8 +1066,12 @@ func (c *SearchCmd) commandLine() string {
 	for _, v := range c.Or {
 		fmt.Fprintf(&b, " --or %q", v)
 	}
-	if c.Category != nil {
-		fmt.Fprintf(&b, " -c %d", *c.Category)
+	if c.Category != "" {
+		if strings.ContainsAny(c.Category, " \t") {
+			fmt.Fprintf(&b, " -c %q", c.Category)
+		} else {
+			fmt.Fprintf(&b, " -c %s", c.Category)
+		}
 	}
 	if c.PriceFrom != nil {
 		fmt.Fprintf(&b, " --price-from %d", *c.PriceFrom)
@@ -1044,7 +1092,7 @@ func (c *SearchCmd) commandLine() string {
 		fmt.Fprintf(&b, " --city %s", v)
 	}
 	if c.Near != "" {
-		fmt.Fprintf(&b, " --near %q --radius %g", c.Near, c.Radius)
+		fmt.Fprintf(&b, " --near %q --radius %g", c.Near, c.effectiveRadius())
 	}
 	for _, v := range c.Brand {
 		fmt.Fprintf(&b, " --brand %s", v)

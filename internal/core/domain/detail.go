@@ -95,6 +95,18 @@ func (d ListingDetail) URL() string {
 	return fmt.Sprintf("https://olx.ba/artikal/%d", d.ID)
 }
 
+// HasDelivery reports whether the listing or its seller has delivery enabled.
+func (d ListingDetail) HasDelivery() bool {
+	if d.FreeDelivery || d.User.DeliveryEnabled {
+		return true
+	}
+	s := strings.TrimSpace(d.Shipping)
+	if s == "" || s == "0" || strings.EqualFold(s, "none") || strings.EqualFold(s, "no") || strings.EqualFold(s, "false") {
+		return false
+	}
+	return true
+}
+
 // MainCity returns the first city attached to the listing, if any.
 func (d ListingDetail) MainCity() *City {
 	if len(d.Cities) == 0 {

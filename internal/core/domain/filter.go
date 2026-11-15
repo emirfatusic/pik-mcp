@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ type ListingFilters struct {
 	DescExcludes   []string
 	ExcludeTitle   []string
 	Require        []string
+	Delivery       bool
 
 	Near         *GeoPoint
 	RadiusKM     float64
@@ -159,20 +162,26 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	haystack := NormaliseText(desc)
 	for _, s := range f.DescContains {
 		verified["desc_contains"] = true
-		if !strings.Contains(haystack, NormaliseText(s)) {
+		if !matchTextPattern(haystack, s) {
 			return false
 		}
 	}
 	for _, s := range f.DescExcludes {
 		verified["desc_excludes"] = true
-		if strings.Contains(haystack, NormaliseText(s)) {
+		if matchTextPattern(haystack, s) {
 			return false
 		}
 	}
 	title := NormaliseText(ad.Title)
 	for _, s := range f.ExcludeTitle {
 		verified["exclude_title"] = true
-		if strings.Contains(title, NormaliseText(s)) {
+		if matchTextPattern(title, s) {
+			return false
+		}
+	}
+	if f.Delivery {
+		verified["delivery"] = true
+		if d == nil || !d.HasDelivery() {
 			return false
 		}
 	}
@@ -351,3 +360,48 @@ func SortAds(ads []Ad, field, order string) {
 }
 
 func sameText(a, b string) bool { return NormaliseText(a) == NormaliseText(b) }
+
+// ValidateTextPattern validates a plain substring or /regex/ / re:regex pattern.
+func ValidateTextPattern(pattern string) error {
+	raw, isRegex := extractRegexPattern(pattern)
+	if !isRegex {
+		return nil
+	}
+	if raw == "" {
+		return fmt.Errorf("empty regex pattern %q", pattern)
+	}
+	if _, err := regexp.Compile("(?i)" + foldDiacritics(raw)); err != nil {
+		return fmt.Errorf("invalid regex %q: %w", pattern, err)
+	}
+	return nil
+}
+
+func matchTextPattern(normalisedText, pattern string) bool {
+	if raw, isRegex := extractRegexPattern(pattern); isRegex {
+		re, err := regexp.Compile("(?i)" + foldDiacritics(raw))
+		if err != nil {
+			return false
+		}
+		return re.MatchString(normalisedText)
+	}
+	return strings.Contains(normalisedText, NormaliseText(pattern))
+}
+
+func extractRegexPattern(pattern string) (string, bool) {
+	if len(pattern) >= 2 && strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
+		return pattern[1 : len(pattern)-1], true
+	}
+	if strings.HasPrefix(pattern, "re:") {
+		return strings.TrimPrefix(pattern, "re:"), true
+	}
+	return pattern, false
+}
+
+var diacriticReplacer = strings.NewReplacer(
+	"č", "c", "ć", "c", "ž", "z", "š", "s", "đ", "d",
+	"Č", "C", "Ć", "C", "Ž", "Z", "Š", "S", "Đ", "D",
+)
+
+func foldDiacritics(s string) string {
+	return diacriticReplacer.Replace(s)
+}

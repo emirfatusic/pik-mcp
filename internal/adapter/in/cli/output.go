@@ -96,11 +96,14 @@ var fieldAliases = map[string]string{
 	"brand_name":  "brand", "model_name": "model",
 	"engine_cc": "engine_cc", "power_kw": "power_kw",
 	"score": "similarity_score",
+	"desc":  "description", "snippet": "description",
 }
 
 func fieldsNeedDetails(fields []string) bool {
 	for _, f := range fields {
-		if f == "attributes" || f == "detail" || strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
+		if f == "attributes" || f == "detail" || f == "description" || f == "short_description" ||
+			f == "delivery" || f == "shipping" || f == "free_delivery" ||
+			strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
 			return true
 		}
 	}
@@ -262,6 +265,12 @@ func lookupField(m map[string]any, parts []string) (any, bool) {
 	}
 	if len(parts) >= 2 && parts[0] == "attributes" {
 		return lookupMap(m, append([]string{"detail"}, parts...))
+	}
+	if len(parts) == 1 {
+		switch parts[0] {
+		case "description", "short_description", "shipping", "free_delivery":
+			return lookupMap(m, append([]string{"detail"}, parts...))
+		}
 	}
 	return nil, false
 }
@@ -483,6 +492,27 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 			return ""
 		}
 		return strconv.Itoa(*item.DuplicateOf)
+	case "delivery":
+		if item.Delivery == nil {
+			return "?"
+		}
+		if *item.Delivery {
+			return "yes"
+		}
+		return "no"
+	case "description":
+		if item.Detail == nil {
+			return "?"
+		}
+		desc := strings.Join(strings.Fields(item.Detail.Description), " ")
+		if desc == "" {
+			return "—"
+		}
+		if !opts.Wide && len([]rune(desc)) > 80 {
+			r := []rune(desc)
+			return string(r[:79]) + "…"
+		}
+		return desc
 	case "similarity_score":
 		if item.SimilarityScore == nil {
 			return ""

@@ -35,6 +35,7 @@ type SellerInfo struct {
 	Username        string  `json:"username,omitempty"`
 	ID              int     `json:"id,omitempty"`
 	AvgResponseTime *int    `json:"avg_response_time,omitempty"`
+	DeliveryEnabled *bool   `json:"delivery_enabled,omitempty"`
 	Medals          []Medal `json:"medals,omitempty"`
 }
 
@@ -71,6 +72,7 @@ type SearchItem struct {
 	UpdatedAt       *string    `json:"updated_at"`
 	DuplicateOf     *int       `json:"duplicate_of"`
 	SimilarityScore *float64   `json:"similarity_score,omitempty"`
+	Delivery        *bool      `json:"delivery,omitempty"`
 	Detail          *DetailDoc `json:"detail"`
 }
 
@@ -115,6 +117,8 @@ type DetailDoc struct {
 	Status           string         `json:"status"`
 	ListingType      string         `json:"listing_type"`
 	State            string         `json:"state"`
+	Shipping         string         `json:"shipping,omitempty"`
+	FreeDelivery     bool           `json:"free_delivery,omitempty"`
 	DistanceKM       *float64       `json:"distance_km,omitempty"`
 	Category         *Ref           `json:"category,omitempty"`
 	Brand            *Ref           `json:"brand,omitempty"`
@@ -309,11 +313,13 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		}
 		item.CreatedAt = timeString(d.CreatedAt)
 		item.UpdatedAt = timeString(d.Additional.UpdatedAt)
+		item.Delivery = boolPtr(d.HasDelivery())
 		item.Seller = SellerInfo{
 			Type:            normaliseSellerType(d.User.Type),
 			Username:        d.User.Username,
 			ID:              d.User.ID,
 			AvgResponseTime: intPtrIfPositive(d.User.AvgResponseTime),
+			DeliveryEnabled: boolPtr(d.User.DeliveryEnabled),
 			Medals:          d.User.Medals,
 		}
 		if city := d.MainCity(); city != nil {
@@ -342,17 +348,20 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 			Username:        d.User.Username,
 			ID:              d.User.ID,
 			AvgResponseTime: intPtrIfPositive(d.User.AvgResponseTime),
+			DeliveryEnabled: boolPtr(d.User.DeliveryEnabled),
 			Medals:          d.User.Medals,
 		},
-		Images:      d.Images,
-		CreatedAt:   timeString(d.CreatedAt),
-		UpdatedAt:   timeString(d.Additional.UpdatedAt),
-		Date:        timeString(d.Date),
-		Available:   d.Available,
-		Status:      d.Status,
-		ListingType: d.ListingType,
-		State:       d.State,
-		DistanceKM:  d.DistanceKM,
+		Images:       d.Images,
+		CreatedAt:    timeString(d.CreatedAt),
+		UpdatedAt:    timeString(d.Additional.UpdatedAt),
+		Date:         timeString(d.Date),
+		Available:    d.Available,
+		Status:       d.Status,
+		ListingType:  d.ListingType,
+		State:        d.State,
+		Shipping:     d.Shipping,
+		FreeDelivery: d.FreeDelivery,
+		DistanceKM:   d.DistanceKM,
 	}
 	if doc.CreatedAt == nil {
 		doc.CreatedAt = timeString(d.Additional.CreatedAt)

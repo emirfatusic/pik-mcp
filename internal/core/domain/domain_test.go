@@ -413,3 +413,51 @@ func TestBuildSimilarQueriesAndScoreSimilarity(t *testing.T) {
 		t.Errorf("expected exact match (%v) > far match (%v)", s1, s2)
 	}
 }
+
+func TestDeliveryAndRegexFilters(t *testing.T) {
+	if (ListingDetail{}).HasDelivery() {
+		t.Error("empty detail should not have delivery")
+	}
+	if (ListingDetail{Shipping: "none"}).HasDelivery() {
+		t.Error("shipping=none should not have delivery")
+	}
+	if !(ListingDetail{Shipping: "olx"}).HasDelivery() {
+		t.Error("shipping=olx should have delivery")
+	}
+	if !(ListingDetail{FreeDelivery: true}).HasDelivery() {
+		t.Error("free_delivery=true should have delivery")
+	}
+	if !(ListingDetail{User: User{DeliveryEnabled: true}}).HasDelivery() {
+		t.Error("user.delivery_enabled=true should have delivery")
+	}
+
+	if err := ValidateTextPattern("/neisprav|dijelov/"); err != nil {
+		t.Fatalf("ValidateTextPattern valid: %v", err)
+	}
+	if err := ValidateTextPattern("/[invalid/"); err == nil {
+		t.Fatal("ValidateTextPattern expected error for invalid regex")
+	}
+
+	ads := []Ad{
+		{ID: 1, Title: "PlayStation 2 slim ispravan"},
+		{ID: 2, Title: "PlayStation 2 za dijelove"},
+		{ID: 3, Title: "PlayStation 2 čipovan"},
+		{ID: 4, Title: "PlayStation 2 bez opreme"},
+	}
+	details := map[int]*ListingDetail{
+		1: {ID: 1, Shipping: "olx", Additional: Additional{Description: "Sve radi, saljem brzom postom"}},
+		2: {ID: 2, Shipping: "olx", Additional: Additional{Description: "Ne radi laser"}},
+		3: {ID: 3, User: User{DeliveryEnabled: true}, Additional: Additional{Description: "Čipovan, ali PRODATO"}},
+		4: {ID: 4, Additional: Additional{Description: "Samo licno preuzimanje"}},
+	}
+
+	got := ApplyFilters(ads, details, ListingFilters{
+		Delivery:     true,
+		ExcludeTitle: []string{"/neisprav|dijelov/"},
+		DescExcludes: []string{"re:prodato|ne radi"},
+		DescContains: []string{"/saljem|čipovan/"},
+	})
+	if len(got.Ads) != 1 || got.Ads[0].ID != 1 {
+		t.Fatalf("filtered ads = %+v, want only ID 1", got.Ads)
+	}
+}

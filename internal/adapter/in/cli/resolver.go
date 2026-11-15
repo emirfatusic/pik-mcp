@@ -20,6 +20,9 @@ type resolver struct {
 	countries []domain.Country
 	loaded    bool
 
+	categories       []domain.Category
+	categoriesLoaded bool
+
 	citiesByCanton map[int][]domain.City
 	allCities      []domain.City
 	citiesLoaded   map[int]bool
@@ -81,6 +84,73 @@ func (r *resolver) loadCantonCities(cantonID int) error {
 	r.allCities = append(r.allCities, cities...)
 	r.citiesLoaded[cantonID] = true
 	return nil
+}
+
+func (r *resolver) loadCategories() error {
+	if r.categoriesLoaded {
+		return nil
+	}
+	cats, err := r.gateway.Categories(r.ctx)
+	if err != nil {
+		return fmt.Errorf("loading categories: %w", err)
+	}
+	r.categories = cats
+	r.categoriesLoaded = true
+	return nil
+}
+
+// ResolveCategory resolves a category ID or name to its numeric ID.
+func (r *resolver) ResolveCategory(value string) (*int, error) {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return nil, nil
+	}
+	if id, err := strconv.Atoi(v); err == nil {
+		return &id, nil
+	}
+	if err := r.loadCategories(); err != nil {
+		return nil, err
+	}
+	want := domain.NormaliseText(v)
+	var exact, partial []domain.Category
+	var walk func([]domain.Category)
+	walk = func(list []domain.Category) {
+		for _, c := range list {
+			n := domain.NormaliseText(c.Name)
+			switch {
+			case n == want:
+				exact = append(exact, c)
+			case strings.Contains(n, want):
+				partial = append(partial, c)
+			}
+			if len(c.SubCategories) > 0 {
+				walk(c.SubCategories)
+			}
+		}
+	}
+	walk(r.categories)
+
+	matches := exact
+	if len(matches) == 0 {
+		matches = partial
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("unknown category %q (run 'olx categories' to list IDs)", value)
+	}
+	if len(matches) > 1 {
+		sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
+		var hints []string
+		for i, m := range matches {
+			if i >= 5 {
+				hints = append(hints, "...")
+				break
+			}
+			hints = append(hints, fmt.Sprintf("[%d] %s", m.ID, m.Name))
+		}
+		return nil, fmt.Errorf("ambiguous category %q (matches: %s)", value, strings.Join(hints, ", "))
+	}
+	id := matches[0].ID
+	return &id, nil
 }
 
 // ResolveCantons resolves names/IDs. "all" means no filter (empty result).

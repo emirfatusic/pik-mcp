@@ -204,3 +204,88 @@ func TestSimilarCmdRanksAndAcceptsURL(t *testing.T) {
 		t.Errorf("expected positive similarity_score, got %v", doc.Items[0].SimilarityScore)
 	}
 }
+
+func TestSearchCategoryByNameAndNearSortOnly(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 1, Title: "PS2 Sarajevo", Price: 30, CityID: 10, CityName: "Sarajevo", CityLat: 43.8563, CityLon: 18.4131, Available: true, Status: "active"},
+				{ID: 2, Title: "PS2 Tuzla", Price: 35, CityID: 37, CityName: "Tuzla", CityLat: 44.5384, CityLon: 18.6671, Available: true, Status: "active"},
+			},
+			Meta: domain.SearchMeta{Total: 2, LastPage: 1},
+		},
+	}
+
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "ps2",
+		"-c", "Automobili",
+		"--near", "44.5384,18.6671",
+		"--sort-by", "distance",
+		"--json",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	if gw.gotQuery.CategoryID == nil || *gw.gotQuery.CategoryID != 18 {
+		t.Fatalf("resolved category = %v, want 18", gw.gotQuery.CategoryID)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(doc.Items) != 2 {
+		t.Fatalf("expected both near and far items when --sort-by distance has no --radius, got %d", len(doc.Items))
+	}
+	if doc.Items[0].ID != 2 || doc.Items[1].ID != 1 {
+		t.Fatalf("expected Tuzla (2) before Sarajevo (1), got %d then %d", doc.Items[0].ID, doc.Items[1].ID)
+	}
+}
+
+func TestSearchDeliverySummaryAndRegexExclude(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 1, Title: "PlayStation 2 slim", Price: 35, Available: true, Status: "active"},
+				{ID: 2, Title: "PlayStation 2 neispravan", Price: 20, Available: true, Status: "active"},
+				{ID: 3, Title: "PlayStation 2 fat", Price: 30, Available: true, Status: "active"},
+			},
+			Meta: domain.SearchMeta{Total: 3, LastPage: 1},
+		},
+		listing: map[int]domain.ListingDetail{
+			1: {ID: 1, Title: "PlayStation 2 slim", Price: 35, Available: true, Status: "active", Shipping: "olx", Additional: domain.Additional{Description: "Sve ispravno, brza posta"}},
+			2: {ID: 2, Title: "PlayStation 2 neispravan", Price: 20, Available: true, Status: "active", Shipping: "olx", Additional: domain.Additional{Description: "Za dijelove"}},
+			3: {ID: 3, Title: "PlayStation 2 fat", Price: 30, Available: true, Status: "active", Additional: domain.Additional{Description: "Samo licno"}},
+		},
+	}
+
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "ps2",
+		"--delivery",
+		"--summary",
+		"--exclude-title", "/neisprav|dijelov/",
+		"--json",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("Run exit code = %d", code)
+	}
+	var payload struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(payload.Items) != 1 {
+		t.Fatalf("items = %+v, want 1 item", payload.Items)
+	}
+	if payload.Items[0]["id"] != float64(1) {
+		t.Errorf("id = %v, want 1", payload.Items[0]["id"])
+	}
+	if payload.Items[0]["delivery"] != true {
+		t.Errorf("delivery = %v, want true", payload.Items[0]["delivery"])
+	}
+	if payload.Items[0]["description"] != "Sve ispravno, brza posta" {
+		t.Errorf("description = %v", payload.Items[0]["description"])
+	}
+}
