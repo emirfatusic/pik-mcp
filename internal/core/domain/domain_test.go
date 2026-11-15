@@ -209,6 +209,9 @@ func TestPriceFromAdUsesCurrentPriceAsDiscounted(t *testing.T) {
 	if p.Discounted == nil || *p.Discounted != 26500 {
 		t.Errorf("discounted = %v, want current price 26500", p.Discounted)
 	}
+	if pct := ad.DiscountPercent(); pct <= 0 {
+		t.Errorf("DiscountPercent() = %v, want > 0 even when DiscountedPrice == OriginalPrice", pct)
+	}
 }
 
 func TestDiscountEndsAtAcceptsUnixAndString(t *testing.T) {
@@ -507,5 +510,12 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 	item := NewSearchItem(ads[1], nil)
 	if item.Category == nil || item.Category.ID != 39 || item.Category.Name != "Laptopi" {
 		t.Fatalf("item.Category = %+v", item.Category)
+	}
+
+	if q := ExtractDealBenchmarkQuery("APPLE mobitel iPhone 13 Pro Max 128GB Gold ***KAO NOV***", ""); q != "APPLE iPhone 13" {
+		t.Fatalf("ExtractDealBenchmarkQuery = %q", q)
+	}
+	if q := ExtractDealBenchmarkQuery("Gigabyte gaming monitor 27\" GS27QA FAST IPS 2K QHD 180Hz 1ms", ""); q != "Gigabyte 27 GS27QA" {
+		t.Fatalf("ExtractDealBenchmarkQuery monitor = %q", q)
 	}
 }

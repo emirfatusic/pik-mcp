@@ -124,7 +124,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 	}
 
 	seen := map[int]bool{}
-	var candidates []domain.Ad
+	var perCat [][]domain.Ad
 	for _, catPtr := range catPtrs {
 		q := domain.SearchQuery{
 			Keyword:    c.Keyword,
@@ -141,25 +141,41 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		if err != nil {
 			return err
 		}
+		var group []domain.Ad
 		for _, ad := range sr.Ads {
 			if seen[ad.ID] || ad.Price <= 0 {
 				continue
 			}
 			seen[ad.ID] = true
-			candidates = append(candidates, ad)
+			group = append(group, ad)
+		}
+		res.Enrich(group)
+		fres := domain.ApplyFilters(group, nil, domain.ListingFilters{
+			Availability: domain.AvailabilityAvailable,
+			SellerType:   c.SellerType,
+			ExcludeNoise: c.ExcludeNoise,
+		})
+		deduped := domain.Dedupe(fres.Ads, false).Ads
+		if len(deduped) > 0 {
+			perCat = append(perCat, deduped)
 		}
 	}
 
-	res.Enrich(candidates)
-	fres := domain.ApplyFilters(candidates, nil, domain.ListingFilters{
-		Availability: domain.AvailabilityAvailable,
-		SellerType:   c.SellerType,
-		ExcludeNoise: c.ExcludeNoise,
-	})
-	candidates = domain.Dedupe(fres.Ads, false).Ads
-
-	if len(candidates) > c.MaxCandidates {
-		candidates = candidates[:c.MaxCandidates]
+	var candidates []domain.Ad
+	for idx := 0; len(candidates) < c.MaxCandidates; idx++ {
+		added := false
+		for _, group := range perCat {
+			if idx < len(group) {
+				candidates = append(candidates, group[idx])
+				added = true
+				if len(candidates) >= c.MaxCandidates {
+					break
+				}
+			}
+		}
+		if !added {
+			break
+		}
 	}
 
 	if !c.Quiet {
@@ -176,8 +192,8 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			kws := domain.ExtractTitleKeywords(ad.Title, ad.BrandName)
-			if len(kws) == 0 {
+			query := domain.ExtractDealBenchmarkQuery(ad.Title, ad.BrandName)
+			if query == "" {
 				return
 			}
 			var catPtr *int
@@ -186,7 +202,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 				catPtr = &v
 			}
 			sr, err := gateway.SearchAds(ctx, domain.SearchQuery{
-				Keyword:    kws[0],
+				Keyword:    query,
 				CategoryID: catPtr,
 				PerPage:    domain.DefaultPerPage,
 				Page:       1,
@@ -200,7 +216,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 			}).Ads
 			var comparable []domain.Ad
 			for _, m := range marketFiltered {
-				if m.Price > 0 {
+				if m.Price > 0 && m.Price >= ad.Price*0.35 {
 					comparable = append(comparable, m)
 				}
 			}
@@ -220,7 +236,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 					MarketMax:      ps.Max,
 					MarketSamples:  ps.Count,
 					VsMarketPct:    math.Round(pct*100) / 100,
-					BenchmarkQuery: kws[0],
+					BenchmarkQuery: query,
 				},
 			}
 		}()

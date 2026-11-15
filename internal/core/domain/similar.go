@@ -161,6 +161,32 @@ var similarStopWords = map[string]bool{
 	"je": true, "su": true, "ima": true, "nema": true, "full": true, "oprema": true,
 	"gb": true, "tb": true, "ssd": true, "hdd": true, "ram": true, "ddr4": true, "ddr5": true,
 	"fhd": true, "ips": true, "led": true, "win": true, "windows": true, "refurb": true,
+	"novi": true, "model": true, "akcijska": true, "cijena": true, "garanciji": true, "kutija": true,
+	"original": true, "orginal": true, "gratis": true, "dostava": true, "besplatna": true, "crni": true,
+	"bijeli": true, "plavi": true, "zlatni": true, "gold": true, "black": true, "white": true, "silver": true,
+	"dual": true, "sim": true, "wifi": true, "smart": true, "gaming": true, "digitalni": true, "fotoaparat": true,
+	"monitor": true, "televizor": true, "bicikl": true, "biciklo": true, "sat": true, "muski": true, "zenski": true,
+}
+
+func isSpecUnitToken(tok string) bool {
+	s := strings.ToLower(tok)
+	if s == "" {
+		return false
+	}
+	i := 0
+	for i < len(s) && (s[i] >= '0' && s[i] <= '9') {
+		i++
+	}
+	if i == 0 || i == len(s) {
+		return false
+	}
+	unit := s[i:]
+	switch unit {
+	case "gb", "tb", "mb", "kb", "hz", "mhz", "ghz", "w", "kw", "ks", "mah",
+		"mp", "mm", "cm", "kg", "gr", "g", "l", "ml", "v", "a", "bit", "fps", "ms", "km", "god", "mj", "h", "in":
+		return true
+	}
+	return false
 }
 
 // extractSearchKeywords picks up to 2 high-signal search keywords from src
@@ -220,7 +246,7 @@ func ExtractTitleKeywords(title, brand string) []string {
 	titleTokens := alphaNumTokens(title)
 	for _, tok := range titleTokens {
 		norm := NormaliseText(tok)
-		if norm == brandNorm || similarStopWords[norm] {
+		if norm == brandNorm || similarStopWords[norm] || isSpecUnitToken(tok) {
 			continue
 		}
 		if hasLetterAndDigit(tok) && len(tok) >= 3 && len(kws) < 2 {
@@ -231,7 +257,7 @@ func ExtractTitleKeywords(title, brand string) []string {
 		var parts []string
 		for _, tok := range titleTokens {
 			norm := NormaliseText(tok)
-			if norm == brandNorm || similarStopWords[norm] || len(tok) < 2 {
+			if norm == brandNorm || similarStopWords[norm] || isSpecUnitToken(tok) || len(tok) < 2 {
 				continue
 			}
 			parts = append(parts, tok)
@@ -244,6 +270,45 @@ func ExtractTitleKeywords(title, brand string) []string {
 		}
 	}
 	return kws
+}
+
+// ExtractDealBenchmarkQuery builds a concise 2-3 token brand/model query from a
+// listing title for benchmarking comparable listings on the market.
+func ExtractDealBenchmarkQuery(title, brand string) string {
+	titleTokens := alphaNumTokens(title)
+	var parts []string
+	seen := map[string]bool{}
+	if b := strings.TrimSpace(brand); b != "" {
+		parts = append(parts, b)
+		seen[NormaliseText(b)] = true
+	}
+	for _, tok := range titleTokens {
+		norm := NormaliseText(tok)
+		if similarStopWords[norm] || isSpecUnitToken(tok) || seen[norm] {
+			continue
+		}
+		if len(tok) == 1 && !hasDigit(tok) {
+			continue
+		}
+		seen[norm] = true
+		parts = append(parts, tok)
+		if len(parts) == 3 {
+			break
+		}
+	}
+	if len(parts) < 2 {
+		return ""
+	}
+	return strings.Join(parts, " ")
+}
+
+func hasDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 // ScoreSimilarity computes a similarity score (>= 0) between src and cand.

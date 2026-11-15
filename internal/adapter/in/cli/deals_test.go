@@ -87,7 +87,7 @@ func TestDealsCmdMarketBenchmark(t *testing.T) {
 					Meta: domain.SearchMeta{Total: 2, LastPage: 1},
 				}
 			}
-			if q.Keyword == "X13" {
+			if q.Keyword == "Lenovo ThinkPad X13" {
 				return domain.SearchResult{
 					Ads: []domain.Ad{
 						{ID: 10, Title: "Lenovo ThinkPad X13", CategoryID: 39, Price: 450, Status: "active", Available: true},

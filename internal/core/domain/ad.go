@@ -80,17 +80,13 @@ func (a Ad) URL() string {
 // DiscountPercent returns the percentage discount (0-100) when the ad has an
 // active discount and a positive regular price, or 0 otherwise.
 func (a Ad) DiscountPercent() float64 {
-	if !a.HasDiscount || a.OriginalPrice == nil || *a.OriginalPrice <= 0 {
+	if !a.HasDiscount || a.OriginalPrice == nil || *a.OriginalPrice <= 0 || a.Price <= 0 {
 		return 0
 	}
-	current := a.Price
-	if a.DiscountedPrice != nil && *a.DiscountedPrice > 0 {
-		current = *a.DiscountedPrice
-	}
-	if current >= *a.OriginalPrice {
+	if a.Price >= *a.OriginalPrice {
 		return 0
 	}
-	return (1 - current / *a.OriginalPrice) * 100
+	return (1 - a.Price / *a.OriginalPrice) * 100
 }
 
 // ListingKind returns the wire listing type, defaulting to sell.
