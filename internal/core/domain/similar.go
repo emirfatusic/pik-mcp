@@ -300,6 +300,32 @@ func ExtractTitleKeywords(title, brand string) []string {
 	return kws
 }
 
+var dealBenchmarkStopWords = map[string]bool{
+	"god": true, "godiste": true, "g": true,
+	"moze": true, "moguca": true, "moguce": true, "zamjena": true,
+	"fiksno": true, "kes": true, "povoljno": true,
+	"navigacija": true, "navi": true, "klima": true, "kuka": true, "panorama": true, "koza": true,
+	"reg": true, "registrovan": true, "registrovana": true, "registrovano": true, "registracije": true,
+	"tek": true, "uvezen": true, "uvezena": true, "uvezeno": true, "placeno": true, "carina": true, "sve": true,
+	"facelift": true, "restyling": true, "optic": true, "optik": true, "look": true,
+	"paket": true, "edition": true, "exclusive": true, "line": true,
+	"xdrive": true, "quattro": true, "4motion": true, "4matic": true, "awd": true, "4x4": true,
+	"tdi": true, "cdi": true, "cdti": true, "hdi": true, "dci": true, "tsi": true, "tfsi": true,
+	"fsi": true, "jtd": true, "crdi": true, "mpi": true, "sdi": true, "dti": true, "d4d": true,
+	"benzin": true, "dizel": true, "plin": true, "hybrid": true, "hibrid": true,
+	"servis": true, "servisna": true, "kljuc": true, "kljuca": true, "vlasnik": true, "prvi": true,
+	"automatik": true, "manuelni": true, "manual": true, "dsg": true,
+}
+
+var dealCosmeticMarkers = map[string]bool{
+	"optic": true, "optik": true, "look": true, "replika": true, "replica": true,
+}
+
+var dealCosmeticTrimTokens = map[string]bool{
+	"rs": true, "vrs": true, "amg": true, "gti": true, "gtd": true, "gte": true,
+	"rline": true, "sline": true, "m": true, "r": true, "s": true,
+}
+
 // ExtractDealBenchmarkQuery builds a concise 2-3 token brand/model query from a
 // listing title for benchmarking comparable listings on the market.
 func ExtractDealBenchmarkQuery(title, brand string) string {
@@ -309,14 +335,76 @@ func ExtractDealBenchmarkQuery(title, brand string) string {
 	if b := strings.TrimSpace(brand); b != "" {
 		parts = append(parts, b)
 		seen[NormaliseText(b)] = true
+		for _, bt := range alphaNumTokens(b) {
+			seen[NormaliseText(bt)] = true
+		}
+		if NormaliseText(b) == "volkswagen" {
+			seen["vw"] = true
+		}
 	}
+
+	hasCosmeticMarker := false
 	for _, tok := range titleTokens {
+		if dealCosmeticMarkers[NormaliseText(tok)] {
+			hasCosmeticMarker = true
+			break
+		}
+	}
+
+	isSkippable := func(idx int) bool {
+		tok := titleTokens[idx]
 		norm := NormaliseText(tok)
-		if similarStopWords[norm] || isSpecUnitToken(tok) || seen[norm] {
+		if similarStopWords[norm] || dealBenchmarkStopWords[norm] || isSpecUnitToken(tok) || seen[norm] {
+			return true
+		}
+		if hasCosmeticMarker && dealCosmeticTrimTokens[norm] {
+			return true
+		}
+		if isLikelyYearOrPhoneToken(tok) {
+			return true
+		}
+		if hasDigit(tok) {
+			for _, suf := range []string{"tdi", "cdi", "hdi", "dci", "tsi", "tfsi", "jtd", "crdi", "sdi", "mpi"} {
+				if strings.HasSuffix(norm, suf) {
+					return true
+				}
+			}
+			if isDisplacementPart(title, titleTokens, idx) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for i := 0; i < len(titleTokens); i++ {
+		tok := titleTokens[i]
+		norm := NormaliseText(tok)
+		if isSkippable(i) {
+			continue
+		}
+		// Collapse "X Drive" / "X-Drive" since it denotes drivetrain rather than a model.
+		if norm == "x" && i+1 < len(titleTokens) && NormaliseText(titleTokens[i+1]) == "drive" {
+			i++
 			continue
 		}
 		if len(tok) == 1 && !hasDigit(tok) {
-			continue
+			// Preserve single-letter vehicle class/series codes (e.g. "A 160", "B 180",
+			// "C 200", "E 220", "S 350", "X 5", "Q 5") when followed by a numeric token,
+			// while ignoring standalone letters or common Bosnian prepositions ("i", "u", "o", "k").
+			c := norm[0]
+			isModelLetter := c >= 'a' && c <= 'z' && c != 'i' && c != 'u' && c != 'o' && c != 'k'
+			nextStartsDigit := false
+			for j := i + 1; j < len(titleTokens); j++ {
+				if isSkippable(j) {
+					continue
+				}
+				nt := titleTokens[j]
+				nextStartsDigit = nt[0] >= '0' && nt[0] <= '9'
+				break
+			}
+			if !isModelLetter || !nextStartsDigit {
+				continue
+			}
 		}
 		seen[norm] = true
 		parts = append(parts, tok)
@@ -328,6 +416,40 @@ func ExtractDealBenchmarkQuery(title, brand string) string {
 		return ""
 	}
 	return strings.Join(parts, " ")
+}
+
+func isDisplacementPart(title string, tokens []string, i int) bool {
+	tok := tokens[i]
+	if len(tok) != 1 || tok[0] < '1' || tok[0] > '6' || i+1 >= len(tokens) {
+		return false
+	}
+	next := tokens[i+1]
+	if next == "" || next[0] < '0' || next[0] > '9' {
+		return false
+	}
+	// Match literal "X.Y" engine displacements like "2.0", "1.6", "2.7tdi".
+	needle := tok + "." + next[:1]
+	return strings.Contains(title, needle)
+}
+
+func isLikelyYearOrPhoneToken(tok string) bool {
+	if len(tok) < 4 {
+		return false
+	}
+	for i := 0; i < len(tok); i++ {
+		if tok[i] < '0' || tok[i] > '9' {
+			return false
+		}
+	}
+	if len(tok) >= 6 {
+		return true
+	}
+	if len(tok) == 4 {
+		if y, err := strconv.Atoi(tok); err == nil && y >= 1980 && y <= 2035 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasDigit(s string) bool {

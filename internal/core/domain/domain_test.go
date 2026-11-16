@@ -518,6 +518,25 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 	if q := ExtractDealBenchmarkQuery("Gigabyte gaming monitor 27\" GS27QA FAST IPS 2K QHD 180Hz 1ms", ""); q != "Gigabyte 27 GS27QA" {
 		t.Fatalf("ExtractDealBenchmarkQuery monitor = %q", q)
 	}
+	vehCases := []struct {
+		title, brand, want string
+	}{
+		{"Mercedes-Benz A 160", "Mercedes-Benz", "Mercedes-Benz A 160"},
+		{"Mercedes-Benz A 160 2009 god Benzin 70KW 061014594", "Mercedes-Benz", "Mercedes-Benz A 160"},
+		{"Mercedes C 200", "Mercedes-Benz", "Mercedes-Benz C 200"},
+		{"Audi A3 god 2013 Navigacija", "Audi", "Audi A3"},
+		{"Audi A6,Facelift,2.7tdi,140kw,S_line", "Audi", "Audi A6"},
+		{"BMW 318 moze zamjena", "BMW", "BMW 318"},
+		{"BMW X-Drive", "BMW", ""},
+		{"Škoda Octavia RS (optic )", "Škoda", "Škoda Octavia"},
+		{"Škoda Octavia RS 2.0 TSI", "Škoda", "Škoda Octavia RS"},
+		{"VW Golf 6 1.6 TDI", "Volkswagen", "Volkswagen Golf 6"},
+	}
+	for _, tc := range vehCases {
+		if got := ExtractDealBenchmarkQuery(tc.title, tc.brand); got != tc.want {
+			t.Fatalf("ExtractDealBenchmarkQuery(%q, %q) = %q, want %q", tc.title, tc.brand, got, tc.want)
+		}
+	}
 }
 
 func TestBumpedAtPriceBreakdownsAndDescriptionSpecMatching(t *testing.T) {
