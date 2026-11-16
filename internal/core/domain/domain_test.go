@@ -604,3 +604,71 @@ func indexString(s, sub string) int {
 	}
 	return -1
 }
+
+func TestWordBoundaryVehicleNoiseForeignAndBuckets(t *testing.T) {
+	if err := ValidateTextPattern("word:rata"); err != nil {
+		t.Fatalf("ValidateTextPattern(word:rata): %v", err)
+	}
+	if err := ValidateTextPattern("word:"); err == nil {
+		t.Fatal("expected error for empty word: pattern")
+	}
+
+	ads := []Ad{
+		{ID: 1, CategoryID: 18, Title: "Opel Corsa 4 vrata", Price: 6000, Available: true, Status: "active"},
+		{ID: 2, CategoryID: 18, Title: "Golf 6 rata 200 KM", Price: 6000, Available: true, Status: "active"},
+		{ID: 3, CategoryID: 18, Title: "Skoda Fabia stranac", Price: 4000, Available: true, Status: "active"},
+		{ID: 4, CategoryID: 18, Title: "BMW E46 nije havarisan", Price: 5000, Available: true, Status: "active"},
+		{ID: 5, CategoryID: 18, Title: "Peugeot 307 havarisan", Price: 2000, Available: true, Status: "active"},
+	}
+	fres := ApplyFilters(ads, nil, ListingFilters{
+		Availability:   AvailabilityAvailable,
+		ExcludeNoise:   true,
+		ExcludeForeign: true,
+		ExcludeTitle:   []string{"word:rata"},
+	})
+	if len(fres.Ads) != 2 || fres.Ads[0].ID != 1 || fres.Ads[1].ID != 4 {
+		t.Fatalf("expected IDs [1, 4], got %+v", fres.Ads)
+	}
+
+	// Detail-level foreign check (strane-tablice: true).
+	det := &ListingDetail{
+		ID:         1,
+		CategoryID: 18,
+		Attributes: []Attribute{{Code: "strane-tablice", Value: true}},
+	}
+	if !IsForeignVehicle(ads[0], det) {
+		t.Fatal("expected strane-tablice=true to be flagged as foreign vehicle")
+	}
+	detDesc := &ListingDetail{
+		ID:         4,
+		CategoryID: 18,
+		Additional: Additional{Description: "Auto u dobrom stanju, nije udaren, potrebno uraditi carinu"},
+	}
+	if !IsForeignVehicle(ads[3], detDesc) {
+		t.Fatal("expected 'potrebno uraditi carinu' in description to be flagged as foreign")
+	}
+
+	// Budget buckets (count & explicit ranges).
+	maxBudget := 15000
+	buckets, err := ParseBudgetBuckets("3", nil, &maxBudget)
+	if err != nil {
+		t.Fatalf("ParseBudgetBuckets(3): %v", err)
+	}
+	if len(buckets) != 3 || buckets[0].Min != 0 || buckets[0].Max != 5000 || buckets[2].Max != 15000 {
+		t.Fatalf("unexpected auto buckets: %+v", buckets)
+	}
+
+	deals := []DealItem{
+		{SearchItem: SearchItem{ID: 1, Price: PriceInfo{Amount: 3000}}, VsMarketPct: 20},
+		{SearchItem: SearchItem{ID: 2, Price: PriceInfo{Amount: 4500}}, VsMarketPct: 35},
+		{SearchItem: SearchItem{ID: 3, Price: PriceInfo{Amount: 7000}}, VsMarketPct: 25},
+		{SearchItem: SearchItem{ID: 4, Price: PriceInfo{Amount: 13000}}, VsMarketPct: 40},
+	}
+	selected := SelectBucketDeals(deals, buckets, 1)
+	if len(selected) != 3 || selected[0].ID != 2 || selected[1].ID != 3 || selected[2].ID != 4 {
+		t.Fatalf("SelectBucketDeals = %+v, want IDs [2, 3, 4]", selected)
+	}
+	if selected[0].BudgetRange != "0-5000 KM" || selected[2].BudgetRange != "10001-15000 KM" {
+		t.Fatalf("unexpected BudgetRange labels: %q, %q", selected[0].BudgetRange, selected[2].BudgetRange)
+	}
+}

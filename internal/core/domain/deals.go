@@ -4,20 +4,150 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 // DealItem is one below-market deal with its benchmark statistics.
 type DealItem struct {
 	SearchItem
-	MarketMedian   float64  `json:"market_median"`
-	MarketMin      float64  `json:"market_min"`
-	MarketMax      float64  `json:"market_max"`
-	MarketSamples  int      `json:"market_samples"`
-	VsMarketPct    float64  `json:"vs_market_pct"`
-	BenchmarkQuery string   `json:"benchmark_query"`
-	BenchmarkUnit  string   `json:"benchmark_unit,omitempty"`
-	Condition      string   `json:"condition,omitempty"`
-	AreaMismatch   bool     `json:"area_mismatch,omitempty"`
+	MarketMedian   float64 `json:"market_median"`
+	MarketMin      float64 `json:"market_min"`
+	MarketMax      float64 `json:"market_max"`
+	MarketSamples  int     `json:"market_samples"`
+	VsMarketPct    float64 `json:"vs_market_pct"`
+	BenchmarkQuery string  `json:"benchmark_query"`
+	BenchmarkUnit  string  `json:"benchmark_unit,omitempty"`
+	Condition      string  `json:"condition,omitempty"`
+	AreaMismatch   bool    `json:"area_mismatch,omitempty"`
+	BudgetRange    string  `json:"budget_range,omitempty"`
+}
+
+// BudgetBucket is an inclusive KM price range [Min, Max] used to stratify deal
+// results across budget tiers. Max == 0 means unbounded above.
+type BudgetBucket struct {
+	Min   int
+	Max   int
+	Label string
+}
+
+// ParseBudgetBuckets parses either an integer count N (splitting [priceFrom, priceTo]
+// into N equal bands) or explicit comma-separated ranges like
+// "0-4500,4501-8000,8001-11500,11501-15000".
+func ParseBudgetBuckets(spec string, priceFrom, priceTo *int) ([]BudgetBucket, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, nil
+	}
+	if n, err := strconv.Atoi(spec); err == nil {
+		if n <= 0 || n > 20 {
+			return nil, fmt.Errorf("buckets count must be between 1 and 20, got %d", n)
+		}
+		if priceTo == nil || *priceTo <= 0 {
+			return nil, fmt.Errorf("buckets count %d requires --price-to or --budget-eur (or specify explicit ranges like 0-5000,5001-10000)", n)
+		}
+		lo := 0
+		if priceFrom != nil && *priceFrom > 0 {
+			lo = *priceFrom
+		}
+		hi := *priceTo
+		if hi <= lo {
+			return nil, fmt.Errorf("invalid price bounds %d..%d for buckets", lo, hi)
+		}
+		span := hi - lo
+		buckets := make([]BudgetBucket, 0, n)
+		for i := 0; i < n; i++ {
+			bMin := lo + (span*i)/n
+			if i > 0 {
+				bMin++
+			}
+			bMax := lo + (span*(i+1))/n
+			if i == n-1 {
+				bMax = hi
+			}
+			buckets = append(buckets, BudgetBucket{
+				Min:   bMin,
+				Max:   bMax,
+				Label: fmt.Sprintf("%d-%d KM", bMin, bMax),
+			})
+		}
+		return buckets, nil
+	}
+
+	parts := strings.Split(spec, ",")
+	buckets := make([]BudgetBucket, 0, len(parts))
+	for _, raw := range parts {
+		part := strings.TrimSpace(raw)
+		if part == "" {
+			continue
+		}
+		dash := strings.IndexByte(part, '-')
+		if dash < 0 {
+			return nil, fmt.Errorf("invalid bucket range %q (expected min-max, e.g. 0-5000)", part)
+		}
+		loStr := strings.TrimSpace(part[:dash])
+		hiStr := strings.TrimSpace(part[dash+1:])
+		var lo, hi int
+		if loStr != "" {
+			v, err := strconv.Atoi(loStr)
+			if err != nil || v < 0 {
+				return nil, fmt.Errorf("invalid bucket lower bound in %q", part)
+			}
+			lo = v
+		}
+		if hiStr != "" {
+			v, err := strconv.Atoi(hiStr)
+			if err != nil || v <= 0 {
+				return nil, fmt.Errorf("invalid bucket upper bound in %q", part)
+			}
+			hi = v
+		}
+		if hi > 0 && hi < lo {
+			return nil, fmt.Errorf("invalid bucket range %q: max < min", part)
+		}
+		label := fmt.Sprintf("%d-%d KM", lo, hi)
+		if hi == 0 {
+			label = fmt.Sprintf("%d+ KM", lo)
+		}
+		buckets = append(buckets, BudgetBucket{Min: lo, Max: hi, Label: label})
+	}
+	if len(buckets) == 0 {
+		return nil, fmt.Errorf("empty buckets specification")
+	}
+	return buckets, nil
+}
+
+// SelectBucketDeals assigns deals to budget buckets and keeps up to perBucket
+// top deals (sorted by VsMarketPct desc) from each bucket, preserving bucket order.
+func SelectBucketDeals(deals []DealItem, buckets []BudgetBucket, perBucket int) []DealItem {
+	if len(buckets) == 0 {
+		return deals
+	}
+	if perBucket <= 0 {
+		perBucket = 3
+	}
+	grouped := make([][]DealItem, len(buckets))
+	for _, d := range deals {
+		p := d.Price.Amount
+		for i, b := range buckets {
+			if p >= float64(b.Min) && (b.Max == 0 || p <= float64(b.Max)) {
+				d.BudgetRange = b.Label
+				grouped[i] = append(grouped[i], d)
+				break
+			}
+		}
+	}
+	var out []DealItem
+	for _, g := range grouped {
+		sort.SliceStable(g, func(i, j int) bool {
+			return g[i].VsMarketPct > g[j].VsMarketPct
+		})
+		if len(g) > perBucket {
+			g = g[:perBucket]
+		}
+		out = append(out, g...)
+	}
+	return out
 }
 
 // DealsDocument is the schema-v1 JSON output of `pik deals --json` and MCP `find_deals`.

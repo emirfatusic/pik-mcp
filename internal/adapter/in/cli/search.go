@@ -44,6 +44,7 @@ type SearchCmd struct {
 	Limit    int  `name:"limit" help:"Keep at most N rows after filtering and sorting."`
 
 	Details     bool `name:"details" help:"Hydrate every row with its listing detail."`
+	HydrateTop  int  `name:"hydrate-top" help:"After card-level filtering and sorting, hydrate details only for the top N candidates."`
 	Summary     bool `name:"summary" help:"Compact summary view with description snippet and delivery (implies --details)."`
 	Delivery    bool `name:"delivery" help:"Only listings with delivery/shipping enabled (implies --details)."`
 	Available   bool `name:"available" help:"Only available=true (the default)."`
@@ -62,10 +63,10 @@ type SearchCmd struct {
 	SellerType     string   `name:"seller-type" help:"Shop or private seller."`
 	MinPhotos      int      `name:"min-photos" help:"Minimum number of photos."`
 	HasDescription bool     `name:"has-description" help:"Only listings with a description (implies --details)."`
-	DescContains   []string `name:"desc-contains" help:"Description must match text or /regex/ (repeatable; implies --details)."`
-	DescExcludes   []string `name:"desc-excludes" help:"Description must not match text or /regex/ (repeatable; implies --details)."`
-	TitleContains  []string `name:"title-contains" aliases:"title-regex" help:"Title must match text or /regex/ (repeatable)."`
-	ExcludeTitle   []string `name:"exclude-title" help:"Title must not match text or /regex/ (repeatable)."`
+	DescContains   []string `name:"desc-contains" help:"Description must match text, word:<term>, or /regex/ (repeatable; implies --details)."`
+	DescExcludes   []string `name:"desc-excludes" help:"Description must not match text, word:<term>, or /regex/ (repeatable; implies --details)."`
+	TitleContains  []string `name:"title-contains" aliases:"title-regex" help:"Title must match text, word:<term>, or /regex/ (repeatable)."`
+	ExcludeTitle   []string `name:"exclude-title" help:"Title must not match text, word:<term>, or /regex/ (repeatable)."`
 	Require        []string `name:"require" help:"Require explicitly true equipment, e.g. abs,esp,ac (implies --details)."`
 	NewerThan      string   `name:"newer-than" help:"Only ads created within this age, e.g. 7d."`
 	UpdatedSince   string   `name:"updated-since" help:"Only ads updated since YYYY-MM-DD (implies --details)."`
@@ -85,6 +86,7 @@ type SearchCmd struct {
 	OnlyDiscounted bool    `name:"only-discounted" help:"Only keep listings with an active discount."`
 	MinDiscount    float64 `name:"min-discount" help:"Minimum discount percentage (0-100)."`
 	ExcludeNoise   bool    `name:"exclude-noise" aliases:"clean,working-only" help:"Exclude likely replicas, broken, or parts-only listings."`
+	ExcludeForeign bool    `name:"exclude-foreign" help:"Exclude foreign-plate / un-customs-cleared vehicles ('stranac')."`
 	PriceStats     bool    `name:"price-stats" help:"Compute price statistics (min, median, mean, max) in meta and stderr."`
 
 	Explain bool `name:"explain" help:"Print the resolved request and each filter's server/client source."`
@@ -98,6 +100,9 @@ type SearchCmd struct {
 }
 
 func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+	if c.HydrateTop < 0 {
+		return fmt.Errorf("--hydrate-top must be zero or positive")
+	}
 	if c.FastCount {
 		c.Count = true
 	}
@@ -221,6 +226,13 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		pre := domain.ApplyPreDetailFilters(ads, plan.filters)
 		ads = pre.Ads
 		preRemoved = pre.Removed
+		if c.HydrateTop > 0 {
+			c.applySort(ads)
+			if len(ads) > c.HydrateTop {
+				preRemoved += len(ads) - c.HydrateTop
+				ads = ads[:c.HydrateTop]
+			}
+		}
 		details = hydrate(ctx, gateway, ads, c.HTTPFlags.Verbose)
 	}
 
@@ -232,20 +244,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, totalRemoved)
 	}
 
-	if c.SortBy != nil {
-		order := ""
-		if c.SortOrder != nil {
-			order = *c.SortOrder
-		} else {
-			switch *c.SortBy {
-			case domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByDiscount:
-				order = domain.SortOrderDesc
-			default:
-				order = domain.SortOrderAsc
-			}
-		}
-		domain.SortAds(ads, *c.SortBy, order)
-	}
+	c.applySort(ads)
 
 	var dedupe domain.DedupeResult
 	if c.Dedupe || c.DedupeCrossSeller {
@@ -562,6 +561,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	plan.filters.OnlyDiscounted = c.OnlyDiscounted
 	plan.filters.MinDiscount = c.MinDiscount
 	plan.filters.ExcludeNoise = c.ExcludeNoise
+	plan.filters.ExcludeForeign = c.ExcludeForeign
 	plan.filters.HasPrice = c.HasPrice
 	plan.filters.StrictCity = c.StrictCity
 	if c.OnlyDiscounted {
@@ -572,6 +572,9 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	}
 	if c.ExcludeNoise {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "exclude_noise", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	}
+	if c.ExcludeForeign {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "exclude_foreign", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
 	}
 	if c.HasPrice {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "has_price", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
@@ -609,7 +612,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	if c.HasDescription || len(c.DescContains) > 0 || len(c.DescExcludes) > 0 || len(plan.filters.Require) > 0 || c.UpdatedSince != "" || c.Delivery {
 		plan.needDetails = true
 	}
-	if c.Details || c.Summary || fieldsNeedDetails(splitFields(c.Fields)) {
+	if c.Details || c.HydrateTop > 0 || c.Summary || fieldsNeedDetails(splitFields(c.Fields)) {
 		plan.needDetails = true
 	}
 	if c.NewerThan != "" {
@@ -630,155 +633,32 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "updated_since", Value: c.UpdatedSince, Kind: "date", Source: domain.FilterClient, Applied: true})
 	}
 
-	// Resolve category attributes for validated / derived server filters.
-	needAttrs := len(c.Attr) > 0 || c.Fuel != "" || c.Transmission != "" ||
-		c.MinYear != nil || c.MaxYear != nil || c.MinKM != nil || c.MaxKM != nil ||
-		c.MinPower != nil || c.MaxPower != nil
-	var set domain.AttributeSet
-	haveSet := false
-	if needAttrs {
-		if categoryID == nil {
-			if len(c.Attr) > 0 {
-				return plan, fmt.Errorf("--attr requires --category (-c) so the attribute codes can be validated")
-			}
-			// Derived filters fall back to the client; power/transmission need details.
-			if c.Transmission != "" || c.MinPower != nil || c.MaxPower != nil {
-				plan.needDetails = true
-			}
-		} else {
-			attrs, err := gateway.CategoryAttributes(ctx, *categoryID)
-			if err != nil {
-				if len(c.Attr) > 0 {
-					return plan, fmt.Errorf("loading attributes of category %d: %w", *categoryID, err)
-				}
-				fmt.Fprintf(os.Stderr, "warning: could not load attributes (%v); filtering derived fields on the client\n", err)
-				plan.needDetails = true
-			} else {
-				set = domain.AttributeSetFor(*categoryID, attrs)
-				haveSet = true
-			}
-		}
+	catFilters, err := service.ResolveCategoryFilters(ctx, gateway, categoryID, c.Attr, service.DerivedFilterInput{
+		Fuel:         c.Fuel,
+		Transmission: c.Transmission,
+		MinYear:      c.MinYear,
+		MaxYear:      c.MaxYear,
+		MinKM:        c.MinKM,
+		MaxKM:        c.MaxKM,
+		MinPower:     c.MinPower,
+		MaxPower:     c.MaxPower,
+	}, func(warn string) {
+		fmt.Fprintln(os.Stderr, warn)
+	})
+	if err != nil {
+		return plan, err
 	}
+	plan.q.ServerAttributes = catFilters.ServerAttrs
+	plan.filters.AttrChecks = append(plan.filters.AttrChecks, catFilters.ClientAttrChecks...)
+	if catFilters.NeedDetails {
+		plan.needDetails = true
+	}
+	plan.reports = append(plan.reports, catFilters.Reports...)
 
-	var resolvedServer []domain.AttributeFilter
-	addFilter := func(f domain.AttributeFilter) {
-		isFreeString := f.Descriptor.Type == "string" && len(f.Descriptor.Values) == 0
-		if f.Descriptor.Filterable && !isFreeString {
-			resolvedServer = append(resolvedServer, f)
-		}
-		if f.NeedsClientCheck() {
-			plan.filters.AttrChecks = append(plan.filters.AttrChecks, f)
-			plan.needDetails = true
-			if !f.Descriptor.Filterable || isFreeString {
-				plan.reports = append(plan.reports, domain.FilterReport{
-					Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
-					Source: domain.FilterClient, Applied: true, Note: "client-side over hydrated details",
-				})
-			}
-		}
-	}
-	clientOnly := func(name, value, kind string, note string) {
+	clientOnly := func(name, value, kind, note string) {
 		plan.reports = append(plan.reports, domain.FilterReport{
 			Name: name, Value: value, Kind: kind, Source: domain.FilterClient, Applied: true, Note: note,
 		})
-	}
-
-	if len(c.Attr) > 0 {
-		// Explicit --attr is a promise to the user: an unknown code or value
-		// must fail instead of being quietly downgraded.
-		fs, err := domain.ResolveAttributeSpecs(set, c.Attr)
-		if err != nil {
-			return plan, err
-		}
-		for _, f := range fs {
-			addFilter(f)
-		}
-	}
-	// Derived filters are best-effort: if the category has no such
-	// server-filterable attribute, run them on the client and say so.
-	derivedServer := func(code, spec string) (bool, error) {
-		if !haveSet {
-			return false, nil
-		}
-		d, ok := set.Find(code)
-		if !ok || !d.Filterable {
-			return false, nil
-		}
-		f, err := domain.ResolveAttributeSpec(set, spec)
-		if err != nil {
-			return false, err
-		}
-		addFilter(f)
-		return true, nil
-	}
-	if c.Fuel != "" {
-		fuel := canonicalFuel(c.Fuel)
-		server, err := derivedServer("gorivo", "gorivo:"+fuel)
-		if err != nil {
-			return plan, err
-		}
-		if !server {
-			clientOnly("fuel", fuel, "enum", "attribute not server-filterable")
-		}
-	}
-	if c.Transmission != "" {
-		gear := canonicalTransmission(c.Transmission)
-		server, err := derivedServer("transmisija", "transmisija:"+gear)
-		if err != nil {
-			return plan, err
-		}
-		if !server {
-			plan.needDetails = true
-			clientOnly("transmission", gear, "enum", "client-side over hydrated details")
-		}
-	}
-	addRange := func(code string, min, max *int, needDetail bool) error {
-		if min == nil && max == nil {
-			return nil
-		}
-		from, to := "", ""
-		if min != nil {
-			from = fmt.Sprint(*min)
-		}
-		if max != nil {
-			to = fmt.Sprint(*max)
-		}
-		value := strings.Trim(from+"-"+to, "-")
-		spec := fmt.Sprintf("%s:%s-%s", code, from, to)
-		server, err := derivedServer(code, spec)
-		if err != nil {
-			return err
-		}
-		if !server {
-			if needDetail {
-				plan.needDetails = true
-			}
-			clientOnly(code, value, "number", "attribute not server-filterable")
-		}
-		return nil
-	}
-	if err := addRange("godiste", c.MinYear, c.MaxYear, false); err != nil {
-		return plan, err
-	}
-	if err := addRange("kilometra-a", c.MinKM, c.MaxKM, false); err != nil {
-		return plan, err
-	}
-	if err := addRange("kilovata-kw", c.MinPower, c.MaxPower, true); err != nil {
-		return plan, err
-	}
-
-	if len(resolvedServer) > 0 {
-		plan.q.ServerAttributes = domain.MergeAttributeFilters(resolvedServer)
-		for _, f := range plan.q.ServerAttributes {
-			note := ""
-			if f.StrictMin || f.StrictMax {
-				note = "strict bound enforced client-side"
-			}
-			plan.reports = append(plan.reports, domain.FilterReport{
-				Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
-				Source: domain.FilterServer, Applied: true, Note: note,
-			})
-		}
 	}
 
 	// Client filter reports for things the API cannot do.
@@ -1151,30 +1031,22 @@ func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verb
 	return out
 }
 
-func canonicalFuel(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "petrol", "gasoline", "benzin":
-		return "Benzin"
-	case "diesel", "dizel":
-		return "Dizel"
-	case "gas", "lpg", "plin":
-		return "Plin"
-	case "hybrid", "hibrid":
-		return "Hibrid"
-	case "electric", "elektro", "ev":
-		return "Elektro"
+func (c *SearchCmd) applySort(ads []domain.Ad) {
+	if c.SortBy == nil || len(ads) == 0 {
+		return
 	}
-	return s
-}
-
-func canonicalTransmission(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "manual", "manuelni", "manuel":
-		return "Manuelni"
-	case "automatic", "automatik", "auto":
-		return "Automatik"
+	order := ""
+	if c.SortOrder != nil {
+		order = *c.SortOrder
+	} else {
+		switch *c.SortBy {
+		case domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByDiscount:
+			order = domain.SortOrderDesc
+		default:
+			order = domain.SortOrderAsc
+		}
 	}
-	return s
+	domain.SortAds(ads, *c.SortBy, order)
 }
 
 func joinInts(ids []int) string {

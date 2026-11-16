@@ -35,6 +35,7 @@ type ListingFilters struct {
 	OnlyDiscounted bool
 	MinDiscount    float64
 	ExcludeNoise   bool
+	ExcludeForeign bool
 	StrictCity     bool
 	TargetCities   []string
 	OtherCities    []string
@@ -201,6 +202,18 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	if f.ExcludeNoise {
 		verified["exclude_noise"] = true
 		if IsNoiseTitle(ad.Title) {
+			return false
+		}
+		if ad.CategoryID == 18 && ad.Year != nil && *ad.Year > time.Now().Year() {
+			return false
+		}
+		if d != nil && hasDetailNoise(ad.CategoryID, d) {
+			return false
+		}
+	}
+	if f.ExcludeForeign {
+		verified["exclude_foreign"] = true
+		if IsForeignVehicle(*ad, d) {
 			return false
 		}
 	}
@@ -445,14 +458,14 @@ func SortAds(ads []Ad, field, order string) {
 
 func sameText(a, b string) bool { return NormaliseText(a) == NormaliseText(b) }
 
-// ValidateTextPattern validates a plain substring or /regex/ / re:regex pattern.
+// ValidateTextPattern validates a plain substring, word:<term>, or /regex/ / re:regex pattern.
 func ValidateTextPattern(pattern string) error {
 	raw, isRegex := extractRegexPattern(pattern)
 	if !isRegex {
 		return nil
 	}
 	if raw == "" {
-		return fmt.Errorf("empty regex pattern %q", pattern)
+		return fmt.Errorf("empty regex or word pattern %q", pattern)
 	}
 	if _, err := regexp.Compile("(?i)" + foldDiacritics(raw)); err != nil {
 		return fmt.Errorf("invalid regex %q: %w", pattern, err)
@@ -478,6 +491,13 @@ func extractRegexPattern(pattern string) (string, bool) {
 	if strings.HasPrefix(pattern, "re:") {
 		return strings.TrimPrefix(pattern, "re:"), true
 	}
+	if strings.HasPrefix(pattern, "word:") {
+		word := NormaliseText(strings.TrimPrefix(pattern, "word:"))
+		if word == "" {
+			return "", true
+		}
+		return `\b` + regexp.QuoteMeta(word) + `\b`, true
+	}
 	return pattern, false
 }
 
@@ -497,16 +517,124 @@ var noiseTitleTerms = []string{
 	"ostecen", "ne radi", "crkao", "crko",
 	"kupujem", "trazim stan", "trazim kucu",
 	"rezervisano", "reserved", "prodato", "prodano",
+	"stranac", "strane tablice", "neocarinjen", "nije ocarinjen",
+	"bez papira", "havarisan", "karambol", "udaren",
+}
+
+var foreignVehicleTerms = []string{
+	"stranac", "strane tablice", "stranim tablicama",
+	"neocarinjen", "nije ocarinjen", "potrebno uradit carinu", "potrebno uraditi carinu",
+	"uraditi carinu", "uradit carinu", "bez papira", "bez carine",
+	"njemackim tablicama", "svicarskim tablicama", "austrijskim tablicama", "slovenskim tablicama",
+}
+
+var vehicleDetailNoiseTerms = []string{
+	"za dijelove", "u dijelovima", "za djelove", "u djelovima",
+	"samo za dijelove", "havarisan", "karambol", "udaren",
+	"stranac", "strane tablice", "neocarinjen", "nije ocarinjen", "bez papira",
 }
 
 // IsNoiseTitle reports whether a listing title matches common replica, broken,
-// or parts-only noise terms.
+// foreign-plate, or parts-only noise terms (ignoring negated phrases like "nije udaren").
 func IsNoiseTitle(title string) bool {
 	norm := NormaliseText(title)
 	for _, term := range noiseTitleTerms {
-		if strings.Contains(norm, NormaliseText(term)) {
+		if containsUnnegated(norm, NormaliseText(term)) {
 			return true
 		}
 	}
 	return false
+}
+
+// IsForeignVehicle reports whether a vehicle ad or its hydrated detail indicates
+// an un-customs-cleared or foreign-plate listing ("stranac").
+func IsForeignVehicle(ad Ad, d *ListingDetail) bool {
+	if ad.CategoryID != 0 && ad.CategoryID != 18 && ad.CategoryID != 20 && ad.CategoryID != 1040 {
+		return false
+	}
+	normTitle := NormaliseText(ad.Title)
+	for _, term := range foreignVehicleTerms {
+		if containsUnnegated(normTitle, NormaliseText(term)) {
+			return true
+		}
+	}
+	if d == nil {
+		return false
+	}
+	attrs := d.TriStateAttributes()
+	if b, ok := attrs["strane-tablice"].(bool); ok && b {
+		return true
+	}
+	normDesc := NormaliseText(d.DescriptionText())
+	for _, term := range foreignVehicleTerms {
+		if containsUnnegated(normDesc, NormaliseText(term)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDetailNoise(catID int, d *ListingDetail) bool {
+	if d == nil {
+		return false
+	}
+	if catID == 0 {
+		catID = d.CategoryID
+	}
+	if catID != 18 && catID != 20 && catID != 1040 {
+		return false
+	}
+	attrs := d.TriStateAttributes()
+	if b, ok := attrs["udaren"].(bool); ok && b {
+		return true
+	}
+	if b, ok := attrs["strane-tablice"].(bool); ok && b {
+		return true
+	}
+	normDesc := NormaliseText(d.DescriptionText())
+	for _, term := range vehicleDetailNoiseTerms {
+		if containsUnnegated(normDesc, NormaliseText(term)) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsUnnegated(normText, normTerm string) bool {
+	if normTerm == "" {
+		return false
+	}
+	negations := []string{"nije-", "nisu-", "nema-", "bez-", "nije ", "nisu ", "nema ", "bez "}
+	offset := 0
+	for {
+		idx := strings.Index(normText[offset:], normTerm)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		// Ensure term starts at a token boundary when checking negation.
+		if pos == 0 || normText[pos-1] == '-' || normText[pos-1] == ' ' || normText[pos-1] == '\n' || normText[pos-1] == ',' || normText[pos-1] == '.' {
+			prefix := normText[:pos]
+			negated := false
+			for _, neg := range negations {
+				if strings.HasSuffix(prefix, neg) {
+					// Do not treat "nije" as negating phrases that naturally mean broken/foreign (e.g. "nije ocarinjen").
+					if !strings.HasPrefix(normTerm, "nije-") && !strings.HasPrefix(normTerm, "bez-") && !strings.HasPrefix(normTerm, "ne-") &&
+						!strings.HasPrefix(normTerm, "nije ") && !strings.HasPrefix(normTerm, "bez ") && !strings.HasPrefix(normTerm, "ne ") {
+						negated = true
+						break
+					}
+				}
+			}
+			if !negated {
+				return true
+			}
+		} else {
+			prev := normText[pos-1]
+			if prev < 'a' || prev > 'z' {
+				return true
+			}
+		}
+		offset = pos + len(normTerm)
+	}
 }

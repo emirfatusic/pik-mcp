@@ -341,3 +341,179 @@ func TestDealsCmdRealEstateUnitBenchmark(t *testing.T) {
 		t.Fatalf("expected reserved #5 with --include-sold, got %+v", docSold.Items)
 	}
 }
+
+func TestDealsVehicleAllCandidatesYearBenchmarkBucketsAndLazyVerify(t *testing.T) {
+	y2013 := 2013
+	y2010 := 2010
+	y2023 := 2023
+	km200 := 200000
+
+	var mu sync.Mutex
+	var searchQueries []domain.SearchQuery
+	var listingCalls []int
+
+	gw := &realEstateGateway{
+		attrs: []domain.CategoryAttribute{
+			{ID: 2, Type: "number", Name: "godiste", InputType: "range", DisplayName: "Godište"},
+		},
+		details: map[int]domain.ListingDetail{
+			// ID 101: hidden "stranac" in description -> must be filtered out by lazy Verify+ExcludeForeign!
+			101: {ID: 101, CategoryID: 18, Available: true, Status: "active", Price: 7000, Additional: domain.Additional{Description: "Stranac, potrebno uraditi carinu"}},
+			// ID 102: wrong city in structured address -> must be filtered out by lazy StrictCity!
+			102: {ID: 102, CategoryID: 18, Available: true, Status: "active", Price: 7500, Attributes: []domain.Attribute{{Code: "adresa", Value: "Lukavac centar"}}},
+			// ID 103: clean 2013 Golf deal!
+			103: {ID: 103, CategoryID: 18, Available: true, Status: "active", Price: 8000, Additional: domain.Additional{Description: "Registrovan do 08/2027, bez ulaganja"}},
+			// ID 201: clean 2010 Fabia deal in budget tier 1!
+			201: {ID: 201, CategoryID: 18, Available: true, Status: "active", Price: 3500, Additional: domain.Additional{Description: "Uredan auto u Tuzli"}},
+		},
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			mu.Lock()
+			searchQueries = append(searchQueries, q)
+			mu.Unlock()
+
+			// Candidate scan (two pages when --all is set).
+			if q.Keyword == "" {
+				if q.Page == 1 {
+					return domain.SearchResult{
+						Ads: []domain.Ad{
+							{ID: 101, Title: "VW Golf 6 1.6 TDI", CategoryID: 18, CityID: 120, Price: 7000, Year: &y2013, KM: &km200, Status: "active", Available: true},
+							{ID: 102, Title: "VW Golf 6 1.6 TDI", CategoryID: 18, CityID: 120, Price: 7500, Year: &y2013, KM: &km200, Status: "active", Available: true},
+							{ID: 103, Title: "VW Golf 6 1.6 TDI", CategoryID: 18, CityID: 120, Price: 8000, Year: &y2013, KM: &km200, Status: "active", Available: true},
+							{ID: 104, Title: "VW Golf 6 1.6 TDI", CategoryID: 18, CityID: 120, Price: 12000, Year: &y2013, KM: &km200, Status: "active", Available: true},
+						},
+						Meta: domain.SearchMeta{Total: 5, LastPage: 2},
+					}
+				}
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 201, Title: "Skoda Fabia 1.2", CategoryID: 18, CityID: 120, Price: 3500, Year: &y2010, KM: &km200, Status: "active", Available: true},
+					},
+					Meta: domain.SearchMeta{Total: 5, LastPage: 2},
+				}
+			}
+			if strings.Contains(q.Keyword, "Golf") {
+				// Include a 2023 Golf to confirm year-scoping filters out wrong-era peers.
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 301, Title: "VW Golf 6", CategoryID: 18, Price: 11500, Year: &y2013, Status: "active", Available: true},
+						{ID: 302, Title: "VW Golf 6", CategoryID: 18, Price: 12000, Year: &y2013, Status: "active", Available: true},
+						{ID: 303, Title: "VW Golf 6", CategoryID: 18, Price: 12500, Year: &y2013, Status: "active", Available: true},
+						{ID: 304, Title: "VW Golf 8", CategoryID: 18, Price: 45000, Year: &y2023, Status: "active", Available: true},
+					},
+				}
+			}
+			// Skoda Fabia peers.
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 401, Title: "Skoda Fabia", CategoryID: 18, Price: 5000, Year: &y2010, Status: "active", Available: true},
+					{ID: 402, Title: "Skoda Fabia", CategoryID: 18, Price: 5500, Year: &y2010, Status: "active", Available: true},
+					{ID: 403, Title: "Skoda Fabia", CategoryID: 18, Price: 6000, Year: &y2010, Status: "active", Available: true},
+				},
+			}
+		},
+	}
+
+	var out bytes.Buffer
+	cmd := &DealsCmd{
+		Category:       []string{"18"},
+		City:           []string{"Tuzla"},
+		StrictCity:     true,
+		ExcludeForeign: true,
+		ExcludeNoise:   true,
+		HasPrice:       true,
+		All:            true,
+		Verify:         true,
+		MinDiscount:    20,
+		Buckets:        "0-5000,5001-15000",
+		PerBucket:      1,
+		OutputFlags:    OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("DealsCmd.Run: %v", err)
+	}
+	var doc DealsDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	// Expect ID 201 (bucket 0-5000 KM) and ID 103 (bucket 5001-15000 KM; 101 foreign, 102 wrong city, 104 not discounted).
+	if len(doc.Items) != 2 || doc.Items[0].ID != 201 || doc.Items[1].ID != 103 {
+		t.Fatalf("expected [201, 103], got %+v", doc.Items)
+	}
+	if doc.Items[0].BudgetRange != "0-5000 KM" || doc.Items[1].BudgetRange != "5001-15000 KM" {
+		t.Fatalf("unexpected budget ranges: %q, %q", doc.Items[0].BudgetRange, doc.Items[1].BudgetRange)
+	}
+	// Confirm 2023 Golf 8 (45000 KM) was excluded by year-scoping -> median for 2013 Golf must be 12000 (not 28500).
+	if doc.Items[1].MarketMedian != 12000 || doc.Items[1].BenchmarkQuery != "VW Golf 6 (2012-2014)" {
+		t.Fatalf("unexpected Golf benchmark: median=%v query=%q", doc.Items[1].MarketMedian, doc.Items[1].BenchmarkQuery)
+	}
+	// Confirm lazy verification skipped non-deal ID 104!
+	listingCalls = gw.listingCalls
+	for _, id := range listingCalls {
+		if id == 104 {
+			t.Fatalf("expected non-deal ID 104 NOT to be hydrated, calls=%v", listingCalls)
+		}
+	}
+	// Confirm Golf benchmark query was memoized (1 Golf search, not 4!) and carried godiste server attr.
+	golfQueries := 0
+	for _, q := range searchQueries {
+		if strings.Contains(q.Keyword, "Golf") {
+			golfQueries++
+			if len(q.ServerAttributes) == 0 || q.ServerAttributes[0].Descriptor.Code != "godiste" {
+				t.Fatalf("expected godiste ServerAttribute on Golf benchmark query, got %+v", q.ServerAttributes)
+			}
+		}
+	}
+	if golfQueries != 1 {
+		t.Fatalf("expected 1 memoized Golf benchmark query, got %d", golfQueries)
+	}
+}
+
+func TestSearchHydrateTopAndWordPattern(t *testing.T) {
+	gw := &realEstateGateway{
+		details: map[int]domain.ListingDetail{
+			1: {ID: 1, Title: "Opel Corsa 4 vrata", Price: 4000, Available: true, Status: "active", Additional: domain.Additional{Description: "4 vrata, registrovan"}},
+			2: {ID: 2, Title: "Golf 6", Price: 5000, Available: true, Status: "active", Additional: domain.Additional{Description: "mjesecna rata 200 KM"}},
+			3: {ID: 3, Title: "Skoda Octavia", Price: 9000, Available: true, Status: "active", Additional: domain.Additional{Description: "top stanje"}},
+		},
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 3, Title: "Skoda Octavia", CategoryID: 18, Price: 9000, Available: true, Status: "active"},
+					{ID: 2, Title: "Golf 6", CategoryID: 18, Price: 5000, Available: true, Status: "active"},
+					{ID: 1, Title: "Opel Corsa 4 vrata", CategoryID: 18, Price: 4000, Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 3, LastPage: 1},
+			}
+		},
+	}
+
+	sortPrice := "price"
+	var out bytes.Buffer
+	cmd := &SearchCmd{
+		Category:     []string{"18"},
+		SortBy:       &sortPrice,
+		HydrateTop:   2,
+		DescExcludes: []string{"word:rata"},
+		OutputFlags:  OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("SearchCmd.Run: %v", err)
+	}
+	// Sorted by price asc -> top 2 hydrated are ID 1 (4000) and ID 2 (5000); ID 3 (9000) must NOT be hydrated!
+	if len(gw.listingCalls) != 2 {
+		t.Fatalf("expected 2 Listing calls with --hydrate-top 2, got %v", gw.listingCalls)
+	}
+	for _, id := range gw.listingCalls {
+		if id == 3 {
+			t.Fatalf("expected ID 3 not to be hydrated, calls=%v", gw.listingCalls)
+		}
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	// word:rata excludes ID 2 ("mjesecna rata") while keeping ID 1 ("4 vrata")!
+	if len(doc.Items) != 1 || doc.Items[0].ID != 1 {
+		t.Fatalf("expected only ID 1 after word:rata desc exclusion, got %+v", doc.Items)
+	}
+}

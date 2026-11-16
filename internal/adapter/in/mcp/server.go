@@ -37,6 +37,7 @@ type searchArgs struct {
 	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru')"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
+	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
 	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
 	AllPages          bool     `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
@@ -48,6 +49,8 @@ type dealsArgs struct {
 	Keyword           string   `json:"keyword,omitempty" jsonschema:"optional search keyword"`
 	CategoryID        int      `json:"category_id,omitempty" jsonschema:"single category ID from list_categories"`
 	CategoryIDs       []int    `json:"category_ids,omitempty" jsonschema:"multiple category IDs from list_categories"`
+	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
+	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
 	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
 	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
@@ -55,17 +58,29 @@ type dealsArgs struct {
 	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
 	SellerType        string   `json:"seller_type,omitempty" jsonschema:"'shop' or 'private'"`
 	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters CODE:VALUE or CODE>=NUM (requires single category)"`
+	Fuel              string   `json:"fuel,omitempty" jsonschema:"fuel: benzin, dizel, plin, hibrid, elektro"`
+	Transmission      string   `json:"transmission,omitempty" jsonschema:"manual or automatic"`
+	MinYear           int      `json:"min_year,omitempty" jsonschema:"minimum year"`
+	MaxYear           int      `json:"max_year,omitempty" jsonschema:"maximum year"`
+	MinKM             int      `json:"min_km,omitempty" jsonschema:"minimum mileage"`
+	MaxKM             int      `json:"max_km,omitempty" jsonschema:"maximum mileage"`
 	IncludeSold       bool     `json:"include_sold,omitempty" jsonschema:"include sold/reserved listings"`
 	HasPrice          *bool    `json:"has_price,omitempty" jsonschema:"require explicit positive price (default true)"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      *bool    `json:"exclude_noise,omitempty" jsonschema:"exclude wanted/reserved/broken noise (default true)"`
-	ExcludeTitle      []string `json:"exclude_title,omitempty" jsonschema:"exclude titles matching text or /regex/"`
+	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
+	ExcludeTitle      []string `json:"exclude_title,omitempty" jsonschema:"exclude titles matching text, word:<term>, or /regex/"`
 	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"collapse cross-seller real-estate agency duplicates"`
 	PerUnit           string   `json:"per_unit,omitempty" jsonschema:"benchmark metric: 'auto' (KM/m2 on real estate), 'price', or 'm2'"`
 	MinDiscount       float64  `json:"min_discount,omitempty" jsonschema:"minimum discount percentage below median (default 15)"`
-	MaxCandidates     int      `json:"max_candidates,omitempty" jsonschema:"maximum candidates to inspect (default 12)"`
+	MaxCandidates     int      `json:"max_candidates,omitempty" jsonschema:"maximum candidates to inspect (0 = all fetched, default 0)"`
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"result pages per category to scan (0=auto)"`
-	Limit             int      `json:"limit,omitempty" jsonschema:"maximum deals to return (default 10)"`
+	All               bool     `json:"all,omitempty" jsonschema:"scan all available result pages (up to 50 pages / 5,000 ads per category)"`
+	Limit             int      `json:"limit,omitempty" jsonschema:"maximum deals to return (default 10; ignored when buckets is set)"`
+	Buckets           string   `json:"buckets,omitempty" jsonschema:"budget buckets: count (e.g. '4') or ranges ('0-4500,4501-8000,8001-11500,11501-15000')"`
+	PerBucket         int      `json:"per_bucket,omitempty" jsonschema:"maximum deals per budget bucket (default 3)"`
+	Details           bool     `json:"details,omitempty" jsonschema:"include hydrated detail objects on returned deals"`
+	VerifyDetails     *bool    `json:"verify_details,omitempty" jsonschema:"verify top deal details (city, customs, description traps) after benchmarking (default true)"`
 }
 
 type similarArgs struct {
@@ -301,10 +316,11 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	enrichSearchResults(ctx, gateway, ads, categoryID)
 
 	filters := domain.ListingFilters{
-		Availability: availability,
-		HasPrice:     in.HasPrice,
-		StrictCity:   in.StrictCity,
-		ExcludeNoise: in.ExcludeNoise,
+		Availability:   availability,
+		HasPrice:       in.HasPrice,
+		StrictCity:     in.StrictCity,
+		ExcludeNoise:   in.ExcludeNoise,
+		ExcludeForeign: in.ExcludeForeign,
 	}
 	if in.StrictCity && q.CityID != nil {
 		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, []int{*q.CityID}, nil)
@@ -386,6 +402,30 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 	if in.CityID != 0 {
 		cities = []int{in.CityID}
 	}
+	var brandIDs, modelIDs []int
+	if in.BrandID != 0 {
+		brandIDs = []int{in.BrandID}
+	}
+	if in.ModelID != 0 {
+		modelIDs = []int{in.ModelID}
+	}
+	var minYear, maxYear, minKM, maxKM *int
+	if in.MinYear != 0 {
+		v := in.MinYear
+		minYear = &v
+	}
+	if in.MaxYear != 0 {
+		v := in.MaxYear
+		maxYear = &v
+	}
+	if in.MinKM != 0 {
+		v := in.MinKM
+		minKM = &v
+	}
+	if in.MaxKM != 0 {
+		v := in.MaxKM
+		maxKM = &v
+	}
 	hasPrice := true
 	if in.HasPrice != nil {
 		hasPrice = *in.HasPrice
@@ -394,13 +434,13 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 	if in.ExcludeNoise != nil {
 		excludeNoise = *in.ExcludeNoise
 	}
+	verifyDetails := true
+	if in.VerifyDetails != nil {
+		verifyDetails = *in.VerifyDetails
+	}
 	minDiscount := in.MinDiscount
 	if minDiscount == 0 {
 		minDiscount = 15
-	}
-	maxCandidates := in.MaxCandidates
-	if maxCandidates == 0 {
-		maxCandidates = 12
 	}
 	limit := in.Limit
 	if limit == 0 {
@@ -410,6 +450,8 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
 		Keyword:           in.Keyword,
 		CategoryIDs:       catIDs,
+		BrandIDs:          brandIDs,
+		ModelIDs:          modelIDs,
 		PriceFrom:         priceFrom,
 		PriceTo:           priceTo,
 		CantonIDs:         cantons,
@@ -417,16 +459,28 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		State:             in.State,
 		SellerType:        in.SellerType,
 		AttrSpecs:         in.Attrs,
+		Fuel:              in.Fuel,
+		Transmission:      in.Transmission,
+		MinYear:           minYear,
+		MaxYear:           maxYear,
+		MinKM:             minKM,
+		MaxKM:             maxKM,
 		MinDiscount:       minDiscount,
-		MaxCandidates:     maxCandidates,
+		MaxCandidates:     in.MaxCandidates,
 		MaxPages:          in.MaxPages,
+		All:               in.All,
 		Limit:             limit,
+		Buckets:           in.Buckets,
+		PerBucket:         in.PerBucket,
 		IncludeSold:       in.IncludeSold,
 		HasPrice:          hasPrice,
 		StrictCity:        in.StrictCity,
 		ExcludeNoise:      excludeNoise,
+		ExcludeForeign:    in.ExcludeForeign,
 		ExcludeTitle:      in.ExcludeTitle,
 		DedupeCrossSeller: in.DedupeCrossSeller,
+		Details:           in.Details,
+		VerifyDetails:     verifyDetails,
 		PerUnit:           in.PerUnit,
 	})
 	if err != nil {

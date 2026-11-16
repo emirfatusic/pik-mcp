@@ -184,6 +184,8 @@ func HydrateDetails(
 type DealsRequest struct {
 	Keyword           string
 	CategoryIDs       []int
+	BrandIDs          []int
+	ModelIDs          []int
 	PriceFrom         *int
 	PriceTo           *int
 	CantonIDs         []int
@@ -191,33 +193,56 @@ type DealsRequest struct {
 	State             string
 	SellerType        string
 	AttrSpecs         []string
+	Fuel              string
+	Transmission      string
+	MinYear           *int
+	MaxYear           *int
+	MinKM             *int
+	MaxKM             *int
+	MinPower          *int
+	MaxPower          *int
+	MinPhotos         int
+	HasDescription    bool
+	DescContains      []string
+	DescExcludes      []string
+	TitleContains     []string
+	Require           []string
 	MinDiscount       float64
-	MaxCandidates     int
+	MaxCandidates     int // 0 = inspect all fetched candidates
 	MaxPages          int
+	All               bool
 	Limit             int
+	Buckets           string
+	PerBucket         int
 	IncludeSold       bool
 	HasPrice          bool
 	StrictCity        bool
 	ExcludeNoise      bool
+	ExcludeForeign    bool
 	ExcludeTitle      []string
 	DedupeCrossSeller bool
+	Details           bool
+	VerifyDetails     bool
 	PerUnit           string // "", "auto", "price", "m2", "kvadrata"
 	Concurrency       int
 	OnProgress        func(msg string)
 }
 
-// FindDeals searches candidates and benchmarks them either against keyword peer
-// prices or, for real-estate unit pricing, against KM/m² peers in the same
-// category (and condition when >=3 peers match).
+// FindDeals searches candidates and benchmarks them either against peer prices
+// (year-scoped for vehicles) or, for real-estate unit pricing, against KM/m²
+// peers in the same category (and condition when >=3 peers match).
 func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) ([]domain.DealItem, error) {
 	if req.MinDiscount < 0 || req.MinDiscount >= 100 {
 		return nil, fmt.Errorf("min_discount must be between 0 and 99")
 	}
-	if req.MaxCandidates <= 0 {
-		req.MaxCandidates = 20
+	if req.MaxCandidates < 0 {
+		return nil, fmt.Errorf("max_candidates must be zero or positive")
 	}
 	if req.Limit < 0 {
 		return nil, fmt.Errorf("limit must be zero or positive")
+	}
+	if req.PerBucket < 0 {
+		return nil, fmt.Errorf("per_bucket must be zero or positive")
 	}
 	perUnit := strings.ToLower(strings.TrimSpace(req.PerUnit))
 	switch perUnit {
@@ -226,30 +251,9 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		return nil, fmt.Errorf("per_unit must be auto, price, or m2, got %q", req.PerUnit)
 	}
 
-	var serverAttrs []domain.AttributeFilter
-	var clientAttrChecks []domain.AttributeFilter
-	if len(req.AttrSpecs) > 0 {
-		if len(req.CategoryIDs) != 1 {
-			return nil, fmt.Errorf("--attr requires exactly one category")
-		}
-		catAttrs, err := gateway.CategoryAttributes(ctx, req.CategoryIDs[0])
-		if err != nil {
-			return nil, fmt.Errorf("loading attributes of category %d: %w", req.CategoryIDs[0], err)
-		}
-		fs, err := domain.ResolveAttributeSpecs(domain.AttributeSetFor(req.CategoryIDs[0], catAttrs), req.AttrSpecs)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range fs {
-			isFreeString := f.Descriptor.Type == "string" && len(f.Descriptor.Values) == 0
-			if f.Descriptor.Filterable && !isFreeString {
-				serverAttrs = append(serverAttrs, f)
-			}
-			if f.NeedsClientCheck() {
-				clientAttrChecks = append(clientAttrChecks, f)
-			}
-		}
-		serverAttrs = domain.MergeAttributeFilters(serverAttrs)
+	buckets, err := domain.ParseBudgetBuckets(req.Buckets, req.PriceFrom, req.PriceTo)
+	if err != nil {
+		return nil, err
 	}
 
 	for _, pat := range req.ExcludeTitle {
@@ -257,6 +261,45 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			return nil, fmt.Errorf("exclude_title: %w", err)
 		}
 	}
+	for _, pat := range req.TitleContains {
+		if err := domain.ValidateTextPattern(pat); err != nil {
+			return nil, fmt.Errorf("title_contains: %w", err)
+		}
+	}
+	for _, pat := range req.DescContains {
+		if err := domain.ValidateTextPattern(pat); err != nil {
+			return nil, fmt.Errorf("desc_contains: %w", err)
+		}
+	}
+	for _, pat := range req.DescExcludes {
+		if err := domain.ValidateTextPattern(pat); err != nil {
+			return nil, fmt.Errorf("desc_excludes: %w", err)
+		}
+	}
+
+	var singleCat *int
+	if len(req.CategoryIDs) == 1 {
+		v := req.CategoryIDs[0]
+		singleCat = &v
+	} else if len(req.AttrSpecs) > 0 {
+		return nil, fmt.Errorf("--attr requires exactly one category")
+	}
+
+	catFilters, err := ResolveCategoryFilters(ctx, gateway, singleCat, req.AttrSpecs, DerivedFilterInput{
+		Fuel:         req.Fuel,
+		Transmission: req.Transmission,
+		MinYear:      req.MinYear,
+		MaxYear:      req.MaxYear,
+		MinKM:        req.MinKM,
+		MaxKM:        req.MaxKM,
+		MinPower:     req.MinPower,
+		MaxPower:     req.MaxPower,
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	serverAttrs := catFilters.ServerAttrs
+	clientAttrChecks := catFilters.ClientAttrChecks
 
 	useM2 := perUnit == "m2" || perUnit == "kvadrata"
 	if (perUnit == "" || perUnit == "auto") && len(req.CategoryIDs) > 0 {
@@ -272,10 +315,15 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 
 	maxPages := req.MaxPages
 	if maxPages <= 0 {
-		if useM2 {
+		switch {
+		case req.All:
+			maxPages = 50
+		case useM2:
 			maxPages = 3
-		} else {
-			maxPages = 1
+		case isScopedDealsRequest(req, serverAttrs):
+			maxPages = 5
+		default:
+			maxPages = 2
 		}
 	}
 
@@ -291,15 +339,30 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		availMode = domain.AvailabilityAll
 	}
 	baseFilters := domain.ListingFilters{
-		Availability: availMode,
-		HasPrice:     req.HasPrice,
-		SellerType:   req.SellerType,
-		ExcludeNoise: req.ExcludeNoise,
-		ExcludeTitle: req.ExcludeTitle,
-		AttrChecks:   clientAttrChecks,
-		StrictCity:   req.StrictCity,
-		TargetCities: targetCities,
-		OtherCities:  otherCities,
+		Availability:   availMode,
+		Fuel:           req.Fuel,
+		Transmission:   req.Transmission,
+		MinYear:        req.MinYear,
+		MaxYear:        req.MaxYear,
+		MinKM:          req.MinKM,
+		MaxKM:          req.MaxKM,
+		MinPower:       req.MinPower,
+		MaxPower:       req.MaxPower,
+		SellerType:     req.SellerType,
+		MinPhotos:      req.MinPhotos,
+		HasPrice:       req.HasPrice,
+		HasDescription: req.HasDescription,
+		ExcludeNoise:   req.ExcludeNoise,
+		ExcludeForeign: req.ExcludeForeign,
+		ExcludeTitle:   req.ExcludeTitle,
+		TitleContains:  req.TitleContains,
+		DescContains:   req.DescContains,
+		DescExcludes:   req.DescExcludes,
+		Require:        req.Require,
+		AttrChecks:     clientAttrChecks,
+		StrictCity:     req.StrictCity,
+		TargetCities:   targetCities,
+		OtherCities:    otherCities,
 	}
 
 	var catPtrs []*int
@@ -312,6 +375,19 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		}
 	}
 
+	brandMaps := map[int]map[int]string{}
+	getBrandMap := func(catID int) map[int]string {
+		if catID == 0 {
+			return nil
+		}
+		if m, ok := brandMaps[catID]; ok {
+			return m
+		}
+		m := loadBrandNames(ctx, gateway, catID)
+		brandMaps[catID] = m
+		return m
+	}
+
 	seen := map[int]bool{}
 	var perCat [][]domain.Ad
 	for _, catPtr := range catPtrs {
@@ -320,13 +396,15 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			q := domain.SearchQuery{
 				Keyword:          req.Keyword,
 				CategoryID:       catPtr,
+				BrandIDs:         req.BrandIDs,
+				ModelIDs:         req.ModelIDs,
 				PriceFrom:        req.PriceFrom,
 				PriceTo:          req.PriceTo,
 				CantonIDs:        req.CantonIDs,
 				CityIDs:          req.CityIDs,
 				State:            req.State,
 				ServerAttributes: serverAttrs,
-				PerPage:          domain.DefaultPerPage,
+				PerPage:          domain.MaxPerPage,
 				Page:             page,
 			}
 			sr, err := gateway.SearchAds(ctx, q)
@@ -349,6 +427,13 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		}
 		EnrichAds(group, citiesByID)
 		fillCategoryNames(group, catNames)
+		for i := range group {
+			if group[i].BrandName == "" && group[i].BrandID != 0 && group[i].CategoryID != 0 {
+				if bm := getBrandMap(group[i].CategoryID); len(bm) > 0 {
+					group[i].BrandName = bm[group[i].BrandID]
+				}
+			}
+		}
 		// Apply cheap card-level filters before candidate selection / hydration.
 		cardFilters := baseFilters
 		cardFilters.AttrChecks = nil
@@ -366,9 +451,13 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		return nil, nil
 	}
 
-	needHydrate := useM2 || len(clientAttrChecks) > 0 || req.StrictCity
+	// Only hydrate upfront when unit pricing or pre-benchmark detail filters require it.
+	// StrictCity / Details / ExcludeForeign detail verification happens lazily on matched deals.
+	needPreHydrate := useM2 || len(clientAttrChecks) > 0 || catFilters.NeedDetails ||
+		req.HasDescription || len(req.DescContains) > 0 || len(req.DescExcludes) > 0 || len(req.Require) > 0
+
 	var details map[int]*domain.ListingDetail
-	if needHydrate {
+	if needPreHydrate {
 		if req.OnProgress != nil {
 			req.OnProgress(fmt.Sprintf("hydrating %d candidates for detailed filtering/unit pricing...", len(candidates)))
 		}
@@ -380,23 +469,110 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	}
 
 	if useM2 {
-		return domain.EvaluateUnitDeals(candidates, details, req.MinDiscount, req.Limit), nil
+		unitLimit := req.Limit
+		if len(buckets) > 0 {
+			unitLimit = 0
+		}
+		deals := domain.EvaluateUnitDeals(candidates, details, req.MinDiscount, unitLimit)
+		if len(buckets) > 0 {
+			deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
+		}
+		return deals, nil
 	}
 
 	if req.OnProgress != nil {
 		req.OnProgress(fmt.Sprintf("benchmarking %d candidates against market prices...", len(candidates)))
 	}
 
+	// Cache category attribute sets for year-scoped vehicle benchmarking.
+	attrSets := map[int]domain.AttributeSet{}
+	if catFilters.HaveSet && singleCat != nil {
+		attrSets[*singleCat] = catFilters.AttrSet
+	}
+	var attrMu sync.Mutex
+	getAttrSet := func(catID int) (domain.AttributeSet, bool) {
+		if catID == 0 {
+			return domain.AttributeSet{}, false
+		}
+		attrMu.Lock()
+		set, ok := attrSets[catID]
+		attrMu.Unlock()
+		if ok {
+			return set, len(set.Descriptors) > 0
+		}
+		attrs, err := gateway.CategoryAttributes(ctx, catID)
+		if err != nil {
+			attrMu.Lock()
+			attrSets[catID] = domain.AttributeSet{}
+			attrMu.Unlock()
+			return domain.AttributeSet{}, false
+		}
+		s := domain.AttributeSetFor(catID, attrs)
+		attrMu.Lock()
+		attrSets[catID] = s
+		attrMu.Unlock()
+		return s, len(s.Descriptors) > 0
+	}
+
+	type benchKey struct {
+		catID    int
+		query    string
+		yearFrom int
+		yearTo   int
+	}
+	type benchEntry struct {
+		done chan struct{}
+		ads  []domain.Ad
+		err  error
+	}
+	var benchMu sync.Mutex
+	benchCache := map[benchKey]*benchEntry{}
+
+	fetchBenchmarkPeers := func(key benchKey, q domain.SearchQuery) ([]domain.Ad, error) {
+		benchMu.Lock()
+		if e, ok := benchCache[key]; ok {
+			benchMu.Unlock()
+			<-e.done
+			return e.ads, e.err
+		}
+		e := &benchEntry{done: make(chan struct{})}
+		benchCache[key] = e
+		benchMu.Unlock()
+
+		sr, err := gateway.SearchAds(ctx, q)
+		if err == nil {
+			for j := range sr.Ads {
+				if key.catID != 0 && sr.Ads[j].CategoryID == 0 {
+					sr.Ads[j].CategoryID = key.catID
+				}
+				sr.Ads[j].Enrich()
+			}
+			e.ads = sr.Ads
+		}
+		e.err = err
+		close(e.done)
+		return e.ads, e.err
+	}
+
 	type benchResult struct {
+		ad   domain.Ad
 		deal *domain.DealItem
 	}
 	results := make([]benchResult, len(candidates))
+	conc := req.Concurrency
+	if conc <= 0 {
+		conc = defaultHydrateConcurrency
+	}
+	sem := make(chan struct{}, conc)
 	var wg sync.WaitGroup
 	for i, ad := range candidates {
 		i, ad := i, ad
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
 			query := domain.ExtractDealBenchmarkQuery(ad.Title, ad.BrandName)
 			if query == "" {
 				return
@@ -406,30 +582,53 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 				v := ad.CategoryID
 				catPtr = &v
 			}
-			sr, err := gateway.SearchAds(ctx, domain.SearchQuery{
-				Keyword:    query,
-				CategoryID: catPtr,
-				PerPage:    domain.DefaultPerPage,
-				Page:       1,
-			})
+
+			yFrom, yTo := 0, 0
+			var benchServerAttrs []domain.AttributeFilter
+			benchLabel := query
+			if ad.Year != nil && *ad.Year >= 1950 {
+				yFrom = *ad.Year - 1
+				yTo = *ad.Year + 1
+				benchLabel = fmt.Sprintf("%s (%d-%d)", query, yFrom, yTo)
+				if set, ok := getAttrSet(ad.CategoryID); ok {
+					if d, found := set.Find("godiste"); found && d.Filterable {
+						if f, err := domain.ResolveAttributeSpec(set, fmt.Sprintf("godiste:%d-%d", yFrom, yTo)); err == nil {
+							benchServerAttrs = []domain.AttributeFilter{f}
+						}
+					}
+				}
+			}
+
+			peers, err := fetchBenchmarkPeers(
+				benchKey{catID: ad.CategoryID, query: query, yearFrom: yFrom, yearTo: yTo},
+				domain.SearchQuery{
+					Keyword:          query,
+					CategoryID:       catPtr,
+					ServerAttributes: benchServerAttrs,
+					PerPage:          domain.MaxPerPage,
+					Page:             1,
+				},
+			)
 			if err != nil {
 				return
 			}
-			for j := range sr.Ads {
-				if catPtr != nil && sr.Ads[j].CategoryID == 0 {
-					sr.Ads[j].CategoryID = *catPtr
-				}
-			}
-			marketFiltered := domain.ApplyFilters(sr.Ads, nil, domain.ListingFilters{
-				Availability: availMode,
-				HasPrice:     true,
-				ExcludeNoise: true,
+
+			marketFiltered := domain.ApplyFilters(peers, nil, domain.ListingFilters{
+				Availability:   availMode,
+				HasPrice:       true,
+				ExcludeNoise:   true,
+				ExcludeForeign: true,
 			}).Ads
+
 			var comparable []domain.Ad
 			for _, m := range marketFiltered {
-				if m.Price > 0 && m.Price >= ad.Price*0.35 {
-					comparable = append(comparable, m)
+				if m.Price <= 0 || m.Price < ad.Price*0.35 {
+					continue
 				}
+				if yFrom > 0 && m.Year != nil && (*m.Year < yFrom || *m.Year > yTo) {
+					continue
+				}
+				comparable = append(comparable, m)
 			}
 			ps := domain.ComputePriceStats(comparable)
 			if ps == nil || ps.Count < 3 || ps.Median <= 0 {
@@ -441,6 +640,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			}
 			item := domain.NewSearchItem(ad, details[ad.ID])
 			results[i] = benchResult{
+				ad: ad,
 				deal: &domain.DealItem{
 					SearchItem:     item,
 					MarketMedian:   ps.Median,
@@ -448,26 +648,111 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 					MarketMax:      ps.Max,
 					MarketSamples:  ps.Count,
 					VsMarketPct:    math.Round(pct*100) / 100,
-					BenchmarkQuery: query,
+					BenchmarkQuery: benchLabel,
 				},
 			}
 		}()
 	}
 	wg.Wait()
 
-	var deals []domain.DealItem
+	var matched []benchResult
 	for _, r := range results {
 		if r.deal != nil {
-			deals = append(deals, *r.deal)
+			matched = append(matched, r)
 		}
 	}
-	sort.SliceStable(deals, func(i, j int) bool {
-		return deals[i].VsMarketPct > deals[j].VsMarketPct
+	sort.SliceStable(matched, func(i, j int) bool {
+		return matched[i].deal.VsMarketPct > matched[j].deal.VsMarketPct
 	})
+
+	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
+	needPostVerify := details == nil && (req.StrictCity || req.Details || req.ExcludeForeign || req.VerifyDetails)
+	if needPostVerify && len(matched) > 0 {
+		verifyPool := len(matched)
+		if len(buckets) == 0 && req.Limit > 0 {
+			capPool := req.Limit * 3
+			if capPool < 30 {
+				capPool = 30
+			}
+			if capPool < verifyPool {
+				verifyPool = capPool
+			}
+		} else if len(buckets) > 0 {
+			pb := req.PerBucket
+			if pb <= 0 {
+				pb = 3
+			}
+			capPool := len(buckets) * pb * 4
+			if capPool < 40 {
+				capPool = 40
+			}
+			if capPool < verifyPool {
+				verifyPool = capPool
+			}
+		}
+		toHydrate := make([]domain.Ad, verifyPool)
+		for i := 0; i < verifyPool; i++ {
+			toHydrate[i] = matched[i].ad
+		}
+		if req.OnProgress != nil {
+			req.OnProgress(fmt.Sprintf("verifying details for %d top deal candidates...", len(toHydrate)))
+		}
+		postDetails := HydrateDetails(ctx, gateway, toHydrate, req.Concurrency, nil, nil)
+		verified := make([]benchResult, 0, len(matched))
+		for i := 0; i < verifyPool; i++ {
+			r := matched[i]
+			d := postDetails[r.ad.ID]
+			if isEmptyStubDetail(d) {
+				verified = append(verified, r)
+				continue
+			}
+			fres := domain.ApplyFilters([]domain.Ad{r.ad}, map[int]*domain.ListingDetail{r.ad.ID: d}, baseFilters)
+			if len(fres.Ads) == 0 {
+				continue
+			}
+			r.ad = fres.Ads[0]
+			r.deal.SearchItem = domain.NewSearchItem(r.ad, d)
+			verified = append(verified, r)
+		}
+		matched = verified
+	}
+
+	deals := make([]domain.DealItem, len(matched))
+	for i, m := range matched {
+		deals[i] = *m.deal
+	}
+	if len(buckets) > 0 {
+		return domain.SelectBucketDeals(deals, buckets, req.PerBucket), nil
+	}
 	if req.Limit > 0 && len(deals) > req.Limit {
 		deals = deals[:req.Limit]
 	}
 	return deals, nil
+}
+
+func isScopedDealsRequest(req DealsRequest, serverAttrs []domain.AttributeFilter) bool {
+	return len(req.CityIDs) > 0 || len(req.CantonIDs) > 0 ||
+		strings.TrimSpace(req.Keyword) != "" ||
+		req.PriceFrom != nil || req.PriceTo != nil ||
+		len(req.BrandIDs) > 0 || len(req.ModelIDs) > 0 ||
+		len(serverAttrs) > 0 || req.Fuel != "" ||
+		req.MinYear != nil || req.MaxYear != nil
+}
+
+func isEmptyStubDetail(d *domain.ListingDetail) bool {
+	return d == nil || (d.Status == "" && !d.Available && d.DescriptionText() == "" && len(d.Attributes) == 0)
+}
+
+func loadBrandNames(ctx context.Context, gateway port.OlxGateway, categoryID int) map[int]string {
+	brands, _, err := gateway.Brands(ctx, categoryID)
+	if err != nil {
+		return nil
+	}
+	out := make(map[int]string, len(brands))
+	for _, b := range brands {
+		out[b.ID] = b.Name
+	}
+	return out
 }
 
 func interleaveCandidates(groups [][]domain.Ad, maxCandidates int) []domain.Ad {
