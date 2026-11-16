@@ -12,32 +12,80 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // searchArgs are the inputs of the search_listings tool. Zero means unset.
 type searchArgs struct {
-	Keyword     string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'"`
-	CategoryID  int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories"`
-	BrandID     int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
-	ModelID     int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
-	PriceFrom   int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
-	PriceTo     int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
-	CantonID    int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
-	CityID      int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
-	Attributes  string   `json:"attributes,omitempty" jsonschema:"validated attribute filters, semicolon-separated CODE:VALUE, e.g. 'gorivo:benzin;godiste:2008-2013' (requires category_id)"`
-	Attrs       []string `json:"attrs,omitempty" jsonschema:"validated attribute filters as separate CODE:VALUE strings"`
-	State       string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
-	ListingType string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
-	SortBy      string   `json:"sort_by,omitempty" jsonschema:"sort field: 'price', 'created_at', 'renewed_at', 'year' or 'km' (default: OLX relevance)"`
-	SortOrder   string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
-	PerPage     int      `json:"per_page,omitempty" jsonschema:"results per page (default 40, max 100)"`
-	Page        int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
+	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'"`
+	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories"`
+	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
+	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
+	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
+	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
+	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
+	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	Attributes        string   `json:"attributes,omitempty" jsonschema:"validated attribute filters, semicolon-separated CODE:VALUE, e.g. 'gorivo:benzin;godiste:2008-2013' (requires category_id)"`
+	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters as separate CODE:VALUE strings"`
+	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
+	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
+	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'price', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: OLX relevance)"`
+	SortOrder         string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
+	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 40, max 100)"`
+	Page              int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
+	AvailableOnly     *bool    `json:"available_only,omitempty" jsonschema:"only available listings (default true; set false to include sold/reserved)"`
+	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru')"`
+	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
+	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
+	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
+	AllPages          bool     `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
+	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
+	Dedupe            *bool    `json:"dedupe,omitempty" jsonschema:"group duplicate ads around the best row (default true)"`
+	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"also collapse cross-seller/agency real-estate duplicates matching area and price"`
+}
 
-	AvailableOnly     *bool `json:"available_only,omitempty" jsonschema:"only available listings (default true; set false to include sold/reserved)"`
-	IncludeAttributes bool  `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
-	AllPages          bool  `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
-	MaxPages          int   `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
-	Dedupe            *bool `json:"dedupe,omitempty" jsonschema:"group duplicate ads around the best row (default true)"`
+type dealsArgs struct {
+	Keyword           string   `json:"keyword,omitempty" jsonschema:"optional search keyword"`
+	CategoryID        int      `json:"category_id,omitempty" jsonschema:"single category ID from list_categories"`
+	CategoryIDs       []int    `json:"category_ids,omitempty" jsonschema:"multiple category IDs from list_categories"`
+	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
+	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
+	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
+	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
+	SellerType        string   `json:"seller_type,omitempty" jsonschema:"'shop' or 'private'"`
+	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters CODE:VALUE or CODE>=NUM (requires single category)"`
+	IncludeSold       bool     `json:"include_sold,omitempty" jsonschema:"include sold/reserved listings"`
+	HasPrice          *bool    `json:"has_price,omitempty" jsonschema:"require explicit positive price (default true)"`
+	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
+	ExcludeNoise      *bool    `json:"exclude_noise,omitempty" jsonschema:"exclude wanted/reserved/broken noise (default true)"`
+	ExcludeTitle      []string `json:"exclude_title,omitempty" jsonschema:"exclude titles matching text or /regex/"`
+	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"collapse cross-seller real-estate agency duplicates"`
+	PerUnit           string   `json:"per_unit,omitempty" jsonschema:"benchmark metric: 'auto' (KM/m2 on real estate), 'price', or 'm2'"`
+	MinDiscount       float64  `json:"min_discount,omitempty" jsonschema:"minimum discount percentage below median (default 15)"`
+	MaxCandidates     int      `json:"max_candidates,omitempty" jsonschema:"maximum candidates to inspect (default 12)"`
+	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"result pages per category to scan (0=auto)"`
+	Limit             int      `json:"limit,omitempty" jsonschema:"maximum deals to return (default 10)"`
+}
+
+type similarArgs struct {
+	IDOrURL       string  `json:"id_or_url,omitempty" jsonschema:"reference listing ID or OLX.ba URL"`
+	Query         string  `json:"query,omitempty" jsonschema:"free-text query when not referencing an existing listing ID"`
+	CategoryID    int     `json:"category_id,omitempty" jsonschema:"category ID when using query"`
+	BrandID       int     `json:"brand_id,omitempty" jsonschema:"brand ID"`
+	CantonID      int     `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
+	CityID        int     `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	PriceMargin   float64 `json:"price_margin,omitempty" jsonschema:"relative +/- price window around reference (default 0.25)"`
+	PriceFrom     int     `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
+	PriceTo       int     `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
+	SameBrand     bool    `json:"same_brand,omitempty" jsonschema:"restrict to same brand as reference"`
+	SameState     bool    `json:"same_state,omitempty" jsonschema:"restrict to same condition state as reference"`
+	ExcludeNoise  bool    `json:"exclude_noise,omitempty" jsonschema:"exclude broken/wanted/reserved noise"`
+	Dedupe        *bool   `json:"dedupe,omitempty" jsonschema:"collapse duplicate ads (default true)"`
+	IncludeSold   bool    `json:"include_sold,omitempty" jsonschema:"include sold/reserved listings"`
+	MaxCandidates int     `json:"max_candidates,omitempty" jsonschema:"max top candidates to hydrate (default 20)"`
+	MaxPages      int     `json:"max_pages,omitempty" jsonschema:"max pages per query (default 2)"`
+	Limit         int     `json:"limit,omitempty" jsonschema:"maximum comparable listings to return (default 15)"`
 }
 
 func (a searchArgs) toQuery() domain.SearchQuery {
@@ -103,11 +151,13 @@ type brandsOutput struct {
 // sorting, dedupe, paging) and returns the same schema-v1 document.
 func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (domain.SearchDocument, error) {
 	q := in.toQuery()
-	switch q.SortBy {
+	switch strings.ToLower(strings.TrimSpace(q.SortBy)) {
 	case "created":
 		q.SortBy = domain.SortByCreatedAt
 	case "renewed":
 		q.SortBy = domain.SortByRenewedAt
+	case "pm2", "price-per-m2":
+		q.SortBy = domain.SortByPricePerM2
 	}
 	reports := []domain.FilterReport{}
 	if q.Keyword != "" {
@@ -168,15 +218,21 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		}
 	}
 
-	if q.SortBy != "" {
-		switch q.SortBy {
-		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM:
+	sortField := q.SortBy
+	sortOrder := q.SortOrder
+	if sortField != "" {
+		switch sortField {
+		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByPricePerM2:
 		default:
-			return domain.SearchDocument{}, fmt.Errorf("unsupported sort_by %q (use price, created_at, renewed_at, year or km)", q.SortBy)
+			return domain.SearchDocument{}, fmt.Errorf("unsupported sort_by %q (use price, created_at, renewed_at, year, km or price_per_m2)", sortField)
 		}
 	}
-	if q.SortOrder != "" && q.SortOrder != domain.SortOrderAsc && q.SortOrder != domain.SortOrderDesc {
+	if sortOrder != "" && sortOrder != domain.SortOrderAsc && sortOrder != domain.SortOrderDesc {
 		return domain.SearchDocument{}, fmt.Errorf("sort_order must be asc or desc")
+	}
+	if sortField == domain.SortByPricePerM2 {
+		q.SortBy = ""
+		q.SortOrder = ""
 	}
 
 	availableOnly := true
@@ -236,22 +292,40 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	categoryID := 0
 	if q.CategoryID != nil {
 		categoryID = *q.CategoryID
+		for i := range ads {
+			if ads[i].CategoryID == 0 {
+				ads[i].CategoryID = categoryID
+			}
+		}
 	}
 	enrichSearchResults(ctx, gateway, ads, categoryID)
 
-	ads = domain.ApplyFilters(ads, nil, domain.ListingFilters{Availability: availability}).Ads
+	filters := domain.ListingFilters{
+		Availability: availability,
+		HasPrice:     in.HasPrice,
+		StrictCity:   in.StrictCity,
+		ExcludeNoise: in.ExcludeNoise,
+	}
+	if in.StrictCity && q.CityID != nil {
+		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, []int{*q.CityID}, nil)
+	}
+	ads = domain.ApplyFilters(ads, nil, filters).Ads
 
-	if q.SortBy != "" {
-		order := q.SortOrder
+	if sortField != "" {
+		order := sortOrder
 		if order == "" {
 			order = domain.SortOrderAsc
-			if q.SortBy == domain.SortByCreatedAt || q.SortBy == domain.SortByRenewedAt {
+			if sortField == domain.SortByCreatedAt || sortField == domain.SortByRenewedAt {
 				order = domain.SortOrderDesc
 			}
 		}
-		domain.SortAds(ads, q.SortBy, order)
+		domain.SortAds(ads, sortField, order)
+		src := domain.FilterSort
+		if sortField == domain.SortByPricePerM2 {
+			src = domain.FilterClient
+		}
 		reports = append(reports, domain.FilterReport{
-			Name: "sort", Value: q.SortBy + " " + order, Kind: "sort", Source: domain.FilterSort, Applied: true,
+			Name: "sort", Value: sortField + " " + order, Kind: "sort", Source: src, Applied: true,
 		})
 	}
 
@@ -259,8 +333,10 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	if in.Dedupe != nil {
 		dedupe = *in.Dedupe
 	}
-	if dedupe {
-		res := domain.Dedupe(ads, false)
+	if dedupe || in.DedupeCrossSeller {
+		res := domain.DedupeWithOptions(ads, false, domain.DedupeOptions{
+			CrossSeller: in.DedupeCrossSeller,
+		})
 		ads = res.Ads
 		reports = append(reports, domain.FilterReport{
 			Name: "dedupe", Value: fmt.Sprintf("%d groups", res.Groups), Kind: "dedupe",
@@ -278,6 +354,134 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		Meta:          stats,
 		Filters:       reports,
 	}, nil
+}
+
+func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (domain.DealsDocument, error) {
+	catIDs := append([]int{}, in.CategoryIDs...)
+	if in.CategoryID != 0 {
+		found := false
+		for _, id := range catIDs {
+			if id == in.CategoryID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			catIDs = append(catIDs, in.CategoryID)
+		}
+	}
+	var priceFrom, priceTo *int
+	if in.PriceFrom != 0 {
+		v := in.PriceFrom
+		priceFrom = &v
+	}
+	if in.PriceTo != 0 {
+		v := in.PriceTo
+		priceTo = &v
+	}
+	var cantons, cities []int
+	if in.CantonID != 0 {
+		cantons = []int{in.CantonID}
+	}
+	if in.CityID != 0 {
+		cities = []int{in.CityID}
+	}
+	hasPrice := true
+	if in.HasPrice != nil {
+		hasPrice = *in.HasPrice
+	}
+	excludeNoise := true
+	if in.ExcludeNoise != nil {
+		excludeNoise = *in.ExcludeNoise
+	}
+	minDiscount := in.MinDiscount
+	if minDiscount == 0 {
+		minDiscount = 15
+	}
+	maxCandidates := in.MaxCandidates
+	if maxCandidates == 0 {
+		maxCandidates = 12
+	}
+	limit := in.Limit
+	if limit == 0 {
+		limit = 10
+	}
+
+	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
+		Keyword:           in.Keyword,
+		CategoryIDs:       catIDs,
+		PriceFrom:         priceFrom,
+		PriceTo:           priceTo,
+		CantonIDs:         cantons,
+		CityIDs:           cities,
+		State:             in.State,
+		SellerType:        in.SellerType,
+		AttrSpecs:         in.Attrs,
+		MinDiscount:       minDiscount,
+		MaxCandidates:     maxCandidates,
+		MaxPages:          in.MaxPages,
+		Limit:             limit,
+		IncludeSold:       in.IncludeSold,
+		HasPrice:          hasPrice,
+		StrictCity:        in.StrictCity,
+		ExcludeNoise:      excludeNoise,
+		ExcludeTitle:      in.ExcludeTitle,
+		DedupeCrossSeller: in.DedupeCrossSeller,
+		PerUnit:           in.PerUnit,
+	})
+	if err != nil {
+		return domain.DealsDocument{}, err
+	}
+	return domain.DealsDocument{
+		SchemaVersion: domain.SchemaVersion,
+		Items:         deals,
+	}, nil
+}
+
+func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs) (service.SimilarDocument, error) {
+	var priceFrom, priceTo *int
+	if in.PriceFrom != 0 {
+		v := in.PriceFrom
+		priceFrom = &v
+	}
+	if in.PriceTo != 0 {
+		v := in.PriceTo
+		priceTo = &v
+	}
+	var cantons, cities []int
+	if in.CantonID != 0 {
+		cantons = []int{in.CantonID}
+	}
+	if in.CityID != 0 {
+		cities = []int{in.CityID}
+	}
+	dedupe := true
+	if in.Dedupe != nil {
+		dedupe = *in.Dedupe
+	}
+	limit := in.Limit
+	if limit == 0 {
+		limit = 15
+	}
+	return service.FindSimilar(ctx, gateway, service.SimilarRequest{
+		IDOrURL:       in.IDOrURL,
+		Query:         in.Query,
+		CategoryID:    in.CategoryID,
+		BrandID:       in.BrandID,
+		CantonIDs:     cantons,
+		CityIDs:       cities,
+		PriceMargin:   in.PriceMargin,
+		PriceFrom:     priceFrom,
+		PriceTo:       priceTo,
+		SameBrand:     in.SameBrand,
+		SameState:     in.SameState,
+		ExcludeNoise:  in.ExcludeNoise,
+		Dedupe:        dedupe,
+		IncludeSold:   in.IncludeSold,
+		MaxCandidates: in.MaxCandidates,
+		MaxPages:      in.MaxPages,
+		Limit:         limit,
+	})
 }
 
 // NewServer builds an MCP server exposing the gateway as tools.
@@ -397,6 +601,31 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 			return nil, nil, err
 		}
 		return nil, models, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name: "find_deals",
+		Description: "Find listings priced significantly below the OLX market median. " +
+			"For real-estate categories (auto or per_unit='m2'), benchmarks KM/m2 grouped by category and condition (stanje).",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in dealsArgs) (*mcpsdk.CallToolResult, domain.DealsDocument, error) {
+		doc, err := runMCPDeals(ctx, gateway, in)
+		if err != nil {
+			return nil, domain.DealsDocument{}, err
+		}
+		return nil, doc, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "find_similar",
+		Description: "Find comparable listings matching a reference listing ID/URL or query description, with similarity scores and price stats.",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in similarArgs) (*mcpsdk.CallToolResult, service.SimilarDocument, error) {
+		doc, err := runMCPSimilar(ctx, gateway, in)
+		if err != nil {
+			return nil, service.SimilarDocument{}, err
+		}
+		return nil, doc, nil
 	})
 
 	return server

@@ -45,6 +45,10 @@ pik search -c 18 --canton 3 --dedupe=off --show-duplicates
 # Explain exactly what was sent and which filters ran server/client.
 pik search -c 18 --canton 3 --price-to 9780 --explain
 
+# Real estate: unit pricing (KM/m²), strict city check, explicit price only, cross-seller dedupe.
+pik search -c 23 --city Tuzla --has-price --strict-city --exclude-noise --dedupe-cross-seller --sort-by price_per_m2 --fields id,price,area_m2,price_per_m2,title
+pik deals -c 23 --city Tuzla --strict-city --attr kvadrata>=55 --per-unit m2 --min-discount 20
+
 # Saved searches: new, price-changed and removed listings.
 pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin"
 pik watch run tuzla-cars --json
@@ -58,7 +62,11 @@ codes and values are validated: an unknown code or value exits non-zero and
 lists the accepted options instead of being ignored. Derived filters include
 `--min-year/--max-year`, `--min-km/--max-km`, `--min-power/--max-power`,
 `--fuel`, `--transmission`, `--seller-type`, `--min-photos`,
-`--desc-contains/--desc-excludes`, `--exclude-title` and `--require`.
+`--desc-contains/--desc-excludes`, `--exclude-title`, `--require`, `--has-price`,
+`--strict-city`, and `--dedupe-cross-seller`. Real-estate searches treat active
+listings where OLX sets `available: false` and `status: "active"` as active, and
+derive `area_m2` and `price_per_m2` for filtering, sorting (`--sort-by price_per_m2`),
+and `pik deals --per-unit m2` benchmarking.
 
 HTTP access is paced (2 req/s, concurrency 2, hard cap 4), retries 429 with
 backoff and `Retry-After`, and caches responses for 15 minutes. Use
@@ -109,12 +117,16 @@ pik mcp
 ```
 
 Tools: `list_categories`, `list_locations`, `list_cities`, `list_brands`,
-`list_models`, `search_listings`, `get_listing`, `list_attributes`.
+`list_models`, `search_listings`, `find_deals`, `find_similar`, `get_listing`,
+`list_attributes`.
 `search_listings` returns the same schema-v1 `SearchDocument` as
-`pik search --json`, with `available_only` (default true), validated
-`attributes` in `CODE:VALUE` form (`gorivo:benzin;godiste:2008-2013`),
-bounded `all_pages`, `dedupe` and year/km sorting. `get_listing` returns the
-`show --json` detail document; `list_attributes` returns filter descriptors.
+`pik search --json`, with `available_only` (default true), `has_price`,
+`strict_city`, `exclude_noise`, `dedupe_cross_seller`, validated `attributes` in
+`CODE:VALUE` form (`gorivo:benzin;godiste:2008-2013`), bounded `all_pages`,
+`dedupe` and year/km/`price_per_m2` sorting. `find_deals` benchmarks listings
+against market medians (KM/m² on real estate), `find_similar` locates comparable
+listings, `get_listing` returns the `show --json` detail document, and
+`list_attributes` returns filter descriptors.
 
 Serve streamable HTTP, e.g. for remote web clients:
 

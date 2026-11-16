@@ -1,10 +1,19 @@
 package domain
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 )
+
+// DedupeOptions configures optional duplicate matching rules.
+type DedupeOptions struct {
+	// CrossSeller also groups listings from different sellers (e.g. multiple
+	// real-estate agencies) in the same category and city with matching area
+	// and price within 3%.
+	CrossSeller bool
+}
 
 // DedupeResult is the outcome of duplicate grouping.
 type DedupeResult struct {
@@ -23,6 +32,12 @@ type DedupeResult struct {
 //   - same seller and title similarity >= 0.8;
 //   - shared image URL and title similarity >= 0.5.
 func Dedupe(ads []Ad, showAll bool) DedupeResult {
+	return DedupeWithOptions(ads, showAll, DedupeOptions{})
+}
+
+// DedupeWithOptions groups duplicate ads using the standard heuristics plus
+// any enabled DedupeOptions.
+func DedupeWithOptions(ads []Ad, showAll bool, opts DedupeOptions) DedupeResult {
 	canonical := make(map[int]int) // ad index -> canonical index
 	groups := 0
 	for i := 0; i < len(ads); i++ {
@@ -36,7 +51,7 @@ func Dedupe(ads []Ad, showAll bool) DedupeResult {
 			if _, done := canonical[j]; done {
 				continue
 			}
-			if !sameVehicle(ads[i], ads[j]) {
+			if !sameListing(ads[i], ads[j], opts) {
 				continue
 			}
 			group = append(group, j)
@@ -83,6 +98,41 @@ func betterCanonical(a, b Ad) bool {
 		return len(a.Images) > len(b.Images)
 	}
 	return len(a.Title) > len(b.Title)
+}
+
+func sameListing(a, b Ad, opts DedupeOptions) bool {
+	if sameVehicle(a, b) {
+		return true
+	}
+	if opts.CrossSeller && sameRealEstateCrossSeller(a, b) {
+		return true
+	}
+	return false
+}
+
+func sameRealEstateCrossSeller(a, b Ad) bool {
+	if a.CategoryID == 0 || a.CategoryID != b.CategoryID {
+		return false
+	}
+	if !IsRealEstateCategory(a.CategoryID) {
+		return false
+	}
+	if a.CityID == 0 || a.CityID != b.CityID {
+		return false
+	}
+	areaA, _ := ExtractAreaM2(a, nil)
+	areaB, _ := ExtractAreaM2(b, nil)
+	if areaA == nil || areaB == nil || *areaA <= 0 || *areaB <= 0 {
+		return false
+	}
+	if math.Abs(*areaA-*areaB) > 1.5 {
+		return false
+	}
+	if a.Price <= 0 || b.Price <= 0 {
+		return false
+	}
+	maxPrice := math.Max(a.Price, b.Price)
+	return math.Abs(a.Price-b.Price)/maxPrice <= 0.03
 }
 
 func sameVehicle(a, b Ad) bool {

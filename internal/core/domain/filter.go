@@ -30,10 +30,14 @@ type ListingFilters struct {
 
 	SellerType     string
 	MinPhotos      int
+	HasPrice       bool
 	HasDescription bool
 	OnlyDiscounted bool
 	MinDiscount    float64
 	ExcludeNoise   bool
+	StrictCity     bool
+	TargetCities   []string
+	OtherCities    []string
 	DescContains   []string
 	DescExcludes   []string
 	TitleContains  []string
@@ -77,18 +81,48 @@ func ApplyFilters(ads []Ad, details map[int]*ListingDetail, f ListingFilters) Fi
 	return FilterResult{Ads: out, Removed: len(ads) - len(out), Verified: verified}
 }
 
+// ApplyPreDetailFilters runs card-level filters before detail hydration so
+// listings excluded by price, availability, title, or noise never trigger
+// redundant detail requests.
+func ApplyPreDetailFilters(ads []Ad, f ListingFilters) FilterResult {
+	// Clear detail-only fields on a copy so keepAd only evaluates card checks.
+	pre := f
+	pre.HasDescription = false
+	pre.DescContains = nil
+	pre.DescExcludes = nil
+	pre.Require = nil
+	pre.Delivery = false
+	pre.UpdatedSince = nil
+	pre.AttrChecks = nil
+	return ApplyFilters(ads, nil, pre)
+}
+
 func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool) bool {
 	switch f.Availability {
 	case AvailabilityAvailable:
-		if ad.AvailabilityKnown() && !ad.Available {
+		if IsInactiveStatus(ad.Status) {
+			return false
+		}
+		if !IsRealEstateCategory(ad.CategoryID) && ad.AvailabilityKnown() && !ad.Available {
 			return false
 		}
 		verified["available"] = true
 	case AvailabilitySold:
-		if !ad.AvailabilityKnown() || ad.Available {
+		if IsRealEstateCategory(ad.CategoryID) {
+			if !IsInactiveStatus(ad.Status) && !(ad.Status == "" && ad.AvailabilityKnown() && !ad.Available) {
+				return false
+			}
+		} else if !IsInactiveStatus(ad.Status) && (!ad.AvailabilityKnown() || ad.Available) {
 			return false
 		}
 		verified["available"] = true
+	}
+
+	if f.HasPrice {
+		verified["has_price"] = true
+		if ad.Price <= 0 {
+			return false
+		}
 	}
 
 	if f.Fuel != "" && ad.Fuel != "" {
@@ -167,6 +201,12 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	if f.ExcludeNoise {
 		verified["exclude_noise"] = true
 		if IsNoiseTitle(ad.Title) {
+			return false
+		}
+	}
+	if f.StrictCity {
+		verified["strict_city"] = true
+		if MatchesWrongCity(*ad, d, f.TargetCities, f.OtherCities) {
 			return false
 		}
 	}
@@ -346,6 +386,13 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	if len(d.Images) > 0 {
 		ad.Images = d.Images
 	}
+	if area, mismatch := ExtractAreaM2(*ad, d); area != nil {
+		ad.AreaM2 = area
+		ad.AreaMismatch = mismatch
+	}
+	if pm2 := PricePerM2(*ad, d); pm2 != nil {
+		ad.PricePerM2 = pm2
+	}
 }
 
 // SortAds sorts in place by the requested field. Unknown values sort last.
@@ -354,6 +401,13 @@ func SortAds(ads []Ad, field, order string) {
 	switch field {
 	case SortByPrice:
 		less = func(a, b Ad) bool { return a.Price < b.Price }
+	case SortByPricePerM2, "pm2":
+		less = func(a, b Ad) bool {
+			if a.PricePerM2 == nil || b.PricePerM2 == nil {
+				return a.PricePerM2 != nil && b.PricePerM2 == nil
+			}
+			return *a.PricePerM2 < *b.PricePerM2
+		}
 	case SortByYear:
 		less = func(a, b Ad) bool {
 			if a.Year == nil || b.Year == nil {
@@ -441,6 +495,8 @@ var noiseTitleTerms = []string{
 	"za dijelove", "u dijelove", "za djelove", "u djelove",
 	"neispravn", "pokvaren", "razbijen", "polomljen",
 	"ostecen", "ne radi", "crkao", "crko",
+	"kupujem", "trazim stan", "trazim kucu",
+	"rezervisano", "reserved", "prodato", "prodano",
 }
 
 // IsNoiseTitle reports whether a listing title matches common replica, broken,

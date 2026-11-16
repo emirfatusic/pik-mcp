@@ -11,6 +11,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // SimilarCmd finds and ranks listings most similar to a reference listing ID,
@@ -235,8 +236,7 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 	final := make([]scoredAd, 0, len(pre))
 	for _, p := range pre {
 		d := details[p.ad.ID]
-		// If hydrated, drop unavailable items unless --include-sold.
-		if d != nil && !c.IncludeSold && !d.Available {
+		if !service.KeepCandidateAfterHydrate(p.ad, d, c.IncludeSold) {
 			continue
 		}
 		sc := domain.ScoreSimilarity(src, p.ad, d)

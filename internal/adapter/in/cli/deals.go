@@ -5,17 +5,21 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"math"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"text/tabwriter"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
+
+// DealItem is one below-market deal with its benchmark statistics.
+type DealItem = domain.DealItem
+
+// DealsDocument is the schema-v1 JSON output of `pik deals --json`.
+type DealsDocument = domain.DealsDocument
 
 // DealsCmd finds listings priced significantly below the OLX market median for
 // comparable items across one or more categories.
@@ -23,39 +27,30 @@ type DealsCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	Keyword       string   `arg:"" optional:"" help:"Optional search keyword."`
-	Category      []string `name:"category" short:"c" help:"Category ID or name (repeatable/comma-separated)."`
-	PriceFrom     *int     `name:"price-from" help:"Minimum price in KM."`
-	PriceTo       *int     `name:"price-to" help:"Maximum price in KM."`
-	BudgetEUR     int      `name:"budget-eur" help:"Maximum budget in EUR (applied as KM)."`
-	Canton        []string `name:"canton" help:"Canton ID, name, 'all' (repeatable/comma-separated)."`
-	City          []string `name:"city" help:"City ID or name (repeatable/comma-separated)."`
-	State         *string  `name:"state" help:"Item condition (new or used)."`
-	SellerType    string   `name:"seller-type" help:"Shop or private seller."`
-	ExcludeNoise  bool     `name:"exclude-noise" default:"true" negatable:"" help:"Exclude likely replicas, broken, or parts-only listings (use --no-exclude-noise to disable)."`
-	MinDiscount   float64  `name:"min-discount" default:"15" help:"Minimum percentage below market median (0-99)."`
-	MaxCandidates int      `name:"max-candidates" default:"12" help:"Maximum candidate listings to benchmark against market prices."`
-	Limit         int      `name:"limit" default:"10" help:"Maximum deals to return."`
-	Currency      string   `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
-	NoLink        bool     `name:"no-link" help:"Omit the link column."`
-	URLOnly       bool     `name:"url" help:"Print only links."`
-}
-
-// DealItem is one below-market deal with its benchmark statistics.
-type DealItem struct {
-	domain.SearchItem
-	MarketMedian   float64 `json:"market_median"`
-	MarketMin      float64 `json:"market_min"`
-	MarketMax      float64 `json:"market_max"`
-	MarketSamples  int     `json:"market_samples"`
-	VsMarketPct    float64 `json:"vs_market_pct"`
-	BenchmarkQuery string  `json:"benchmark_query"`
-}
-
-// DealsDocument is the schema-v1 JSON output of `pik deals --json`.
-type DealsDocument struct {
-	SchemaVersion int        `json:"schema_version"`
-	Items         []DealItem `json:"items"`
+	Keyword           string   `arg:"" optional:"" help:"Optional search keyword."`
+	Category          []string `name:"category" short:"c" help:"Category ID or name (repeatable/comma-separated)."`
+	Attr              []string `name:"attr" sep:"none" help:"Validated attribute filter CODE:VALUE or CODE>=NUM (repeatable; single category only)."`
+	PriceFrom         *int     `name:"price-from" help:"Minimum price in KM."`
+	PriceTo           *int     `name:"price-to" help:"Maximum price in KM."`
+	BudgetEUR         int      `name:"budget-eur" help:"Maximum budget in EUR (applied as KM)."`
+	Canton            []string `name:"canton" help:"Canton ID, name, 'all' (repeatable/comma-separated)."`
+	City              []string `name:"city" help:"City ID or name (repeatable/comma-separated)."`
+	State             *string  `name:"state" help:"Item condition (new or used)."`
+	SellerType        string   `name:"seller-type" help:"Shop or private seller."`
+	IncludeSold       bool     `name:"include-sold" help:"Include sold/reserved listings."`
+	HasPrice          bool     `name:"has-price" default:"true" negatable:"" help:"Require an explicit positive price (excludes 'Po dogovoru')."`
+	StrictCity        bool     `name:"strict-city" help:"Exclude listings whose title or address names another city."`
+	ExcludeNoise      bool     `name:"exclude-noise" default:"true" negatable:"" help:"Exclude likely replicas, broken, wanted, or reserved listings (use --no-exclude-noise to disable)."`
+	ExcludeTitle      []string `name:"exclude-title" help:"Title must not match text or /regex/ (repeatable)."`
+	DedupeCrossSeller bool     `name:"dedupe-cross-seller" help:"Also collapse cross-seller/agency real-estate duplicates matching area and price."`
+	PerUnit           string   `name:"per-unit" default:"auto" enum:"auto,price,m2,kvadrata" help:"Benchmark metric: auto (KM/m2 for real estate), price, or m2."`
+	MinDiscount       float64  `name:"min-discount" default:"15" help:"Minimum percentage below market median (0-99)."`
+	MaxCandidates     int      `name:"max-candidates" default:"12" help:"Maximum candidate listings to inspect/benchmark."`
+	MaxPages          int      `name:"max-pages" default:"0" help:"Result pages per category to scan (0 = auto: 3 for real-estate unit pricing, 1 otherwise)."`
+	Limit             int      `name:"limit" default:"10" help:"Maximum deals to return."`
+	Currency          string   `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
+	NoLink            bool     `name:"no-link" help:"Omit the link column."`
+	URLOnly           bool     `name:"url" help:"Print only links."`
 }
 
 func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -113,147 +108,39 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		c.SellerType = s
 	}
 
-	var catPtrs []*int
-	if len(catIDs) == 0 {
-		catPtrs = []*int{nil}
-	} else {
-		for _, id := range catIDs {
-			v := id
-			catPtrs = append(catPtrs, &v)
-		}
-	}
-
-	seen := map[int]bool{}
-	var perCat [][]domain.Ad
-	for _, catPtr := range catPtrs {
-		q := domain.SearchQuery{
-			Keyword:    c.Keyword,
-			CategoryID: catPtr,
-			PriceFrom:  c.PriceFrom,
-			PriceTo:    priceTo,
-			CantonIDs:  cantons,
-			CityIDs:    cities,
-			State:      state,
-			PerPage:    domain.DefaultPerPage,
-			Page:       1,
-		}
-		sr, err := gateway.SearchAds(ctx, q)
-		if err != nil {
-			return err
-		}
-		var group []domain.Ad
-		for _, ad := range sr.Ads {
-			if seen[ad.ID] || ad.Price <= 0 {
-				continue
-			}
-			seen[ad.ID] = true
-			group = append(group, ad)
-		}
-		res.Enrich(group)
-		fres := domain.ApplyFilters(group, nil, domain.ListingFilters{
-			Availability: domain.AvailabilityAvailable,
-			SellerType:   c.SellerType,
-			ExcludeNoise: c.ExcludeNoise,
-		})
-		deduped := domain.Dedupe(fres.Ads, false).Ads
-		if len(deduped) > 0 {
-			perCat = append(perCat, deduped)
-		}
-	}
-
-	var candidates []domain.Ad
-	for idx := 0; len(candidates) < c.MaxCandidates; idx++ {
-		added := false
-		for _, group := range perCat {
-			if idx < len(group) {
-				candidates = append(candidates, group[idx])
-				added = true
-				if len(candidates) >= c.MaxCandidates {
-					break
-				}
-			}
-		}
-		if !added {
-			break
-		}
-	}
-
+	var onProgress func(string)
 	if !c.Quiet {
-		fmt.Fprintf(os.Stderr, "benchmarking %d candidates against market prices...\n", len(candidates))
-	}
-
-	type benchResult struct {
-		deal *DealItem
-	}
-	results := make([]benchResult, len(candidates))
-	var wg sync.WaitGroup
-	for i, ad := range candidates {
-		i, ad := i, ad
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			query := domain.ExtractDealBenchmarkQuery(ad.Title, ad.BrandName)
-			if query == "" {
-				return
-			}
-			var catPtr *int
-			if ad.CategoryID != 0 {
-				v := ad.CategoryID
-				catPtr = &v
-			}
-			sr, err := gateway.SearchAds(ctx, domain.SearchQuery{
-				Keyword:    query,
-				CategoryID: catPtr,
-				PerPage:    domain.DefaultPerPage,
-				Page:       1,
-			})
-			if err != nil {
-				return
-			}
-			marketFiltered := domain.ApplyFilters(sr.Ads, nil, domain.ListingFilters{
-				Availability: domain.AvailabilityAvailable,
-				ExcludeNoise: true,
-			}).Ads
-			var comparable []domain.Ad
-			for _, m := range marketFiltered {
-				if m.Price > 0 && m.Price >= ad.Price*0.35 {
-					comparable = append(comparable, m)
-				}
-			}
-			ps := domain.ComputePriceStats(comparable)
-			if ps == nil || ps.Count < 3 || ps.Median <= 0 {
-				return
-			}
-			pct := (ps.Median - ad.Price) / ps.Median * 100
-			if pct < c.MinDiscount {
-				return
-			}
-			results[i] = benchResult{
-				deal: &DealItem{
-					SearchItem:     domain.NewSearchItem(ad, nil),
-					MarketMedian:   ps.Median,
-					MarketMin:      ps.Min,
-					MarketMax:      ps.Max,
-					MarketSamples:  ps.Count,
-					VsMarketPct:    math.Round(pct*100) / 100,
-					BenchmarkQuery: query,
-				},
-			}
-		}()
-	}
-	wg.Wait()
-
-	var deals []DealItem
-	for _, r := range results {
-		if r.deal != nil {
-			deals = append(deals, *r.deal)
+		onProgress = func(msg string) {
+			fmt.Fprintln(os.Stderr, msg)
 		}
 	}
-	sort.SliceStable(deals, func(i, j int) bool {
-		return deals[i].VsMarketPct > deals[j].VsMarketPct
+
+	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
+		Keyword:           c.Keyword,
+		CategoryIDs:       catIDs,
+		PriceFrom:         c.PriceFrom,
+		PriceTo:           priceTo,
+		CantonIDs:         cantons,
+		CityIDs:           cities,
+		State:             state,
+		SellerType:        c.SellerType,
+		AttrSpecs:         c.Attr,
+		MinDiscount:       c.MinDiscount,
+		MaxCandidates:     c.MaxCandidates,
+		MaxPages:          c.MaxPages,
+		Limit:             c.Limit,
+		IncludeSold:       c.IncludeSold,
+		HasPrice:          c.HasPrice,
+		StrictCity:        c.StrictCity,
+		ExcludeNoise:      c.ExcludeNoise,
+		ExcludeTitle:      c.ExcludeTitle,
+		DedupeCrossSeller: c.DedupeCrossSeller,
+		PerUnit:           c.PerUnit,
+		Concurrency:       c.HTTPFlags.Concurrency,
+		OnProgress:        onProgress,
 	})
-	if c.Limit > 0 && len(deals) > c.Limit {
-		deals = deals[:c.Limit]
+	if err != nil {
+		return err
 	}
 
 	return c.render(out, deals)
@@ -310,23 +197,28 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 		if target.format == "tsv" {
 			w.Comma = '\t'
 		}
-		_ = w.Write([]string{"id", "price", "market_median", "vs_market_pct", "samples", "category", "city", "title", "url"})
+		_ = w.Write([]string{"id", "price", "area_m2", "price_per_m2", "market_median", "benchmark_unit", "vs_market_pct", "samples", "category", "city", "title", "url"})
 		for _, d := range deals {
-			cat := ""
-			if d.Category != nil {
-				cat = d.Category.Name
-				if cat == "" && d.Category.ID != 0 {
-					cat = strconv.Itoa(d.Category.ID)
-				}
-			}
+			cat := dealCategoryLabel(d)
 			city := ""
 			if d.City != nil {
 				city = d.City.Name
 			}
+			area := ""
+			if d.AreaM2 != nil {
+				area = trimFloat(*d.AreaM2)
+			}
+			pm2 := ""
+			if d.PricePerM2 != nil {
+				pm2 = fmt.Sprintf("%.2f", *d.PricePerM2)
+			}
 			_ = w.Write([]string{
 				strconv.Itoa(d.ID),
 				fmt.Sprintf("%.2f", d.Price.Amount),
+				area,
+				pm2,
 				fmt.Sprintf("%.2f", d.MarketMedian),
+				d.BenchmarkUnit,
 				fmt.Sprintf("%.1f", d.VsMarketPct),
 				strconv.Itoa(d.MarketSamples),
 				cat,
@@ -349,13 +241,7 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 			fmt.Fprintln(tw, "ID\tPRICE\tMEDIAN\tVS MKT\tSAMPLES\tCATEGORY\tCITY\tTITLE\tURL")
 		}
 		for _, d := range deals {
-			cat := ""
-			if d.Category != nil {
-				cat = d.Category.Name
-				if cat == "" && d.Category.ID != 0 {
-					cat = strconv.Itoa(d.Category.ID)
-				}
-			}
+			cat := dealCategoryLabel(d)
 			city := ""
 			if d.City != nil {
 				city = d.City.Name
@@ -364,10 +250,26 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 			if !c.Wide && !c.NoTrunc && len(title) > 45 {
 				title = title[:42] + "..."
 			}
+			priceStr := domain.FormatMoney(d.Price.Amount, c.Currency)
+			medianStr := domain.FormatMoney(d.MarketMedian, c.Currency)
+			if d.BenchmarkUnit == "KM/m2" {
+				if d.PricePerM2 != nil {
+					pm2 := *d.PricePerM2
+					if c.Currency == domain.CurrencyEUR {
+						pm2 = domain.KMToEUR(pm2)
+					}
+					priceStr = fmt.Sprintf("%s (%s/m2)", priceStr, domain.FormatMoney(pm2, c.Currency))
+				}
+				med := d.MarketMedian
+				if c.Currency == domain.CurrencyEUR {
+					med = domain.KMToEUR(med)
+				}
+				medianStr = domain.FormatMoney(med, c.Currency) + "/m2"
+			}
 			row := fmt.Sprintf("%d\t%s\t%s\t-%.0f%%\t%d\t%s\t%s\t%s",
 				d.ID,
-				domain.FormatMoney(d.Price.Amount, c.Currency),
-				domain.FormatMoney(d.MarketMedian, c.Currency),
+				priceStr,
+				medianStr,
 				d.VsMarketPct,
 				d.MarketSamples,
 				cat,
@@ -381,4 +283,16 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 		}
 		return tw.Flush()
 	}
+}
+
+func dealCategoryLabel(d DealItem) string {
+	if d.Category != nil {
+		if d.Category.Name != "" {
+			return d.Category.Name
+		}
+		if d.Category.ID != 0 {
+			return strconv.Itoa(d.Category.ID)
+		}
+	}
+	return ""
 }

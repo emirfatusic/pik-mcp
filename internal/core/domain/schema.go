@@ -62,6 +62,8 @@ type SearchItem struct {
 	CustomsCleared  *bool      `json:"customs_cleared"`
 	City            *CityInfo  `json:"city"`
 	DistanceKM      *float64   `json:"distance_km"`
+	AreaM2          *float64   `json:"area_m2,omitempty"`
+	PricePerM2      *float64   `json:"price_per_m2,omitempty"`
 	Available       bool       `json:"available"`
 	Status          string     `json:"status"`
 	ListingType     string     `json:"listing_type"`
@@ -266,6 +268,12 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		}
 	}
 	item.DistanceKM = a.DistanceKM
+	if area, _ := ExtractAreaM2(a, d); area != nil {
+		item.AreaM2 = area
+	}
+	if pm2 := PricePerM2(a, d); pm2 != nil {
+		item.PricePerM2 = pm2
+	}
 	item.Seller = SellerInfo{Type: a.SellerType(), Username: a.SellerUsername, ID: a.UserID}
 
 	if d != nil {
@@ -316,6 +324,10 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			}
 		}
 		item.Price = PriceFromDetail(*d)
+		if item.Price.Amount > 0 && item.AreaM2 != nil && *item.AreaM2 > 0 {
+			v := round2(item.Price.Amount / *item.AreaM2)
+			item.PricePerM2 = &v
+		}
 		item.Available = d.Available
 		item.Status = d.Status
 		if d.ListingType != "" {

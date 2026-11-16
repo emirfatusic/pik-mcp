@@ -101,6 +101,8 @@ var fieldAliases = map[string]string{
 	"engine_cc": "engine_cc", "power_kw": "power_kw",
 	"score": "similarity_score",
 	"desc":  "description", "snippet": "description",
+	"area": "area_m2", "kvadrata": "area_m2", "m2": "area_m2",
+	"pm2": "price_per_m2", "price_m2": "price_per_m2", "km_m2": "price_per_m2",
 }
 
 func fieldsNeedDetails(fields []string) bool {
@@ -500,6 +502,20 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 		return domain.FormatMoney(item.Price.Amount, opts.Currency)
 	case "price_eur":
 		return domain.FormatMoney(item.Price.Amount, domain.CurrencyEUR)
+	case "area_m2":
+		if item.AreaM2 == nil {
+			return "?"
+		}
+		return trimFloat(*item.AreaM2) + " m2"
+	case "price_per_m2":
+		if item.PricePerM2 == nil {
+			return "?"
+		}
+		amt := *item.PricePerM2
+		if opts.Currency == domain.CurrencyEUR {
+			amt = domain.KMToEUR(amt)
+		}
+		return domain.FormatMoney(amt, opts.Currency) + "/m2"
 	case "city":
 		if item.City == nil {
 			return "?"
@@ -705,6 +721,20 @@ func csvField(item domain.SearchItem, field string, opts renderOptions) string {
 			return ""
 		}
 		return trimFloat(*item.DistanceKM)
+	case "area_m2":
+		if item.AreaM2 == nil {
+			return ""
+		}
+		return trimFloat(*item.AreaM2)
+	case "price_per_m2":
+		if item.PricePerM2 == nil {
+			return ""
+		}
+		amt := *item.PricePerM2
+		if opts.Currency == domain.CurrencyEUR {
+			amt = domain.KMToEUR(amt)
+		}
+		return strconv.FormatFloat(amt, 'f', 2, 64)
 	case "available":
 		return strconv.FormatBool(item.Available)
 	case "registered_until":

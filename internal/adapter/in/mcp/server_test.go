@@ -135,3 +135,106 @@ func TestRunMCPSearchAllPagesDedupe(t *testing.T) {
 		t.Errorf("items = %+v", doc.Items)
 	}
 }
+
+type realEstateStubGateway struct {
+	stubGateway
+	details map[int]domain.ListingDetail
+}
+
+func (g *realEstateStubGateway) Locations(context.Context) ([]domain.Country, error) {
+	return []domain.Country{{ID: 1, Cantons: []domain.Canton{{ID: 3, Name: "Tuzla"}}}}, nil
+}
+
+func (g *realEstateStubGateway) Cities(context.Context, int) ([]domain.City, error) {
+	return []domain.City{
+		{ID: 120, Name: "Tuzla", CantonID: 3},
+		{ID: 121, Name: "Lukavac", CantonID: 3},
+	}, nil
+}
+
+func (g *realEstateStubGateway) Listing(_ context.Context, id int) (domain.ListingDetail, error) {
+	if d, ok := g.details[id]; ok {
+		return d, nil
+	}
+	return g.stubGateway.Listing(context.Background(), id)
+}
+
+func TestMCPRealEstateSearchDealsAndSimilar(t *testing.T) {
+	gw := &realEstateStubGateway{
+		stubGateway: stubGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 1, Title: "Stan Tuzla 80 m2", CategoryID: 23, CityID: 120, UserID: 10, Price: 160000, Available: false, Status: "active"},
+					{ID: 2, Title: "Agencija Tuzla 80m2", CategoryID: 23, CityID: 120, UserID: 99, Price: 162000, Available: false, Status: "active"},
+					{ID: 3, Title: "Stan Tuzla 60 m2", CategoryID: 23, CityID: 120, UserID: 11, Price: 180000, Available: false, Status: "active"},
+					{ID: 4, Title: "Stan Tuzla 50 m2", CategoryID: 23, CityID: 120, UserID: 12, Price: 160000, Available: false, Status: "active"},
+					{ID: 5, Title: "Stan Po dogovoru 50 m2", CategoryID: 23, CityID: 120, UserID: 13, Price: 0, Available: false, Status: "active"},
+					{ID: 6, Title: "Stan Lukavac 70 m2", CategoryID: 23, CityID: 120, UserID: 14, Price: 110000, Available: false, Status: "active"},
+					{ID: 7, Title: "Kupujem stan Tuzla 70 m2", CategoryID: 23, CityID: 120, UserID: 15, Price: 140000, Available: false, Status: "active"},
+					{ID: 8, Title: "Prodat stan Tuzla 70 m2", CategoryID: 23, CityID: 120, UserID: 16, Price: 110000, Available: false, Status: "sold"},
+				},
+				Meta: domain.SearchMeta{Total: 8, LastPage: 1, CurrentPage: 1, PerPage: 40},
+			},
+		},
+		details: map[int]domain.ListingDetail{
+			1: {ID: 1, Title: "Stan Tuzla 80 m2", CategoryID: 23, Available: false, Status: "active", Price: 160000, Attributes: []domain.Attribute{{Code: "kvadrata", Type: "number", Value: float64(80)}}},
+			3: {ID: 3, Title: "Stan Tuzla 60 m2", CategoryID: 23, Available: false, Status: "active", Price: 180000, Attributes: []domain.Attribute{{Code: "kvadrata", Type: "number", Value: float64(60)}}},
+			4: {ID: 4, Title: "Stan Tuzla 50 m2", CategoryID: 23, Available: false, Status: "active", Price: 160000, Attributes: []domain.Attribute{{Code: "kvadrata", Type: "number", Value: float64(50)}}},
+			8: {ID: 8, Title: "Prodat stan Tuzla 70 m2", CategoryID: 23, Available: false, Status: "sold", Price: 110000},
+		},
+	}
+
+	// Ensure MCP server registers all tools cleanly without schema cycle panics.
+	srv := NewServer(gw)
+	if srv == nil {
+		t.Fatal("NewServer returned nil")
+	}
+
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryID:        23,
+		CityID:            120,
+		HasPrice:          true,
+		StrictCity:        true,
+		ExcludeNoise:      true,
+		DedupeCrossSeller: true,
+		SortBy:            "price_per_m2",
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch: %v", err)
+	}
+	if len(doc.Items) != 3 || doc.Items[0].ID != 1 {
+		t.Fatalf("unexpected search items: %+v", doc.Items)
+	}
+
+	dealsDoc, err := runMCPDeals(context.Background(), gw, dealsArgs{
+		CategoryID:        23,
+		CityID:            120,
+		StrictCity:        true,
+		DedupeCrossSeller: true,
+		MinDiscount:       20,
+		MaxCandidates:     10,
+	})
+	if err != nil {
+		t.Fatalf("runMCPDeals: %v", err)
+	}
+	if len(dealsDoc.Items) != 1 || dealsDoc.Items[0].ID != 1 || dealsDoc.Items[0].BenchmarkUnit != "KM/m2" {
+		t.Fatalf("unexpected find_deals result: %+v", dealsDoc.Items)
+	}
+
+	simDoc, err := runMCPSimilar(context.Background(), gw, similarArgs{
+		IDOrURL:      "1",
+		ExcludeNoise: true,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSimilar: %v", err)
+	}
+	// Active real estate #2/#3/#4/#5 kept; sold #8 excluded; noise #7 excluded.
+	for _, it := range simDoc.Items {
+		if it.ID == 8 || it.ID == 7 {
+			t.Fatalf("unexpected sold/noise item %d in find_similar results", it.ID)
+		}
+	}
+	if len(simDoc.Items) == 0 {
+		t.Fatal("expected active real estate comparable listings in find_similar")
+	}
+}

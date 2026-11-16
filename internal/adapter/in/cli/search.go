@@ -6,12 +6,11 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // SearchCmd searches listings on OLX.ba. Filters accept IDs or human names
@@ -35,7 +34,7 @@ type SearchCmd struct {
 	Attr        []string `name:"attr" sep:"none" help:"Validated attribute filter CODE:VALUE or CODE>=NUM (repeatable; comma or | for OR), e.g. display-incha:14,14.1."`
 	State       *string  `name:"state" help:"Item condition."`
 	ListingType *string  `name:"listing-type" help:"Listing type."`
-	SortBy      *string  `name:"sort-by" help:"Sort field: year,km,price,created,renewed,distance,discount."`
+	SortBy      *string  `name:"sort-by" help:"Sort field: year,km,price,created,renewed,distance,discount,price_per_m2."`
 	SortOrder   *string  `name:"sort-order" help:"Sort direction."`
 	PerPage     int      `name:"per-page" help:"Results per page (default 40, max 100)."`
 	Page        int      `name:"page" short:"p" default:"1" help:"Result page."`
@@ -71,8 +70,11 @@ type SearchCmd struct {
 	NewerThan      string   `name:"newer-than" help:"Only ads created within this age, e.g. 7d."`
 	UpdatedSince   string   `name:"updated-since" help:"Only ads updated since YYYY-MM-DD (implies --details)."`
 
-	Dedupe         bool `name:"dedupe" default:"true" negatable:"" help:"Group duplicate ads (use --no-dedupe to disable)."`
-	ShowDuplicates bool `name:"show-duplicates" help:"Show every duplicate, marked with duplicate_of."`
+	Dedupe            bool `name:"dedupe" default:"true" negatable:"" help:"Group duplicate ads (use --no-dedupe to disable)."`
+	ShowDuplicates    bool `name:"show-duplicates" help:"Show every duplicate, marked with duplicate_of."`
+	DedupeCrossSeller bool `name:"dedupe-cross-seller" help:"Also collapse cross-seller/agency duplicates matching area and price."`
+	HasPrice          bool `name:"has-price" help:"Only listings with an explicit positive price (excludes 'Po dogovoru')."`
+	StrictCity        bool `name:"strict-city" help:"Exclude listings whose title or address names another city."`
 
 	Facets        string `name:"facets" help:"Aggregate counts, e.g. brand,fuel,year."`
 	Count         bool   `name:"count" help:"Print only the result count."`
@@ -133,6 +135,9 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	plan.q.CityIDs = cities
 	plan.q.BrandIDs = brands
 	plan.q.ModelIDs = models
+	if c.StrictCity && len(cities) > 0 {
+		plan.filters.TargetCities, plan.filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, cities, nil)
+	}
 	if len(cantons) > 0 {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "canton", Value: joinInts(cantons), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
@@ -200,17 +205,31 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 
 	res.Enrich(ads)
 	res.EnrichBrands(plan.q.CategoryID, ads)
+	if plan.q.CategoryID != nil {
+		for i := range ads {
+			if ads[i].CategoryID == 0 {
+				ads[i].CategoryID = *plan.q.CategoryID
+			}
+		}
+	}
 
+	preRemoved := 0
 	var details map[int]*domain.ListingDetail
 	if plan.needDetails {
+		// Apply cheap card-level filters (including --has-price and --strict-city
+		// on titles) before hydrating details so disqualified ads never trigger HTTP calls.
+		pre := domain.ApplyPreDetailFilters(ads, plan.filters)
+		ads = pre.Ads
+		preRemoved = pre.Removed
 		details = hydrate(ctx, gateway, ads, c.HTTPFlags.Verbose)
 	}
 
 	fres := domain.ApplyFilters(ads, details, plan.filters)
 	ads = fres.Ads
+	totalRemoved := preRemoved + fres.Removed
 	stats.Fetched = rawFetched
-	if rawFetched > 0 && fres.Removed > 0 && !c.Quiet {
-		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, fres.Removed)
+	if rawFetched > 0 && totalRemoved > 0 && !c.Quiet {
+		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, totalRemoved)
 	}
 
 	if c.SortBy != nil {
@@ -229,8 +248,10 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 
 	var dedupe domain.DedupeResult
-	if c.Dedupe {
-		dedupe = domain.Dedupe(ads, c.ShowDuplicates)
+	if c.Dedupe || c.DedupeCrossSeller {
+		dedupe = domain.DedupeWithOptions(ads, c.ShowDuplicates, domain.DedupeOptions{
+			CrossSeller: c.DedupeCrossSeller,
+		})
 		ads = dedupe.Ads
 		if dedupe.Groups > 0 {
 			plan.reports = append(plan.reports, domain.FilterReport{
@@ -408,14 +429,16 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 			normalised = domain.SortByCreatedAt
 		case "renewed":
 			normalised = domain.SortByRenewedAt
+		case "pm2", "price-per-m2":
+			normalised = domain.SortByPricePerM2
 		}
 		c.SortBy = &normalised
 	}
 	if c.SortBy != nil {
 		switch *c.SortBy {
-		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance, domain.SortByDiscount:
+		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance, domain.SortByDiscount, domain.SortByPricePerM2:
 		default:
-			return plan, fmt.Errorf("--sort-by must be price, created_at, renewed_at, year, km, distance or discount, got %q", *c.SortBy)
+			return plan, fmt.Errorf("--sort-by must be price, created_at, renewed_at, year, km, distance, discount or price_per_m2, got %q", *c.SortBy)
 		}
 	}
 	if c.SortOrder != nil {
@@ -455,7 +478,8 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "price_to", Value: fmt.Sprint(*c.PriceTo), Kind: "number", Source: domain.FilterServer, Applied: true})
 	}
 	if c.SortBy != nil {
-		if *c.SortBy != domain.SortByDiscount {
+		clientSort := *c.SortBy == domain.SortByDiscount || *c.SortBy == domain.SortByPricePerM2
+		if !clientSort {
 			plan.q.SortBy = *c.SortBy
 		}
 		order := ""
@@ -470,14 +494,14 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 			}
 		}
 		src := domain.FilterSort
-		if *c.SortBy == domain.SortByDiscount {
+		if clientSort {
 			src = domain.FilterClient
 		}
 		plan.reports = append(plan.reports, domain.FilterReport{
 			Name: "sort", Value: *c.SortBy + " " + order, Kind: "sort", Source: src, Applied: true,
 		})
 	}
-	if c.SortOrder != nil && (c.SortBy == nil || *c.SortBy != domain.SortByDiscount) {
+	if c.SortOrder != nil && (c.SortBy == nil || (*c.SortBy != domain.SortByDiscount && *c.SortBy != domain.SortByPricePerM2)) {
 		plan.q.SortOrder = *c.SortOrder
 	}
 
@@ -538,6 +562,8 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	plan.filters.OnlyDiscounted = c.OnlyDiscounted
 	plan.filters.MinDiscount = c.MinDiscount
 	plan.filters.ExcludeNoise = c.ExcludeNoise
+	plan.filters.HasPrice = c.HasPrice
+	plan.filters.StrictCity = c.StrictCity
 	if c.OnlyDiscounted {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "only_discounted", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
 	}
@@ -546,6 +572,12 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	}
 	if c.ExcludeNoise {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "exclude_noise", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	}
+	if c.HasPrice {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "has_price", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
+	}
+	if c.StrictCity {
+		plan.reports = append(plan.reports, domain.FilterReport{Name: "strict_city", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true})
 	}
 	for _, s := range c.DescContains {
 		if err := domain.ValidateTextPattern(s); err != nil {
@@ -1097,32 +1129,21 @@ func formatReports(reports []domain.FilterReport) string {
 // hydrate fetches details for every ad. Failures are per-item: the run
 // continues and the item simply has no detail section.
 func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool) map[int]*domain.ListingDetail {
-	out := make(map[int]*domain.ListingDetail, len(ads))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	var done atomic.Int64
-	total := len(ads)
-	showProgress := total > 20
-	for _, ad := range ads {
-		ad := ad
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d, err := gateway.Listing(ctx, ad.ID)
-			mu.Lock()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "\nwarning: listing %d: %v\n", ad.ID, err)
-			} else {
-				out[ad.ID] = &d
-			}
-			mu.Unlock()
-			n := done.Add(1)
-			if showProgress && (n%20 == 0 || int(n) == total) {
+	showProgress := len(ads) > 20
+	out := service.HydrateDetails(
+		ctx,
+		gateway,
+		ads,
+		0,
+		func(n, total int) {
+			if showProgress && (n%20 == 0 || n == total) {
 				fmt.Fprintf(os.Stderr, "\rdetails: %d/%d", n, total)
 			}
-		}()
-	}
-	wg.Wait()
+		},
+		func(id int, err error) {
+			fmt.Fprintf(os.Stderr, "\nwarning: listing %d: %v\n", id, err)
+		},
+	)
 	if showProgress {
 		fmt.Fprintln(os.Stderr)
 	}

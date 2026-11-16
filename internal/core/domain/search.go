@@ -25,8 +25,9 @@ const (
 	SortByRenewedAt = "renewed_at"
 	SortByYear      = "year"
 	SortByKM        = "km"
-	SortByDistance  = "distance"
-	SortByDiscount  = "discount"
+	SortByDistance   = "distance"
+	SortByDiscount   = "discount"
+	SortByPricePerM2 = "price_per_m2"
 
 	SortOrderAsc  = "asc"
 	SortOrderDesc = "desc"
