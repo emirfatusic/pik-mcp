@@ -532,7 +532,11 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 		}
 		return strconv.Itoa(int(*item.DistanceKM + 0.5))
 	case "available":
-		if item.Available {
+		catID := 0
+		if item.Category != nil {
+			catID = item.Category.ID
+		}
+		if domain.IsEffectivelyAvailable(catID, item.Available, item.Status) {
 			return "yes"
 		}
 		if item.Status == "reserved" {
@@ -736,7 +740,11 @@ func csvField(item domain.SearchItem, field string, opts renderOptions) string {
 		}
 		return strconv.FormatFloat(amt, 'f', 2, 64)
 	case "available":
-		return strconv.FormatBool(item.Available)
+		catID := 0
+		if item.Category != nil {
+			catID = item.Category.ID
+		}
+		return strconv.FormatBool(domain.IsEffectivelyAvailable(catID, item.Available, item.Status))
 	case "registered_until":
 		if item.RegisteredUntil != nil {
 			return *item.RegisteredUntil

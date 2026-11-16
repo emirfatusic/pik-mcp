@@ -497,14 +497,11 @@ func KeepCandidateAfterHydrate(ad domain.Ad, detail *domain.ListingDetail, inclu
 	if includeSold || detail == nil {
 		return true
 	}
-	if detail.Available {
-		return true
-	}
 	catID := detail.CategoryID
 	if catID == 0 {
 		catID = ad.CategoryID
 	}
-	return domain.IsRealEstateCategory(catID) && !domain.IsInactiveStatus(detail.Status)
+	return domain.IsEffectivelyAvailable(catID, detail.Available, detail.Status)
 }
 
 // SimilarRequest configures similarity search for MCP (and CLI reuse).

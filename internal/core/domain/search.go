@@ -191,7 +191,7 @@ func ComputePriceStats(ads []Ad) *PriceStats {
 			continue
 		}
 		all = append(all, ad.Price)
-		if ad.Available {
+		if IsEffectivelyAvailable(ad.CategoryID, ad.Available, ad.Status) {
 			active = append(active, ad.Price)
 		} else {
 			sold = append(sold, ad.Price)

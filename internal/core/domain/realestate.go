@@ -39,6 +39,19 @@ func IsInactiveStatus(status string) bool {
 	}
 }
 
+// IsEffectivelyAvailable reports whether a listing is active/available,
+// treating active real-estate ads where OLX emits available=false and
+// status="active" as available.
+func IsEffectivelyAvailable(categoryID int, available bool, status string) bool {
+	if IsInactiveStatus(status) {
+		return false
+	}
+	if available {
+		return true
+	}
+	return IsRealEstateCategory(categoryID) && strings.EqualFold(strings.TrimSpace(status), "active")
+}
+
 var titleAreaRe = regexp.MustCompile(`(?i)\b(\d+(?:[.,]\d+)?)\s*(?:m2|m²|kvm|kvadrata|kv\.?\s*m)\b`)
 
 // ExtractTitleAreaM2 parses an explicit area in square metres from a title.

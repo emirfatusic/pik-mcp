@@ -40,6 +40,11 @@ func TestIsRealEstateCategoryAndAvailability(t *testing.T) {
 	if len(soldRes.Ads) != 3 {
 		t.Fatalf("expected 3 sold/inactive ads (IDs 2, 3, 4), got %d", len(soldRes.Ads))
 	}
+
+	ps := ComputePriceStats([]Ad{ads[0], ads[2], ads[4]})
+	if ps == nil || ps.Active == nil || ps.Active.Count != 1 || ps.Sold == nil || ps.Sold.Count != 1 {
+		t.Fatalf("expected active real estate (ID 1) in Active stats and sold (ID 3) in Sold stats, got %+v", ps)
+	}
 }
 
 func TestExtractAreaM2AndTypoCorrection(t *testing.T) {
