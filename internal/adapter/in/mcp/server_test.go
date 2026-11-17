@@ -253,6 +253,7 @@ func fakeOLXServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
+			perPage := r.URL.Query().Get("per_page")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": []map[string]any{
 					{
@@ -262,13 +263,82 @@ func fakeOLXServer() *httptest.Server {
 						"available": true,
 						"status":    "active",
 						"city_id":   120,
+						"images":    []string{"https://img.example/555.jpg"},
 					},
 				},
 				"meta": map[string]any{
 					"total":        1,
 					"last_page":    1,
 					"current_page": 1,
-					"per_page":     40,
+					"per_page":     map[string]int{"20": 20, "40": 40}[perPage],
+				},
+			})
+		case "/categories":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{
+						"id":   1,
+						"name": "Vozila",
+						"sub_categories": []map[string]any{
+							{
+								"id":   18,
+								"name": "Automobili",
+								"sub_categories": []map[string]any{
+									{"id": 180, "name": "Oldtimeri"},
+								},
+							},
+						},
+					},
+				},
+			})
+		case "/categories/suggest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": 18, "name": "Automobili", "count": 900, "parent_categories": []string{"Vozila"}},
+				},
+			})
+		case "/categories/find":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 18, "name": "Automobili", "path": "Vozila > Automobili"},
+			})
+		case "/categories/1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": 18, "name": "Automobili", "parent_id": 1, "show_price": true},
+				},
+			})
+		case "/category/18":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"id": 18, "name": "Automobili", "show_price": true, "show_brand": true, "listing_fee": 70,
+				},
+			})
+		case "/cities":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{
+						"id":   1,
+						"name": "BiH",
+						"cantons": []map[string]any{
+							{
+								"id":   3,
+								"name": "Tuzlanski kanton",
+								"cities": []map[string]any{
+									{"id": 120, "name": "Tuzla", "canton_id": 3, "location": map[string]string{"lat": "44.5", "lon": "18.6"}},
+								},
+							},
+						},
+					},
+				},
+			})
+		case "/cities/120":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 120, "name": "Tuzla", "zip_code": 75000, "lat": "44.5", "lon": "18.6", "canton_id": 3,
+			})
+		case "/countries":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": 49, "name": "Bosna i Hercegovina", "code": "BA"},
 				},
 			})
 		case "/country-states":
@@ -287,6 +357,23 @@ func fakeOLXServer() *httptest.Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": []map[string]any{
 					{"id": 120, "name": "Tuzla", "canton_id": 3},
+				},
+			})
+		case "/users/testshop/listings":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": 888, "title": "Shop Item", "price": 500, "available": false, "status": "active", "city_id": 120},
+				},
+				"meta": map[string]any{"total": 1, "last_page": 1, "current_page": 1, "per_page": 20},
+			})
+		case "/listings/555":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 555, "title": "Golf 5 1.9 TDI", "slug": "golf-5-555", "price": 7500,
+				"available": true, "status": "active",
+				"images": []string{"https://img.example/555.jpg"},
+				"user": map[string]any{
+					"id": 10, "username": "seller1", "type": "shop",
+					"medals": []map[string]any{{"type": "badge", "text": "Verified"}},
 				},
 			})
 		case "/listings/404":
@@ -348,8 +435,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 10 {
-		t.Fatalf("expected 10 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 16 {
+		t.Fatalf("expected 16 tools, got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -392,6 +479,123 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	}
 	if len(doc.Items) != 1 || doc.Items[0].ID != 555 || doc.Items[0].City == nil || doc.Items[0].City.Name != "Tuzla" {
 		t.Fatalf("unexpected search document: %+v", doc)
+	}
+	if doc.Meta.PerPage != 20 {
+		t.Fatalf("expected MCP default per_page=20, got %d", doc.Meta.PerPage)
+	}
+	var rawSearch map[string]any
+	if err := json.Unmarshal([]byte(assertToolText(t, searchRes)), &rawSearch); err != nil {
+		t.Fatalf("decode raw search: %v", err)
+	}
+	rawItem := rawSearch["items"].([]any)[0].(map[string]any)
+	if _, has := rawItem["images"]; has {
+		t.Errorf("expected compact search_listings to omit images by default")
+	}
+
+	// fields projection on search_listings
+	projRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "search_listings",
+		Arguments: map[string]any{"keyword": "golf", "fields": []string{"id", "title", "price.amount"}},
+	})
+	if err != nil || projRes.IsError {
+		t.Fatalf("CallTool search_listings fields: err=%v res=%+v", err, projRes)
+	}
+	var projDoc map[string]any
+	_ = json.Unmarshal([]byte(assertToolText(t, projRes)), &projDoc)
+	pi := projDoc["items"].([]any)[0].(map[string]any)
+	if len(pi) != 3 || pi["title"] != "Golf 5 1.9 TDI" {
+		t.Fatalf("unexpected projected search item: %v", pi)
+	}
+
+	// get_listing compact vs full
+	detailCompact, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "get_listing",
+		Arguments: map[string]any{"id": 555},
+	})
+	if err != nil || detailCompact.IsError {
+		t.Fatalf("get_listing compact: err=%v res=%+v", err, detailCompact)
+	}
+	var dMap map[string]any
+	_ = json.Unmarshal([]byte(assertToolText(t, detailCompact)), &dMap)
+	if _, has := dMap["slug"]; has {
+		t.Errorf("expected compact get_listing to omit slug")
+	}
+	if _, has := dMap["seller"].(map[string]any)["medals"]; has {
+		t.Errorf("expected compact get_listing to omit seller.medals")
+	}
+
+	detailFull, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "get_listing",
+		Arguments: map[string]any{"id": 555, "full": true},
+	})
+	if err != nil || detailFull.IsError {
+		t.Fatalf("get_listing full: err=%v res=%+v", err, detailFull)
+	}
+	var dFull domain.DetailDoc
+	_ = json.Unmarshal([]byte(assertToolText(t, detailFull)), &dFull)
+	if dFull.Slug != "golf-5-555" || len(dFull.Seller.Medals) != 1 {
+		t.Fatalf("expected full get_listing to keep slug and medals: %+v", dFull)
+	}
+
+	// list_categories default max_depth=1 vs max_depth=0 vs parent_id
+	catsDefault, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "list_categories", Arguments: map[string]any{}})
+	if err != nil || catsDefault.IsError {
+		t.Fatalf("list_categories default: err=%v res=%+v", err, catsDefault)
+	}
+	var cats []domain.Category
+	_ = json.Unmarshal([]byte(assertToolText(t, catsDefault)), &cats)
+	if len(cats) != 1 || len(cats[0].SubCategories) != 1 || len(cats[0].SubCategories[0].SubCategories) != 0 {
+		t.Fatalf("expected default max_depth=1 pruning: %+v", cats)
+	}
+
+	catsParent, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "list_categories",
+		Arguments: map[string]any{"parent_id": 1},
+	})
+	if err != nil || catsParent.IsError {
+		t.Fatalf("list_categories parent_id: err=%v res=%+v", err, catsParent)
+	}
+	var childDetails []domain.CategoryDetail
+	_ = json.Unmarshal([]byte(assertToolText(t, catsParent)), &childDetails)
+	if len(childDetails) != 1 || childDetails[0].ID != 18 {
+		t.Fatalf("expected child from /categories/1: %+v", childDetails)
+	}
+
+	// Discovery tools: suggest_category, find_category, get_category, list_countries, list_cities, get_city, list_user_listings
+	suggRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "suggest_category", Arguments: map[string]any{"keyword": "audi"}})
+	if err != nil || suggRes.IsError || !strings.Contains(assertToolText(t, suggRes), "Automobili") {
+		t.Fatalf("suggest_category failed: err=%v res=%+v", err, suggRes)
+	}
+	findRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "find_category", Arguments: map[string]any{"name": "automobili"}})
+	if err != nil || findRes.IsError {
+		t.Fatalf("find_category failed: err=%v res=%+v", err, findRes)
+	}
+	var matches []domain.CategoryMatch
+	if err := json.Unmarshal([]byte(assertToolText(t, findRes)), &matches); err != nil || len(matches) != 1 || matches[0].Path != "Vozila > Automobili" {
+		t.Fatalf("find_category unexpected matches=%+v err=%v", matches, err)
+	}
+	catRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_category", Arguments: map[string]any{"category_id": 18}})
+	if err != nil || catRes.IsError || !strings.Contains(assertToolText(t, catRes), `"listing_fee":70`) {
+		t.Fatalf("get_category failed: err=%v res=%+v", err, catRes)
+	}
+	coRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "list_countries", Arguments: map[string]any{}})
+	if err != nil || coRes.IsError || !strings.Contains(assertToolText(t, coRes), `"code":"BA"`) {
+		t.Fatalf("list_countries failed: err=%v res=%+v", err, coRes)
+	}
+	citiesAllRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "list_cities", Arguments: map[string]any{}})
+	if err != nil || citiesAllRes.IsError {
+		t.Fatalf("list_cities all failed: err=%v res=%+v", err, citiesAllRes)
+	}
+	if txt := assertToolText(t, citiesAllRes); !strings.Contains(txt, "Tuzla") || strings.Contains(txt, "44.5") {
+		t.Fatalf("expected compact all-cities without coordinates, got %s", txt)
+	}
+	cityRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_city", Arguments: map[string]any{"city_id": 120}})
+	if err != nil || cityRes.IsError || !strings.Contains(assertToolText(t, cityRes), "75000") {
+		t.Fatalf("get_city failed: err=%v res=%+v", err, cityRes)
+	}
+	ulRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "list_user_listings", Arguments: map[string]any{"username": "testshop"}})
+	if err != nil || ulRes.IsError || !strings.Contains(assertToolText(t, ulRes), "Shop Item") {
+		t.Fatalf("list_user_listings failed: err=%v res=%+v", err, ulRes)
 	}
 
 	for _, id := range []int{403, 404} {
@@ -440,8 +644,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdio ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 10 {
-		t.Fatalf("expected 10 tools over stdio, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 16 {
+		t.Fatalf("expected 16 tools over stdio, got %d", len(toolsRes.Tools))
 	}
 
 	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{

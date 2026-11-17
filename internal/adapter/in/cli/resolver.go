@@ -9,6 +9,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // resolver turns human names (canton, city, brand, model) into the numeric
@@ -23,9 +24,10 @@ type resolver struct {
 	categories       []domain.Category
 	categoriesLoaded bool
 
-	citiesByCanton map[int][]domain.City
-	allCities      []domain.City
-	citiesLoaded   map[int]bool
+	citiesByCanton  map[int][]domain.City
+	allCities       []domain.City
+	citiesLoaded    map[int]bool
+	allCitiesLoaded bool
 
 	brands map[int]map[int]domain.Brand // category -> brand id -> brand
 }
@@ -54,16 +56,24 @@ func (r *resolver) loadLocations() error {
 }
 
 func (r *resolver) loadAllCities() error {
-	if err := r.loadLocations(); err != nil {
-		return err
+	if r.allCitiesLoaded {
+		return nil
 	}
-	for _, country := range r.countries {
+	countries, _, err := service.LoadCityHierarchy(r.ctx, r.gateway)
+	if err != nil {
+		return fmt.Errorf("loading locations: %w", err)
+	}
+	r.countries = countries
+	r.loaded = true
+	r.allCities = nil
+	for _, country := range countries {
 		for _, canton := range country.Cantons {
-			if err := r.loadCantonCities(canton.ID); err != nil {
-				return err
-			}
+			r.citiesByCanton[canton.ID] = canton.Cities
+			r.allCities = append(r.allCities, canton.Cities...)
+			r.citiesLoaded[canton.ID] = true
 		}
 	}
+	r.allCitiesLoaded = true
 	return nil
 }
 
@@ -535,11 +545,17 @@ func (r *resolver) matchCities(query string) []domain.City {
 }
 
 func (r *resolver) cityByID(id int) (domain.City, bool) {
-	if err := r.loadAllCities(); err != nil {
-		return domain.City{}, false
+	if err := r.loadAllCities(); err == nil {
+		for _, c := range r.allCities {
+			if c.ID == id {
+				return c, true
+			}
+		}
 	}
-	for _, c := range r.allCities {
-		if c.ID == id {
+	if dg, ok := r.gateway.(port.OlxDiscoveryGateway); ok {
+		if detail, err := dg.City(r.ctx, id); err == nil && detail.ID != 0 {
+			c := detail.ToCity()
+			r.allCities = append(r.allCities, c)
 			return c, true
 		}
 	}

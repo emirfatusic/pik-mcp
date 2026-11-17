@@ -1,6 +1,10 @@
 package olx
 
-import "github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+import (
+	"encoding/json"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+)
 
 // Wire shapes of the OLX.ba JSON API. Transport concerns stay in the
 // adapter; the core only sees domain types.
@@ -17,6 +21,18 @@ type adListResponse struct {
 
 type categoryListResponse struct {
 	Data []domain.Category `json:"data"`
+}
+
+type categorySuggestResponse struct {
+	Data []domain.CategorySuggestion `json:"data"`
+}
+
+type categoryDetailResponse struct {
+	Data domain.CategoryDetail `json:"data"`
+}
+
+type rawDataResponse struct {
+	Data json.RawMessage `json:"data"`
 }
 
 type attributeListResponse struct {

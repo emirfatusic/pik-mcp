@@ -11,7 +11,7 @@ type Country struct {
 	ID      int      `json:"id"`
 	Name    string   `json:"name"`
 	Code    string   `json:"code"`
-	Cantons []Canton `json:"cantons"`
+	Cantons []Canton `json:"cantons,omitempty"`
 }
 
 // Canton represents a canton (region) within a country.
@@ -28,6 +28,41 @@ type City struct {
 	Name     string      `json:"name"`
 	Location Coordinates `json:"location"`
 	CantonID int         `json:"canton_id"`
+}
+
+// CompactCity is a coordinate-free city summary for context-efficient MCP output.
+type CompactCity struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	CantonID int    `json:"canton_id,omitempty"`
+}
+
+// Compact returns the coordinate-free summary of a city.
+func (c City) Compact() CompactCity {
+	return CompactCity{ID: c.ID, Name: c.Name, CantonID: c.CantonID}
+}
+
+// CityDetail represents the detailed city record returned by GET /cities/:id.
+type CityDetail struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	ZipCode   *int   `json:"zip_code,omitempty"`
+	Lat       string `json:"lat,omitempty"`
+	Lon       string `json:"lon,omitempty"`
+	ParentID  *int   `json:"parent_id,omitempty"`
+	CountryID int    `json:"country_id,omitempty"`
+	CantonID  int    `json:"canton_id,omitempty"`
+	StateID   int    `json:"state_id,omitempty"`
+}
+
+// ToCity converts a CityDetail into the standard City shape.
+func (c CityDetail) ToCity() City {
+	return City{
+		ID:       c.ID,
+		Name:     c.Name,
+		CantonID: c.CantonID,
+		Location: Coordinates{Lat: c.Lat, Lon: c.Lon},
+	}
 }
 
 // Coordinates represents geographical coordinates as returned by the API.

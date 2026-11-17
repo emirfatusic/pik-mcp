@@ -6,9 +6,95 @@ import "strings"
 type Category struct {
 	ID            int        `json:"id"`
 	Name          string     `json:"name"`
-	SubCategories []Category `json:"sub_categories"`
+	SubCategories []Category `json:"sub_categories,omitempty"`
 	// BrandMeta is populated by the brands endpoint, not the category tree.
 	BrandMeta *BrandMeta `json:"brand_meta,omitempty"`
+}
+
+// CategorySuggestion represents a category suggested for a keyword by GET /categories/suggest.
+type CategorySuggestion struct {
+	ID               int      `json:"id"`
+	Name             string   `json:"name"`
+	Count            int      `json:"count"`
+	ParentCategories []string `json:"parent_categories,omitempty"`
+}
+
+// CategoryMatch represents a category match with its full tree path from GET /categories/find.
+type CategoryMatch struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// CategoryDetail represents a single category with its metadata and listing rules
+// from GET /category/:id or GET /categories/:id.
+type CategoryDetail struct {
+	ID                int     `json:"id"`
+	Name              string  `json:"name"`
+	NameSingular      string  `json:"name_singular,omitempty"`
+	Slug              string  `json:"slug,omitempty"`
+	ParentID          *int    `json:"parent_id,omitempty"`
+	ShowPrice         bool    `json:"show_price"`
+	ShowBrand         bool    `json:"show_brand"`
+	BrandRequired     bool    `json:"brand_required"`
+	ModelRequired     bool    `json:"model_required"`
+	HasModels         bool    `json:"has_models"`
+	HasVariants       bool    `json:"has_variants,omitempty"`
+	ShowCondition     bool    `json:"show_condition"`
+	ShowMap           bool    `json:"show_map,omitempty"`
+	ShippingAvailable bool    `json:"shipping_available"`
+	ListingFee        float64 `json:"listing_fee,omitempty"`
+	BaseListingPrice  float64 `json:"base_listing_price,omitempty"`
+	BookingEnabled    bool    `json:"booking_enabled,omitempty"`
+	Disclaimer        *string `json:"disclaimer,omitempty"`
+}
+
+// PruneCategories optionally scopes the category tree to children of parentID
+// and limits recursion depth (maxDepth < 0 keeps the full subtree; 0 keeps
+// only the returned level without SubCategories). Returns false only when a
+// positive parentID is not found anywhere in cats.
+func PruneCategories(cats []Category, parentID int, maxDepth int) ([]Category, bool) {
+	roots := cats
+	if parentID > 0 {
+		found, ok := findCategoryChildren(cats, parentID)
+		if !ok {
+			return nil, false
+		}
+		roots = found
+	}
+	return pruneCategoryDepth(roots, 0, maxDepth), true
+}
+
+func findCategoryChildren(cats []Category, parentID int) ([]Category, bool) {
+	for _, c := range cats {
+		if c.ID == parentID {
+			return c.SubCategories, true
+		}
+		if len(c.SubCategories) > 0 {
+			if sub, ok := findCategoryChildren(c.SubCategories, parentID); ok {
+				return sub, true
+			}
+		}
+	}
+	return nil, false
+}
+
+func pruneCategoryDepth(cats []Category, depth int, maxDepth int) []Category {
+	if len(cats) == 0 {
+		return nil
+	}
+	out := make([]Category, len(cats))
+	for i, c := range cats {
+		out[i] = Category{
+			ID:        c.ID,
+			Name:      c.Name,
+			BrandMeta: c.BrandMeta,
+		}
+		if (maxDepth < 0 || depth < maxDepth) && len(c.SubCategories) > 0 {
+			out[i].SubCategories = pruneCategoryDepth(c.SubCategories, depth+1, maxDepth)
+		}
+	}
+	return out
 }
 
 // CategoryAttribute represents a filterable attribute of a category as the

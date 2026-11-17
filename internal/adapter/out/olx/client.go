@@ -1,6 +1,7 @@
 package olx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,8 +32,9 @@ type Client struct {
 	cache   *responseCache
 }
 
-// Compile-time check that the adapter satisfies the outbound port.
+// Compile-time check that the adapter satisfies the outbound ports.
 var _ port.OlxGateway = (*Client)(nil)
+var _ port.OlxDiscoveryGateway = (*Client)(nil)
 var _ port.Configurable = (*Client)(nil)
 var _ port.URLExplainer = (*Client)(nil)
 
@@ -186,6 +189,140 @@ func (c *Client) Models(ctx context.Context, categoryID, brandID int) ([]domain.
 		return nil, err
 	}
 	return resp.Data, nil
+}
+
+// SuggestCategories implements port.OlxDiscoveryGateway.
+func (c *Client) SuggestCategories(ctx context.Context, keyword string) ([]domain.CategorySuggestion, error) {
+	var resp categorySuggestResponse
+	u := fmt.Sprintf("%s/categories/suggest?keyword=%s", c.baseURL(), url.QueryEscape(strings.TrimSpace(keyword)))
+	if err := c.getJSON(ctx, u, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Data, nil
+}
+
+// FindCategories implements port.OlxDiscoveryGateway.
+func (c *Client) FindCategories(ctx context.Context, name string) ([]domain.CategoryMatch, error) {
+	u := fmt.Sprintf("%s/categories/find?name=%s", c.baseURL(), url.QueryEscape(strings.TrimSpace(name)))
+	body, err := c.get(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(body)
+	if bytes.HasPrefix(trimmed, []byte("{")) {
+		var wrapped struct {
+			Data []domain.CategoryMatch `json:"data"`
+		}
+		if err := json.Unmarshal(trimmed, &wrapped); err != nil {
+			return nil, fmt.Errorf("error decoding JSON response: %w", err)
+		}
+		return wrapped.Data, nil
+	}
+	var out []domain.CategoryMatch
+	if err := json.Unmarshal(trimmed, &out); err != nil {
+		return nil, fmt.Errorf("error decoding JSON response: %w", err)
+	}
+	return out, nil
+}
+
+// CategoryChildren implements port.OlxDiscoveryGateway.
+func (c *Client) CategoryChildren(ctx context.Context, parentID int) ([]domain.CategoryDetail, error) {
+	u := fmt.Sprintf("%s/categories/%d", c.baseURL(), parentID)
+	var resp rawDataResponse
+	if err := c.getJSON(ctx, u, &resp); err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(resp.Data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	// Live OLX returns a single category object when parentID is a leaf category.
+	if bytes.HasPrefix(trimmed, []byte("{")) {
+		return []domain.CategoryDetail{}, nil
+	}
+	var children []domain.CategoryDetail
+	if err := json.Unmarshal(trimmed, &children); err != nil {
+		return nil, fmt.Errorf("error decoding category children: %w", err)
+	}
+	return children, nil
+}
+
+// Category implements port.OlxDiscoveryGateway.
+func (c *Client) Category(ctx context.Context, id int) (domain.CategoryDetail, error) {
+	u := fmt.Sprintf("%s/category/%d", c.baseURL(), id)
+	var resp categoryDetailResponse
+	if err := c.getJSON(ctx, u, &resp); err != nil {
+		return domain.CategoryDetail{}, err
+	}
+	return resp.Data, nil
+}
+
+// AllCities implements port.OlxDiscoveryGateway.
+func (c *Client) AllCities(ctx context.Context) ([]domain.Country, error) {
+	var resp locationListResponse
+	if err := c.getJSON(ctx, c.baseURL()+"/cities", &resp); err != nil {
+		return nil, err
+	}
+	return resp.Data, nil
+}
+
+// City implements port.OlxDiscoveryGateway.
+func (c *Client) City(ctx context.Context, id int) (domain.CityDetail, error) {
+	u := fmt.Sprintf("%s/cities/%d", c.baseURL(), id)
+	body, err := c.get(ctx, u)
+	if err != nil {
+		return domain.CityDetail{}, err
+	}
+	var direct domain.CityDetail
+	if err := json.Unmarshal(body, &direct); err != nil {
+		return domain.CityDetail{}, fmt.Errorf("error decoding JSON response: %w", err)
+	}
+	if direct.ID == 0 {
+		var wrapped struct {
+			Data domain.CityDetail `json:"data"`
+		}
+		if err := json.Unmarshal(body, &wrapped); err == nil && wrapped.Data.ID != 0 {
+			return wrapped.Data, nil
+		}
+	}
+	return direct, nil
+}
+
+// Countries implements port.OlxDiscoveryGateway.
+func (c *Client) Countries(ctx context.Context) ([]domain.Country, error) {
+	var resp locationListResponse
+	if err := c.getJSON(ctx, c.baseURL()+"/countries", &resp); err != nil {
+		return nil, err
+	}
+	return resp.Data, nil
+}
+
+// UserListings implements port.OlxDiscoveryGateway.
+func (c *Client) UserListings(ctx context.Context, username string, page int) (domain.SearchResult, error) {
+	uname := strings.TrimSpace(username)
+	u := fmt.Sprintf("%s/users/%s/listings", c.baseURL(), url.PathEscape(uname))
+	if page > 1 {
+		u += "?page=" + strconv.Itoa(page)
+	}
+	var resp adListResponse
+	if err := c.getJSON(ctx, u, &resp); err != nil {
+		return domain.SearchResult{}, err
+	}
+	for i := range resp.Data {
+		resp.Data[i].Enrich()
+		if resp.Data[i].SellerUsername == "" {
+			resp.Data[i].SellerUsername = uname
+		}
+	}
+	return domain.SearchResult{
+		Ads: resp.Data,
+		Meta: domain.SearchMeta{
+			Total:       resp.Meta.Total,
+			LastPage:    resp.Meta.LastPage,
+			CurrentPage: resp.Meta.CurrentPage,
+			PerPage:     resp.Meta.PerPage,
+		},
+	}, nil
 }
 
 // getJSON performs a GET with OLX browser-mimicking headers, caching,

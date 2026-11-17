@@ -52,6 +52,29 @@ type OlxGateway interface {
 	Models(ctx context.Context, categoryID, brandID int) ([]domain.Model, error)
 }
 
+// OlxDiscoveryGateway is an optional outbound port covering additional
+// discovery and seller-browse endpoints on OLX.ba. Separating it from
+// OlxGateway keeps read-only test doubles simple while allowing adapters to
+// detect and use faster bulk/lookup endpoints with graceful fallback.
+type OlxDiscoveryGateway interface {
+	// SuggestCategories returns suggested categories for a keyword.
+	SuggestCategories(ctx context.Context, keyword string) ([]domain.CategorySuggestion, error)
+	// FindCategories returns categories matching a name with full tree paths.
+	FindCategories(ctx context.Context, name string) ([]domain.CategoryMatch, error)
+	// CategoryChildren returns direct child categories of a parent category.
+	CategoryChildren(ctx context.Context, parentID int) ([]domain.CategoryDetail, error)
+	// Category returns metadata and listing rules for a single category.
+	Category(ctx context.Context, id int) (domain.CategoryDetail, error)
+	// AllCities returns the full country -> canton -> city hierarchy in one call.
+	AllCities(ctx context.Context) ([]domain.Country, error)
+	// City returns the detailed city record for a single city ID.
+	City(ctx context.Context, id int) (domain.CityDetail, error)
+	// Countries returns the list of countries with ISO codes.
+	Countries(ctx context.Context) ([]domain.Country, error)
+	// UserListings returns one page of active listings for a seller username.
+	UserListings(ctx context.Context, username string, page int) (domain.SearchResult, error)
+}
+
 // HTTPOptions configure base URL, pacing, retries and the response cache of an
 // adapter that supports them.
 type HTTPOptions struct {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // enrichSearchResults fills the human-readable brand and city fields on MCP
@@ -45,44 +46,29 @@ func enrichCityNames(ctx context.Context, gateway port.OlxGateway, ads []domain.
 	if len(wanted) == 0 {
 		return
 	}
-	countries, err := gateway.Locations(ctx)
-	if err != nil {
-		return
-	}
-	cantonNames := map[int]string{}
-	found := map[int]domain.City{}
-	for _, country := range countries {
-		for _, canton := range country.Cantons {
-			cantonNames[canton.ID] = canton.Name
-			cities, err := gateway.Cities(ctx, canton.ID)
-			if err != nil {
+	_, byID, _ := service.LoadCityHierarchy(ctx, gateway)
+	// Best-effort single-city fallback for IDs outside the BiH canton list.
+	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+		for id := range wanted {
+			if _, ok := byID[id]; ok {
 				continue
 			}
-			for _, city := range cities {
-				if city.CantonID == 0 {
-					city.CantonID = canton.ID
-				}
-				if wanted[city.ID] {
-					found[city.ID] = city
-				}
+			if detail, err := dg.City(ctx, id); err == nil && detail.ID != 0 {
+				byID[id] = service.CityInfo{City: detail.ToCity()}
 			}
-			if len(found) == len(wanted) {
-				break
-			}
-		}
-		if len(found) == len(wanted) {
-			break
 		}
 	}
 	for i := range ads {
-		city, ok := found[ads[i].CityID]
+		info, ok := byID[ads[i].CityID]
 		if !ok {
 			continue
 		}
-		ads[i].CityName = city.Name
-		ads[i].CantonID = city.CantonID
-		ads[i].CantonName = cantonNames[city.CantonID]
-		if lat, lon, ok := city.Location.Float(); ok {
+		ads[i].CityName = info.City.Name
+		ads[i].CantonID = info.City.CantonID
+		if info.CantonName != "" {
+			ads[i].CantonName = info.CantonName
+		}
+		if lat, lon, ok := info.City.Location.Float(); ok {
 			ads[i].CityLat, ads[i].CityLon = lat, lon
 		}
 	}

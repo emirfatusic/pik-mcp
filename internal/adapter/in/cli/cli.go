@@ -30,11 +30,12 @@ type CLI struct {
 	Deals      DealsCmd      `cmd:"" help:"Find listings priced below the OLX market median."`
 	Attributes AttributesCmd `cmd:"" help:"List validated filter attributes of a category."`
 	Watch      WatchCmd      `cmd:"" help:"Save searches and emit new/price-changed/removed listings."`
-	Categories CategoriesCmd `cmd:"" help:"List the category tree."`
+	Categories CategoriesCmd `cmd:"" help:"List, search, or inspect categories."`
 	Locations  LocationsCmd  `cmd:"" help:"List countries and their cantons."`
-	Cities     CitiesCmd     `cmd:"" help:"List cities of a canton."`
+	Cities     CitiesCmd     `cmd:"" help:"List cities of a canton, all cities, or a city by ID."`
 	Brands     BrandsCmd     `cmd:"" help:"List brands of a category."`
 	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
+	Seller     SellerCmd     `cmd:"" help:"Browse active listings of a seller by username."`
 	Mcp        mcp.McpCmd    `cmd:"" help:"Serve MCP (Model Context Protocol) over stdio for AI agents."`
 	Tui        TuiCmd        `cmd:"" help:"Interactive TUI — search listings and manage the MCP server."`
 }
@@ -44,7 +45,7 @@ type CLI struct {
 var commands = map[string]bool{
 	"search": true, "show": true, "listing": true, "get": true, "similar": true, "deals": true, "attributes": true, "watch": true, "help": true,
 	"categories": true, "locations": true,
-	"cities": true, "brands": true, "models": true, "mcp": true, "tui": true,
+	"cities": true, "brands": true, "models": true, "seller": true, "mcp": true, "tui": true,
 }
 
 // defaultToSearch rewrites `pik <keyword> ...` to `pik search <keyword> ...`

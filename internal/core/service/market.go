@@ -23,21 +23,61 @@ type CityInfo struct {
 }
 
 // LoadAllCities fetches the OLX location hierarchy and indexes cities by ID.
-// Gateway errors are treated as non-fatal so callers with limited mock gateways
-// degrade gracefully.
+// It prefers the single-request AllCities (/cities) endpoint when supported,
+// falling back to Locations + per-canton Cities. Gateway errors are treated
+// as non-fatal so callers with limited mock gateways degrade gracefully.
 func LoadAllCities(ctx context.Context, gateway port.OlxGateway) map[int]CityInfo {
-	out := map[int]CityInfo{}
+	_, out, _ := LoadCityHierarchy(ctx, gateway)
+	return out
+}
+
+// LoadCityHierarchy returns the country -> canton -> city hierarchy and an
+// ID-indexed map, preferring the single-call AllCities endpoint when supported
+// and falling back to Locations + per-canton Cities.
+func LoadCityHierarchy(ctx context.Context, gateway port.OlxGateway) ([]domain.Country, map[int]CityInfo, error) {
+	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+		if countries, err := dg.AllCities(ctx); err == nil && hierarchyHasCities(countries) {
+			return countries, indexHierarchyCities(countries), nil
+		}
+	}
 	countries, err := gateway.Locations(ctx)
 	if err != nil {
-		return out
+		return nil, map[int]CityInfo{}, err
 	}
-	for _, co := range countries {
-		for _, ca := range co.Cantons {
+	for i := range countries {
+		for j := range countries[i].Cantons {
+			ca := &countries[i].Cantons[j]
 			cities, err := gateway.Cities(ctx, ca.ID)
 			if err != nil {
 				continue
 			}
-			for _, city := range cities {
+			for k := range cities {
+				if cities[k].CantonID == 0 {
+					cities[k].CantonID = ca.ID
+				}
+			}
+			ca.Cities = cities
+		}
+	}
+	return countries, indexHierarchyCities(countries), nil
+}
+
+func hierarchyHasCities(countries []domain.Country) bool {
+	for _, co := range countries {
+		for _, ca := range co.Cantons {
+			if len(ca.Cities) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func indexHierarchyCities(countries []domain.Country) map[int]CityInfo {
+	out := map[int]CityInfo{}
+	for _, co := range countries {
+		for _, ca := range co.Cantons {
+			for _, city := range ca.Cities {
 				if city.CantonID == 0 {
 					city.CantonID = ca.ID
 				}

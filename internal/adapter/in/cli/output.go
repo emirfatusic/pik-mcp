@@ -87,24 +87,6 @@ type outputTarget struct {
 	slim   bool
 }
 
-var fieldAliases = map[string]string{
-	"cc": "engine_cc", "engine": "engine_cc",
-	"kw": "power_kw", "power": "power_kw",
-	"dist": "distance_km", "distance": "distance_km",
-	"reg": "registered_until", "registered": "registered_until",
-	"avail": "available", "availability": "available",
-	"date": "created_at", "created": "created_at",
-	"renewed_at": "bumped_at", "renewed": "bumped_at", "bumped": "bumped_at",
-	"link": "url", "photos": "photo_count", "photo_count": "photo_count",
-	"seller_type": "seller.type",
-	"brand_name":  "brand", "model_name": "model",
-	"engine_cc": "engine_cc", "power_kw": "power_kw",
-	"score": "similarity_score",
-	"desc":  "description", "snippet": "description",
-	"area": "area_m2", "kvadrata": "area_m2", "m2": "area_m2",
-	"pm2": "price_per_m2", "price_m2": "price_per_m2", "km_m2": "price_per_m2",
-}
-
 func fieldsNeedDetails(fields []string) bool {
 	for _, f := range fields {
 		switch f {
@@ -121,26 +103,8 @@ func fieldsNeedDetails(fields []string) bool {
 	return false
 }
 
-func normaliseField(f string) string {
-	f = strings.ToLower(strings.TrimSpace(f))
-	if alias, ok := fieldAliases[f]; ok {
-		return alias
-	}
-	return f
-}
-
-func splitFields(s string) []string {
-	if strings.TrimSpace(s) == "" {
-		return nil
-	}
-	var out []string
-	for _, f := range strings.Split(s, ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			out = append(out, normaliseField(f))
-		}
-	}
-	return out
-}
+func normaliseField(f string) string { return domain.NormaliseField(f) }
+func splitFields(s string) []string  { return domain.SplitFields(s) }
 
 func inferFormat(flags OutputFlags) string {
 	if flags.Format != "" {
@@ -244,138 +208,28 @@ func (t outputTarget) writeJSON(v any, indent bool) error {
 }
 
 func writeSlimJSON(w io.Writer, v any, indent, keepImages bool) error {
-	raw, err := json.Marshal(v)
+	slimmed, err := domain.SlimData(v, keepImages)
 	if err != nil {
-		return fmt.Errorf("encoding JSON: %w", err)
+		return err
 	}
-	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return fmt.Errorf("encoding JSON: %w", err)
-	}
-	return writeJSONDoc(w, slimValue(decoded, 0, keepImages), indent)
-}
-
-func slimValue(v any, depth int, keepImages bool) any {
-	switch x := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, val := range x {
-			if depth > 0 && k == "schema_version" {
-				continue
-			}
-			if k == "images" && !keepImages {
-				continue
-			}
-			sv := slimValue(val, depth+1, keepImages)
-			if sv == nil {
-				continue
-			}
-			if m, ok := sv.(map[string]any); ok && len(m) == 0 {
-				continue
-			}
-			if arr, ok := sv.([]any); ok && len(arr) == 0 && depth > 0 {
-				continue
-			}
-			out[k] = sv
-		}
-		return out
-	case []any:
-		out := make([]any, 0, len(x))
-		for _, elem := range x {
-			out = append(out, slimValue(elem, depth+1, keepImages))
-		}
-		return out
-	default:
-		return v
-	}
+	return writeJSONDoc(w, slimmed, indent)
 }
 
 func hasFieldName(fields []string, target string) bool {
-	for _, f := range fields {
-		if f == target {
-			return true
-		}
-	}
-	return false
+	return domain.HasFieldName(fields, target)
 }
 
 // projectItems applies --fields to search items for machine output.
 func projectItems(items []domain.SearchItem, fields []string) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		m, err := project(item, fields)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, nil
+	return domain.ProjectItems(items, fields)
 }
 
 func project(v any, fields []string) (map[string]any, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, err
-	}
-	if len(fields) == 0 {
-		return m, nil
-	}
-	projected := make(map[string]any, len(fields))
-	for _, f := range fields {
-		parts := strings.Split(f, ".")
-		if val, ok := lookupField(m, parts); ok {
-			setMap(projected, parts, val)
-		}
-	}
-	return projected, nil
+	return domain.Project(v, fields)
 }
 
 func lookupField(m map[string]any, parts []string) (any, bool) {
-	if val, ok := lookupMap(m, parts); ok {
-		return val, true
-	}
-	if len(parts) >= 2 && parts[0] == "attributes" {
-		return lookupMap(m, append([]string{"detail"}, parts...))
-	}
-	if len(parts) == 1 {
-		switch parts[0] {
-		case "description", "short_description", "shipping", "free_delivery":
-			return lookupMap(m, append([]string{"detail"}, parts...))
-		}
-	}
-	return nil, false
-}
-
-func lookupMap(m map[string]any, path []string) (any, bool) {
-	var cur any = m
-	for _, p := range path {
-		mm, ok := cur.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		cur, ok = mm[p]
-		if !ok {
-			return nil, false
-		}
-	}
-	return cur, true
-}
-
-func setMap(m map[string]any, path []string, val any) {
-	if len(path) == 1 {
-		m[path[0]] = val
-		return
-	}
-	next, _ := m[path[0]].(map[string]any)
-	if next == nil {
-		next = map[string]any{}
-		m[path[0]] = next
-	}
-	setMap(next, path[1:], val)
+	return domain.LookupField(m, parts)
 }
 
 // writeSearchDocument emits one JSON document (or JSONL stream).

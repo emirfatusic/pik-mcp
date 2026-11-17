@@ -20,7 +20,7 @@ import (
 // searchArgs are the inputs of the search_listings tool. Zero means unset.
 type searchArgs struct {
 	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'"`
-	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories"`
+	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
 	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
@@ -33,7 +33,7 @@ type searchArgs struct {
 	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
 	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'price', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: OLX relevance)"`
 	SortOrder         string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
-	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 40, max 100)"`
+	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 20, 40 when all_pages=true, max 100)"`
 	Page              int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
 	AvailableOnly     *bool    `json:"available_only,omitempty" jsonschema:"only available listings (default true; set false to include sold/reserved)"`
 	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru')"`
@@ -45,6 +45,9 @@ type searchArgs struct {
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
 	Dedupe            *bool    `json:"dedupe,omitempty" jsonschema:"group duplicate ads around the best row (default true)"`
 	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"also collapse cross-seller/agency real-estate duplicates matching area and price"`
+	Fields            []string `json:"fields,omitempty" jsonschema:"optional list of fields to project per item, e.g. ['id','title','price','year','km','city']"`
+	Compact           *bool    `json:"compact,omitempty" jsonschema:"omit null/empty fields and image URL arrays (default true; set false or full=true for full schema)"`
+	Full              bool     `json:"full,omitempty" jsonschema:"return full uncompacted items including null fields and image URLs"`
 }
 
 type dealsArgs struct {
@@ -144,20 +147,52 @@ func (a searchArgs) toQuery() domain.SearchQuery {
 type noArgs struct{}
 
 type listingArgs struct {
-	ID int `json:"id" jsonschema:"listing ID (from search_listings or an olx.ba URL)"`
+	ID     int      `json:"id" jsonschema:"listing ID (from search_listings or an olx.ba URL)"`
+	Fields []string `json:"fields,omitempty" jsonschema:"optional list of fields to project, e.g. ['id','title','price','description','attributes']"`
+	Full   bool     `json:"full,omitempty" jsonschema:"include seller medals, all city entries, slug, and null fields (default compact)"`
 }
 
-type cantonArgs struct {
-	CantonID int `json:"canton_id" jsonschema:"canton ID from list_locations"`
+type listCategoriesArgs struct {
+	ParentID int  `json:"parent_id,omitempty" jsonschema:"optional parent category ID; returns direct children or subtree"`
+	MaxDepth *int `json:"max_depth,omitempty" jsonschema:"maximum tree depth (0 = current level only, 1 = current + direct children [default], -1 = full subtree)"`
+	Full     bool `json:"full,omitempty" jsonschema:"return the full nested category tree (equivalent to max_depth=-1)"`
+}
+
+type suggestCategoryArgs struct {
+	Keyword string `json:"keyword" jsonschema:"keyword to match categories against, e.g. 'audi' or 'stan'"`
+}
+
+type findCategoryArgs struct {
+	Name string `json:"name" jsonschema:"category name to search for, e.g. 'automobili'"`
+}
+
+type listCitiesArgs struct {
+	CantonID int   `json:"canton_id,omitempty" jsonschema:"optional canton ID from list_locations (omit to list all cities)"`
+	Compact  *bool `json:"compact,omitempty" jsonschema:"omit coordinate objects (default true; set false or full=true to include lat/lon)"`
+	Full     bool  `json:"full,omitempty" jsonschema:"include city coordinate objects"`
+}
+
+type cityArgs struct {
+	CityID int `json:"city_id" jsonschema:"city ID from list_cities"`
 }
 
 type categoryArgs struct {
-	CategoryID int `json:"category_id" jsonschema:"category ID from list_categories"`
+	CategoryID int `json:"category_id" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 }
 
 type modelArgs struct {
 	CategoryID int `json:"category_id" jsonschema:"category ID from list_categories"`
 	BrandID    int `json:"brand_id" jsonschema:"brand ID from list_brands"`
+}
+
+type userListingsArgs struct {
+	Username string   `json:"username" jsonschema:"OLX.ba seller username"`
+	Page     int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
+	AllPages bool     `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
+	MaxPages int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
+	Fields   []string `json:"fields,omitempty" jsonschema:"optional list of fields to project per item"`
+	Compact  *bool    `json:"compact,omitempty" jsonschema:"omit null/empty fields and image URL arrays (default true; set false or full=true for full schema)"`
+	Full     bool     `json:"full,omitempty" jsonschema:"return full uncompacted items including null fields and image URLs"`
 }
 
 type brandsOutput struct {
@@ -169,6 +204,9 @@ type brandsOutput struct {
 // sorting, dedupe, paging) and returns the same schema-v1 document.
 func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (domain.SearchDocument, error) {
 	q := in.toQuery()
+	if q.PerPage <= 0 && !in.AllPages {
+		q.PerPage = 20
+	}
 	switch strings.ToLower(strings.TrimSpace(q.SortBy)) {
 	case "created":
 		q.SortBy = domain.SortByCreatedAt
@@ -542,6 +580,77 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 	})
 }
 
+func runMCPUserListings(ctx context.Context, gateway port.OlxGateway, in userListingsArgs) (domain.SearchDocument, error) {
+	dg, ok := gateway.(port.OlxDiscoveryGateway)
+	if !ok {
+		return domain.SearchDocument{}, fmt.Errorf("gateway does not support seller listing lookup")
+	}
+	uname := strings.TrimSpace(in.Username)
+	if uname == "" {
+		return domain.SearchDocument{}, fmt.Errorf("username is required")
+	}
+	page := in.Page
+	if page <= 0 {
+		page = 1
+	}
+	maxPages := in.MaxPages
+	if maxPages <= 0 {
+		maxPages = 10
+	}
+	if maxPages > 50 {
+		maxPages = 50
+	}
+
+	var ads []domain.Ad
+	stats := domain.PageStats{CurrentPage: page}
+	pages := 0
+	for {
+		res, err := dg.UserListings(ctx, uname, page)
+		if err != nil {
+			return domain.SearchDocument{}, err
+		}
+		ads = append(ads, res.Ads...)
+		pages++
+		if pages == 1 {
+			stats.Total = res.Meta.Total
+			stats.Pages = res.Meta.LastPage
+			stats.PerPage = res.Meta.PerPage
+		}
+		if !in.AllPages || pages >= maxPages {
+			break
+		}
+		if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage || len(res.Ads) == 0 {
+			break
+		}
+		page++
+	}
+	stats.Fetched = len(ads)
+	enrichCityNames(ctx, gateway, ads)
+
+	items := make([]domain.SearchItem, 0, len(ads))
+	for _, ad := range ads {
+		items = append(items, domain.NewSearchItem(ad, nil))
+	}
+	return domain.SearchDocument{
+		SchemaVersion: domain.SchemaVersion,
+		Items:         items,
+		Meta:          stats,
+		Filters: []domain.FilterReport{
+			{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true},
+		},
+	}, nil
+}
+
+func isCompact(compactFlag *bool, full bool) bool {
+	if full {
+		return false
+	}
+	if compactFlag != nil {
+		return *compactFlag
+	}
+	return true
+}
+
 func boolPtr(v bool) *bool { return &v }
 
 func readOnlyAnnotations(title string) *mcpsdk.ToolAnnotations {
@@ -581,9 +690,12 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 	}, &mcpsdk.ServerOptions{
 		Instructions: "Read-only tools for searching and analyzing OLX.ba marketplace listings.\n\n" +
 			"Typical flows:\n" +
-			"- Discover IDs: list_categories -> list_brands / list_models / list_attributes, and list_locations -> list_cities.\n" +
-			"- Search: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), then get_listing for full detail.\n" +
+			"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
+			"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
+			"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
 			"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n\n" +
+			"Context efficiency:\n" +
+			"- search_listings (default per_page=20), list_user_listings, get_listing, list_cities, and list_categories return compact outputs by default; use fields (e.g. ['id','title','price','city']) to project specific fields, or full=true / max_depth=-1 when complete payloads are needed.\n\n" +
 			"Defaults & conventions:\n" +
 			"- All prices are in KM (BAM); SearchDocument and DetailDoc also include amount_eur (1 EUR = 1.95583 KM).\n" +
 			"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
@@ -594,35 +706,43 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "search_listings",
 		Title: "Search OLX listings",
-		Description: `Search OLX.ba listings and return the same schema-v1 SearchDocument as 'olx search --json'. ` +
-			`Filter IDs come from list_categories, list_locations, list_cities, list_brands and list_models. ` +
+		Description: `Search OLX.ba listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
+			`Filter IDs come from suggest_category, find_category, list_categories, list_locations, list_cities, list_brands and list_models. ` +
 			`Attribute filters use validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
-			`Set all_pages=true to fetch up to max_pages (default 10, hard cap 50); dedupe defaults on. ` +
-			`Every row carries year, fuel, km, power, price, city and available.`,
+			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
+			`Use fields=['id','title','price','year','km','city'] to project specific fields.`,
 		Annotations: readOnlyAnnotations("Search OLX listings"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, domain.SearchDocument, error) {
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPSearch(ctx, gateway, in)
 		if err != nil {
-			return nil, domain.SearchDocument{}, formatToolError(err)
+			return nil, nil, formatToolError(err)
 		}
-		return nil, doc, nil
+		shaped, err := domain.ShapeSearchDocument(doc, domain.SplitFieldsSlice(in.Fields), isCompact(in.Compact, in.Full))
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, shaped, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing",
 		Title:       "Get listing detail",
-		Description: "Return the full detail of one listing: all attributes with tri-state equipment values, description, price history, seller, images and city. Same schema as 'olx show --json'.",
+		Description: "Return the detail of one listing: all attributes with tri-state equipment values, description, price history, seller, images and city. Compact by default (omits seller medals and null fields); pass full=true or fields for specific shaping.",
 		Annotations: readOnlyAnnotations("Get listing detail"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, domain.DetailDoc, error) {
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, any, error) {
 		if in.ID <= 0 {
-			return nil, domain.DetailDoc{}, fmt.Errorf("id must be a positive listing ID")
+			return nil, nil, fmt.Errorf("id must be a positive listing ID")
 		}
 		d, err := gateway.Listing(ctx, in.ID)
 		if err != nil {
-			return nil, domain.DetailDoc{}, formatToolError(err)
+			return nil, nil, formatToolError(err)
 		}
-		return nil, *domain.NewDetailDoc(d), nil
+		shaped, err := domain.CompactDetailDoc(domain.NewDetailDoc(d), domain.SplitFieldsSlice(in.Fields), in.Full)
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, shaped, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
@@ -642,24 +762,103 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name:        "list_categories",
-		Title:       "List OLX categories",
-		Description: "List the OLX.ba category tree with IDs, for use as category_id in search_listings.",
+		Name:  "list_categories",
+		Title: "List OLX categories",
+		Description: "List OLX.ba categories with IDs for search_listings. Defaults to max_depth=1 (top-level + direct children) to save context; " +
+			"pass parent_id to fetch direct children of a category, max_depth=0 for top-level only, or full=true (max_depth=-1) for the entire tree.",
 		Annotations: readOnlyAnnotations("List OLX categories"),
 		// Out is `any` for the recursive types (Category, Model): schema
 		// inference panics on cycles, so the output schema is omitted instead.
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listCategoriesArgs) (*mcpsdk.CallToolResult, any, error) {
+		if in.ParentID > 0 && !in.Full && (in.MaxDepth == nil || *in.MaxDepth <= 1) {
+			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+				children, err := dg.CategoryChildren(ctx, in.ParentID)
+				if err == nil {
+					return nil, children, nil
+				}
+			}
+		}
 		cats, err := gateway.Categories(ctx)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
-		return nil, cats, nil
+		depth := 1
+		if in.Full {
+			depth = -1
+		} else if in.MaxDepth != nil {
+			depth = *in.MaxDepth
+		}
+		pruned, ok := domain.PruneCategories(cats, in.ParentID, depth)
+		if !ok {
+			return nil, nil, fmt.Errorf("category_id %d not found", in.ParentID)
+		}
+		return nil, pruned, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "suggest_category",
+		Title:       "Suggest categories by keyword",
+		Description: "Suggest relevant OLX.ba categories for a search keyword (e.g. 'audi', 'iphone', 'stan') without pulling the full category tree.",
+		Annotations: readOnlyAnnotations("Suggest categories by keyword"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in suggestCategoryArgs) (*mcpsdk.CallToolResult, []domain.CategorySuggestion, error) {
+		if strings.TrimSpace(in.Keyword) == "" {
+			return nil, nil, fmt.Errorf("keyword must be non-empty")
+		}
+		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		if !ok {
+			return nil, nil, fmt.Errorf("gateway does not support category suggestions")
+		}
+		res, err := dg.SuggestCategories(ctx, in.Keyword)
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, res, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "find_category",
+		Title:       "Find categories by name",
+		Description: "Find OLX.ba categories matching a name and return their IDs and full tree paths (e.g. 'Vozila > Automobili').",
+		Annotations: readOnlyAnnotations("Find categories by name"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in findCategoryArgs) (*mcpsdk.CallToolResult, []domain.CategoryMatch, error) {
+		if strings.TrimSpace(in.Name) == "" {
+			return nil, nil, fmt.Errorf("name must be non-empty")
+		}
+		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		if !ok {
+			return nil, nil, fmt.Errorf("gateway does not support category search")
+		}
+		res, err := dg.FindCategories(ctx, in.Name)
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, res, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_category",
+		Title:       "Get category metadata",
+		Description: "Fetch metadata and listing rules for a single category (show_price, show_brand, brand_required, model_required, has_models, show_condition, shipping_available, listing_fee, base_listing_price).",
+		Annotations: readOnlyAnnotations("Get category metadata"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in categoryArgs) (*mcpsdk.CallToolResult, domain.CategoryDetail, error) {
+		if in.CategoryID <= 0 {
+			return nil, domain.CategoryDetail{}, fmt.Errorf("category_id must be positive")
+		}
+		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		if !ok {
+			return nil, domain.CategoryDetail{}, fmt.Errorf("gateway does not support category metadata lookup")
+		}
+		cat, err := dg.Category(ctx, in.CategoryID)
+		if err != nil {
+			return nil, domain.CategoryDetail{}, formatToolError(err)
+		}
+		return nil, cat, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_locations",
 		Title:       "List countries and cantons",
-		Description: "List countries and their cantons with IDs, for use as canton_id in search_listings.",
+		Description: "List BiH entities/regions and their cantons with IDs, for use as canton_id in search_listings.",
 		Annotations: readOnlyAnnotations("List countries and cantons"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, []domain.Country, error) {
 		countries, err := gateway.Locations(ctx)
@@ -670,16 +869,79 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name:        "list_cities",
-		Title:       "List canton cities",
-		Description: "List the cities of a canton with IDs, for use as city_id in search_listings.",
-		Annotations: readOnlyAnnotations("List canton cities"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in cantonArgs) (*mcpsdk.CallToolResult, []domain.City, error) {
-		cities, err := gateway.Cities(ctx, in.CantonID)
+		Name:        "list_countries",
+		Title:       "List countries",
+		Description: "List all countries recognized by OLX.ba with their IDs and ISO codes.",
+		Annotations: readOnlyAnnotations("List countries"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, []domain.Country, error) {
+		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		if !ok {
+			return nil, nil, fmt.Errorf("gateway does not support country listing")
+		}
+		countries, err := dg.Countries(ctx)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
+		return nil, countries, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "list_cities",
+		Title:       "List cities",
+		Description: "List cities of a canton (when canton_id is given) or all cities (when canton_id is omitted). Compact by default (omits lat/lon coordinates); pass full=true to include coordinates.",
+		Annotations: readOnlyAnnotations("List cities"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listCitiesArgs) (*mcpsdk.CallToolResult, any, error) {
+		var cities []domain.City
+		if in.CantonID > 0 {
+			c, err := gateway.Cities(ctx, in.CantonID)
+			if err != nil {
+				return nil, nil, formatToolError(err)
+			}
+			cities = c
+		} else {
+			countries, _, err := service.LoadCityHierarchy(ctx, gateway)
+			if err != nil {
+				return nil, nil, formatToolError(err)
+			}
+			for _, co := range countries {
+				for _, ca := range co.Cantons {
+					for _, city := range ca.Cities {
+						if city.CantonID == 0 {
+							city.CantonID = ca.ID
+						}
+						cities = append(cities, city)
+					}
+				}
+			}
+		}
+		if isCompact(in.Compact, in.Full) {
+			out := make([]domain.CompactCity, 0, len(cities))
+			for _, c := range cities {
+				out = append(out, c.Compact())
+			}
+			return nil, out, nil
+		}
 		return nil, cities, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_city",
+		Title:       "Get city detail",
+		Description: "Fetch detailed metadata for a single city ID (zip code, coordinates, canton_id, country_id).",
+		Annotations: readOnlyAnnotations("Get city detail"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in cityArgs) (*mcpsdk.CallToolResult, domain.CityDetail, error) {
+		if in.CityID <= 0 {
+			return nil, domain.CityDetail{}, fmt.Errorf("city_id must be positive")
+		}
+		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		if !ok {
+			return nil, domain.CityDetail{}, fmt.Errorf("gateway does not support single-city lookup")
+		}
+		city, err := dg.City(ctx, in.CityID)
+		if err != nil {
+			return nil, domain.CityDetail{}, formatToolError(err)
+		}
+		return nil, city, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
@@ -707,6 +969,23 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 			return nil, nil, formatToolError(err)
 		}
 		return nil, models, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "list_user_listings",
+		Title:       "List seller active listings",
+		Description: "Browse all active listings of a seller or shop by username. Supports paging, fields projection, and compact/full shaping.",
+		Annotations: readOnlyAnnotations("List seller active listings"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in userListingsArgs) (*mcpsdk.CallToolResult, any, error) {
+		doc, err := runMCPUserListings(ctx, gateway, in)
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		shaped, err := domain.ShapeSearchDocument(doc, domain.SplitFieldsSlice(in.Fields), isCompact(in.Compact, in.Full))
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, shaped, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{

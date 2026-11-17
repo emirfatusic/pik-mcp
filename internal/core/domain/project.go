@@ -1,0 +1,270 @@
+package domain
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+var fieldAliases = map[string]string{
+	"cc": "engine_cc", "engine": "engine_cc",
+	"kw": "power_kw", "power": "power_kw",
+	"dist": "distance_km", "distance": "distance_km",
+	"reg": "registered_until", "registered": "registered_until",
+	"avail": "available", "availability": "available",
+	"date": "created_at", "created": "created_at",
+	"renewed_at": "bumped_at", "renewed": "bumped_at", "bumped": "bumped_at",
+	"link": "url", "photos": "photo_count", "photo_count": "photo_count",
+	"seller_type": "seller.type",
+	"brand_name":  "brand", "model_name": "model",
+	"engine_cc": "engine_cc", "power_kw": "power_kw",
+	"score": "similarity_score",
+	"desc":  "description", "snippet": "description",
+	"area": "area_m2", "kvadrata": "area_m2", "m2": "area_m2",
+	"pm2": "price_per_m2", "price_m2": "price_per_m2", "km_m2": "price_per_m2",
+}
+
+// NormaliseField resolves user-friendly field aliases to canonical schema-v1 names.
+func NormaliseField(f string) string {
+	f = strings.ToLower(strings.TrimSpace(f))
+	if alias, ok := fieldAliases[f]; ok {
+		return alias
+	}
+	return f
+}
+
+// SplitFields parses a comma-separated field list into normalised field names.
+func SplitFields(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for _, f := range strings.Split(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, NormaliseField(f))
+		}
+	}
+	return out
+}
+
+// SplitFieldsSlice parses a slice of field specs (allowing comma-separated
+// entries) into normalised field names.
+func SplitFieldsSlice(vals []string) []string {
+	var out []string
+	for _, v := range vals {
+		out = append(out, SplitFields(v)...)
+	}
+	return out
+}
+
+// HasFieldName reports whether target appears in fields.
+func HasFieldName(fields []string, target string) bool {
+	for _, f := range fields {
+		if f == target {
+			return true
+		}
+	}
+	return false
+}
+
+// ProjectItems projects a slice of SearchItem to the requested fields.
+func ProjectItems(items []SearchItem, fields []string) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		m, err := Project(item, fields)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// Project marshals v to JSON and returns a map keeping only fields (including
+// dotted paths like price.amount or attributes.gorivo). When fields is empty,
+// the full decoded map is returned.
+func Project(v any, fields []string) (map[string]any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
+		return m, nil
+	}
+	projected := make(map[string]any, len(fields))
+	for _, f := range fields {
+		parts := strings.Split(f, ".")
+		if val, ok := LookupField(m, parts); ok {
+			setMap(projected, parts, val)
+		}
+	}
+	return projected, nil
+}
+
+// LookupField resolves a dotted field path inside a decoded SearchItem or DetailDoc map.
+func LookupField(m map[string]any, parts []string) (any, bool) {
+	if val, ok := lookupMap(m, parts); ok {
+		return val, true
+	}
+	if len(parts) >= 2 && parts[0] == "attributes" {
+		return lookupMap(m, append([]string{"detail"}, parts...))
+	}
+	if len(parts) == 1 {
+		switch parts[0] {
+		case "description", "short_description", "shipping", "free_delivery":
+			return lookupMap(m, append([]string{"detail"}, parts...))
+		}
+	}
+	return nil, false
+}
+
+func lookupMap(m map[string]any, path []string) (any, bool) {
+	var cur any = m
+	for _, p := range path {
+		mm, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur, ok = mm[p]
+		if !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+func setMap(m map[string]any, path []string, val any) {
+	if len(path) == 1 {
+		m[path[0]] = val
+		return
+	}
+	next, _ := m[path[0]].(map[string]any)
+	if next == nil {
+		next = map[string]any{}
+		m[path[0]] = next
+	}
+	setMap(next, path[1:], val)
+}
+
+// SlimData converts v through JSON and strips null/empty fields, per-item
+// schema_version, and (unless keepImages is true) image URL arrays.
+func SlimData(v any, keepImages bool) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("encoding JSON: %w", err)
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, fmt.Errorf("encoding JSON: %w", err)
+	}
+	return SlimValue(decoded, 0, keepImages), nil
+}
+
+// SlimValue recursively strips null values, empty containers, nested
+// schema_version keys, and image arrays (unless keepImages is true).
+func SlimValue(v any, depth int, keepImages bool) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if depth > 0 && k == "schema_version" {
+				continue
+			}
+			if k == "images" && !keepImages {
+				continue
+			}
+			sv := SlimValue(val, depth+1, keepImages)
+			if sv == nil {
+				continue
+			}
+			if m, ok := sv.(map[string]any); ok && len(m) == 0 {
+				continue
+			}
+			if arr, ok := sv.([]any); ok && len(arr) == 0 && depth > 0 {
+				continue
+			}
+			out[k] = sv
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(x))
+		for _, elem := range x {
+			out = append(out, SlimValue(elem, depth+1, keepImages))
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// ShapeSearchDocument applies field projection and/or compact slimming to a SearchDocument.
+// When neither fields nor compact is requested, doc is returned unchanged.
+func ShapeSearchDocument(doc SearchDocument, fields []string, compact bool) (any, error) {
+	if doc.Items == nil {
+		doc.Items = []SearchItem{}
+	}
+	if len(fields) > 0 {
+		projected, err := ProjectItems(doc.Items, fields)
+		if err != nil {
+			return nil, err
+		}
+		var itemsAny any = projected
+		if compact {
+			keepImages := HasFieldName(fields, "images")
+			slimmed, err := SlimData(projected, keepImages)
+			if err != nil {
+				return nil, err
+			}
+			itemsAny = slimmed
+		}
+		out := map[string]any{
+			"schema_version": doc.SchemaVersion,
+			"items":          itemsAny,
+			"meta":           doc.Meta,
+		}
+		if len(doc.Filters) > 0 {
+			out["filters"] = doc.Filters
+		}
+		if len(doc.Facets) > 0 {
+			out["facets"] = doc.Facets
+		}
+		return out, nil
+	}
+	if compact {
+		return SlimData(doc, false)
+	}
+	return doc, nil
+}
+
+// CompactDetailDoc applies field projection and/or compact trimming (dropping
+// seller medals, redundant single-entry cities, slug, and null/empty fields) to
+// a DetailDoc. When full is true and fields is empty, d is returned unchanged.
+func CompactDetailDoc(d *DetailDoc, fields []string, full bool) (any, error) {
+	if d == nil {
+		return nil, nil
+	}
+	if len(fields) > 0 {
+		m, err := Project(d, fields)
+		if err != nil {
+			return nil, err
+		}
+		if !full {
+			return SlimData(m, HasFieldName(fields, "images"))
+		}
+		return m, nil
+	}
+	if full {
+		return *d, nil
+	}
+	cp := *d
+	cp.Slug = ""
+	cp.Seller.Medals = nil
+	if len(cp.Cities) <= 1 {
+		cp.Cities = nil
+	}
+	return SlimData(cp, true)
+}
