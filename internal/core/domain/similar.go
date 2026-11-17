@@ -315,7 +315,8 @@ var dealBenchmarkStopWords = map[string]bool{
 	"benzin": true, "dizel": true, "plin": true, "hybrid": true, "hibrid": true,
 	"servis": true, "servisna": true, "kljuc": true, "kljuca": true, "vlasnik": true, "prvi": true,
 	"automatik": true, "manuelni": true, "manual": true, "dsg": true,
-	"usisivac": true, "usisivaci": true, "usisavac": true, "stapni": true, "akumulatorski": true, "aku": true, "bezicni": true,
+	"usisivac": true, "usisivaci": true, "usisavac": true, "vacuum": true, "cleaner": true,
+	"stapni": true, "akumulatorski": true, "aku": true, "bezicni": true, "2u1": true, "3u1": true, "4u1": true,
 	"busilica": true, "brusilica": true, "grijalica": true, "kalolifer": true, "freza": true, "snijeg": true,
 	"stolica": true, "uredska": true, "kancelarijska": true, "komplet": true, "set": true,
 }

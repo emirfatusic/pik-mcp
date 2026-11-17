@@ -521,6 +521,9 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 	if q := ExtractDealBenchmarkQuery("Akumulatorski štapni usisivač Xiaomi G20 Lite 18.000Pa usisivač", "Xiaomi"); q != "Xiaomi G20 Lite" {
 		t.Fatalf("ExtractDealBenchmarkQuery vacuum = %q", q)
 	}
+	if q := ExtractDealBenchmarkQuery("Stapni usisivac Xiaomi Vacuum Cleaner G20 Lite", "Xiaomi"); q != "Xiaomi G20 Lite" {
+		t.Fatalf("ExtractDealBenchmarkQuery vacuum cleaner = %q", q)
+	}
 	if q := ExtractDealBenchmarkQuery("STAPNI BEZICNI USISIVAC ! AKCIJA! NOVO!USISIVACI", ""); q != "" {
 		t.Fatalf("ExtractDealBenchmarkQuery generic vacuum = %q", q)
 	}
