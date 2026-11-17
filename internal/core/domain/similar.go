@@ -183,7 +183,7 @@ func isSpecUnitToken(tok string) bool {
 	unit := s[i:]
 	switch unit {
 	case "gb", "tb", "mb", "kb", "hz", "mhz", "ghz", "w", "kw", "ks", "mah",
-		"mp", "mm", "cm", "kg", "gr", "g", "l", "ml", "v", "a", "bit", "fps", "ms", "km", "god", "mj", "h", "in":
+		"mp", "mm", "cm", "kg", "gr", "g", "l", "ml", "v", "a", "bit", "fps", "ms", "km", "god", "mj", "h", "in", "pa":
 		return true
 	}
 	return false
@@ -315,6 +315,9 @@ var dealBenchmarkStopWords = map[string]bool{
 	"benzin": true, "dizel": true, "plin": true, "hybrid": true, "hibrid": true,
 	"servis": true, "servisna": true, "kljuc": true, "kljuca": true, "vlasnik": true, "prvi": true,
 	"automatik": true, "manuelni": true, "manual": true, "dsg": true,
+	"usisivac": true, "usisivaci": true, "usisavac": true, "stapni": true, "akumulatorski": true, "aku": true, "bezicni": true,
+	"busilica": true, "brusilica": true, "grijalica": true, "kalolifer": true, "freza": true, "snijeg": true,
+	"stolica": true, "uredska": true, "kancelarijska": true, "komplet": true, "set": true,
 }
 
 var dealCosmeticMarkers = map[string]bool{
