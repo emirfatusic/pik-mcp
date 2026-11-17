@@ -12,22 +12,24 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // ListingsCmd groups authenticated seller write operations on listings.
 // Note: `pik listing <id>` remains an alias for `pik show <id>`.
 type ListingsCmd struct {
-	Create   ListingsCreateCmd   `cmd:"" help:"Create a new listing in DRAFT status."`
-	Update   ListingsUpdateCmd   `cmd:"" help:"Update a listing (Note: first PUT on a DRAFT listing automatically publishes it to active)."`
-	Publish  ListingsPublishCmd  `cmd:"" help:"Publish a DRAFT listing to active."`
-	Delete   ListingsDeleteCmd   `cmd:"" help:"Permanently delete a listing (irreversible; requires --yes or TTY confirmation)."`
-	Finish   ListingsFinishCmd   `cmd:"" help:"Mark a listing as sold/finished."`
-	Hide     ListingsHideCmd     `cmd:"" help:"Temporarily hide an active listing."`
-	Unhide   ListingsUnhideCmd   `cmd:"" help:"Restore a hidden listing."`
-	Refresh  ListingsRefreshCmd  `cmd:"" help:"Bump a listing (uses free refresh quota first, then paid)."`
-	Image    ListingsImageCmd    `cmd:"" help:"Upload, delete, or set main cover image on a listing."`
-	Discount ListingsDiscountCmd `cmd:"" help:"Set or finish a listing discount."`
-	Sponsor  ListingsSponsorCmd  `cmd:"" help:"Check sponsorship price or sponsor a listing (spends real OLX credits)."`
+	Create       ListingsCreateCmd       `cmd:"" help:"Create a new listing in DRAFT status (pass --interactive for category-guided wizard)."`
+	Update       ListingsUpdateCmd       `cmd:"" help:"Update a listing (Note: first PUT on a DRAFT listing automatically publishes it to active)."`
+	Publish      ListingsPublishCmd      `cmd:"" help:"Publish a DRAFT listing to active."`
+	Delete       ListingsDeleteCmd       `cmd:"" help:"Permanently delete a listing (irreversible; requires --yes or TTY confirmation)."`
+	Finish       ListingsFinishCmd       `cmd:"" help:"Mark a listing as sold/finished."`
+	Hide         ListingsHideCmd         `cmd:"" help:"Temporarily hide an active listing."`
+	Unhide       ListingsUnhideCmd       `cmd:"" help:"Restore a hidden listing."`
+	Refresh      ListingsRefreshCmd      `cmd:"" help:"Bump a listing (uses free refresh quota first, then paid)."`
+	Image        ListingsImageCmd        `cmd:"" help:"Upload, delete, or set main cover image on a listing."`
+	Discount     ListingsDiscountCmd     `cmd:"" help:"Set or finish a listing discount."`
+	Sponsor      ListingsSponsorCmd      `cmd:"" help:"Check sponsorship price or sponsor a listing (spends real OLX credits)."`
+	PriceSuggest ListingsPriceSuggestCmd `cmd:"" name:"price-suggest" help:"Suggest competitive and fast-sale asking prices using live OLX market benchmarks."`
 }
 
 // ListingWriteFlags holds the shared fields for `listings create` and `listings update`.
@@ -165,6 +167,7 @@ func (f ListingWriteFlags) buildInput(ctx context.Context, gateway port.OlxGatew
 type ListingsCreateCmd struct {
 	HTTPFlags         `embed:""`
 	ListingWriteFlags `embed:""`
+	Interactive       bool `name:"interactive" short:"i" help:"Run category-guided interactive listing wizard."`
 	JSON              bool `name:"json" help:"Emit JSON output."`
 }
 
@@ -173,6 +176,9 @@ func (c *ListingsCreateCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 	wg, ok := port.AsWriteGateway(gateway)
 	if !ok {
 		return fmt.Errorf("gateway does not support listing creation")
+	}
+	if c.Interactive {
+		return c.runInteractive(ctx, gateway, wg, out)
 	}
 	in, err := c.ListingWriteFlags.buildInput(ctx, gateway)
 	if err != nil {
@@ -604,4 +610,91 @@ func confirmAction(yes bool, prompt string) error {
 		return errors.New("cancelled by user")
 	}
 	return nil
+}
+
+// ListingsPriceSuggestCmd benchmarks a listing or synthetic spec against live market ads.
+type ListingsPriceSuggestCmd struct {
+	HTTPFlags     `embed:""`
+	ID            string   `arg:"" optional:"" help:"Draft or active listing ID or OLX.ba URL."`
+	Title         string   `name:"title" help:"Listing title (for pre-creation estimates or override)."`
+	CategoryID    int      `name:"category-id" short:"c" help:"Category ID."`
+	BrandID       int      `name:"brand-id" help:"Brand ID."`
+	ModelID       int      `name:"model-id" help:"Model ID."`
+	State         string   `name:"state" help:"Condition state: new or used."`
+	CantonID      []int    `name:"canton-id" help:"Restrict comparable search to canton IDs."`
+	CityID        []int    `name:"city-id" help:"Restrict comparable search to city IDs."`
+	Attr          []string `name:"attr" help:"Attribute spec CODE:VALUE (e.g. godiste:2018, stanje:Novogradnja), repeatable."`
+	AreaM2        *float64 `name:"area-m2" help:"Real estate area in m2 (scales KM/m2 into KM)."`
+	Price         *float64 `name:"price" help:"Target asking price in KM to compare against market."`
+	MaxCandidates int      `name:"max-candidates" default:"25" help:"Maximum comparable listings to inspect."`
+	MaxPages      int      `name:"max-pages" default:"2" help:"Maximum search pages per benchmark query."`
+	JSON          bool     `name:"json" help:"Emit JSON output."`
+}
+
+func (c *ListingsPriceSuggestCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+	port.Configure(gateway, c.HTTPFlags.options())
+	res, err := service.SuggestListingPrice(ctx, gateway, service.PriceSuggestRequest{
+		IDOrURL:       c.ID,
+		Title:         c.Title,
+		CategoryID:    c.CategoryID,
+		BrandID:       c.BrandID,
+		ModelID:       c.ModelID,
+		State:         c.State,
+		CantonIDs:     c.CantonID,
+		CityIDs:       c.CityID,
+		AttrSpecs:     c.Attr,
+		AreaM2:        c.AreaM2,
+		AskingPrice:   c.Price,
+		MaxCandidates: c.MaxCandidates,
+		MaxPages:      c.MaxPages,
+	})
+	if err != nil {
+		return err
+	}
+	if c.JSON {
+		return writeJSONDoc(out, res, true)
+	}
+	printPriceSuggestion(out, res)
+	return nil
+}
+
+func printPriceSuggestion(out io.Writer, s domain.PriceSuggestion) {
+	heading := s.Title
+	if heading == "" && s.ListingID > 0 {
+		heading = fmt.Sprintf("Listing #%d", s.ListingID)
+	} else if heading == "" {
+		heading = fmt.Sprintf("Category #%d", s.CategoryID)
+	}
+	if s.ListingID > 0 && s.Title != "" {
+		fmt.Fprintf(out, "Price suggestion for #%d: %s\n", s.ListingID, s.Title)
+	} else {
+		fmt.Fprintf(out, "Price suggestion for %s\n", heading)
+	}
+	if s.BenchmarkQuery != "" {
+		fmt.Fprintf(out, "  Benchmark:   %s (%d samples, confidence: %s)\n", s.BenchmarkQuery, s.SampleSize, s.Confidence)
+	} else {
+		fmt.Fprintf(out, "  Samples:     %d (confidence: %s)\n", s.SampleSize, s.Confidence)
+	}
+	if s.UnitStats != nil {
+		fmt.Fprintf(out, "  KM/m2 range: p25 %.2f · median %.2f · p75 %.2f KM/m2\n", s.UnitStats.P25, s.UnitStats.Median, s.UnitStats.P75)
+		if s.FastSalePerM2 != nil && s.CompetitivePerM2 != nil {
+			fmt.Fprintf(out, "  Suggested/m2: fast-sale %.2f · competitive %.2f KM/m2\n", *s.FastSalePerM2, *s.CompetitivePerM2)
+		}
+	}
+	if s.Stats != nil {
+		fmt.Fprintf(out, "  Market KM:   min %.2f · p25 %.2f · median %.2f · p75 %.2f · max %.2f KM\n",
+			s.Stats.Min, s.Stats.P25, s.Stats.Median, s.Stats.P75, s.Stats.Max)
+	}
+	if s.FastSalePriceKM != nil && s.CompetitivePriceKM != nil {
+		fmt.Fprintf(out, "  Fast-sale:   %.2f KM\n", *s.FastSalePriceKM)
+		fmt.Fprintf(out, "  Competitive: %.2f KM\n", *s.CompetitivePriceKM)
+	}
+	if s.Comparison != nil {
+		fmt.Fprintf(out, "  Your price:  %.2f KM (%s)\n", s.Comparison.CurrentPriceKM, s.Comparison.Summary)
+	} else if s.CurrentPriceKM != nil {
+		fmt.Fprintf(out, "  Your price:  %.2f KM\n", *s.CurrentPriceKM)
+	}
+	for _, note := range s.Notes {
+		fmt.Fprintf(out, "  Note:        %s\n", note)
+	}
 }

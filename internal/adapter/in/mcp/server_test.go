@@ -436,8 +436,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 25 {
-		t.Fatalf("expected 25 default tools (21 read-only + 4 watch tools), got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 26 {
+		t.Fatalf("expected 26 default tools (22 read-only + 4 watch tools), got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -693,8 +693,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stdio ListTools: %v", err)
 		}
-		if len(toolsRes.Tools) != 25 {
-			t.Fatalf("expected 25 tools over stdio, got %d", len(toolsRes.Tools))
+		if len(toolsRes.Tools) != 26 {
+			t.Fatalf("expected 26 tools over stdio, got %d", len(toolsRes.Tools))
 		}
 
 		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -762,8 +762,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 				if err != nil {
 					t.Fatalf("stdio ListTools (%s): %v", tc.name, err)
 				}
-				if len(toolsRes.Tools) != 39 {
-					t.Fatalf("expected 39 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
+				if len(toolsRes.Tools) != 40 {
+					t.Fatalf("expected 40 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
 				}
 
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -960,5 +960,98 @@ func TestMCPElicitationFlow(t *testing.T) {
 	}
 	if !plainRes.IsError || !strings.Contains(assertToolText(t, plainRes), "pik login") {
 		t.Fatalf("expected actionable olx login error for non-eliciting client, got %s", assertToolText(t, plainRes))
+	}
+}
+
+func TestMCPSuggestListingPrice(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/listings/777":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":          777,
+				"title":       "ThinkPad T14 Gen 2",
+				"category_id": 39,
+				"price":       1400,
+				"status":      "inactive",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": 1, "title": "Lenovo ThinkPad T14 Gen 2", "category_id": 39, "price": 1000, "available": true, "status": "active"},
+					{"id": 2, "title": "Lenovo ThinkPad T14 Gen 2", "category_id": 39, "price": 1100, "available": true, "status": "active"},
+					{"id": 3, "title": "Lenovo ThinkPad T14 Gen 2", "category_id": 39, "price": 1200, "available": true, "status": "active"},
+					{"id": 4, "title": "Lenovo ThinkPad T14 Gen 2", "category_id": 39, "price": 1300, "available": true, "status": "active"},
+				},
+				"meta": map[string]any{"total": 4, "last_page": 1, "current_page": 1, "per_page": 40},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	gw := olx.NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		NoCache:     true,
+		RPS:         100,
+		Concurrency: 4,
+		MaxRetries:  0,
+	})
+	mcpSrv := NewServer(gw)
+	ctx := context.Background()
+	st, ct := mcpsdk.NewInMemoryTransports()
+	ss, err := mcpSrv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	defer ss.Close()
+	cs, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "price-test", Version: "1.0.0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer cs.Close()
+
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "suggest_listing_price",
+		Arguments: map[string]any{"id_or_url": "777"},
+	})
+	if err != nil {
+		t.Fatalf("CallTool suggest_listing_price: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("suggest_listing_price error: %s", assertToolText(t, res))
+	}
+	var doc domain.PriceSuggestion
+	if err := json.Unmarshal([]byte(assertToolText(t, res)), &doc); err != nil {
+		t.Fatalf("decode PriceSuggestion: %v", err)
+	}
+	if doc.SampleSize != 4 || doc.Stats == nil || doc.Stats.Median != 1150 {
+		t.Fatalf("unexpected PriceSuggestion: %+v", doc)
+	}
+	if doc.Comparison == nil || doc.Comparison.Position != "overpriced" {
+		t.Fatalf("expected overpriced comparison for 1400 vs 1150, got %+v", doc.Comparison)
+	}
+
+	// Synthetic call without ID
+	res2, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: "suggest_listing_price",
+		Arguments: map[string]any{
+			"title":        "ThinkPad T14 Gen 2",
+			"category_id":  39,
+			"asking_price": 1120,
+		},
+	})
+	if err != nil || res2.IsError {
+		t.Fatalf("synthetic suggest_listing_price failed: err=%v res=%+v", err, res2)
+	}
+	var doc2 domain.PriceSuggestion
+	if err := json.Unmarshal([]byte(assertToolText(t, res2)), &doc2); err != nil {
+		t.Fatalf("decode PriceSuggestion 2: %v", err)
+	}
+	if doc2.Comparison == nil || doc2.Comparison.Position != "competitive" {
+		t.Fatalf("expected competitive comparison for 1120 vs 1150, got %+v", doc2.Comparison)
 	}
 }

@@ -84,8 +84,11 @@ pik me
 pik my-listings --state active        # active | finished | inactive | expired | hidden
 pik limits
 
-# Listing CRUD & lifecycle (note: first update on a DRAFT listing auto-publishes on OLX.ba).
+# Listing CRUD, pricing assistant & lifecycle (note: first update on a DRAFT listing auto-publishes on OLX.ba).
+pik listings create --interactive
 pik listings create --title "ThinkPad T14" -c 39 --price 1250 --state used --city-id 120
+pik listings price-suggest 80511083
+pik listings price-suggest --title "Golf 7 2.0 TDI" -c 18 --attr godiste:2016 --price 21000
 pik listings update 80511083 --price 1190
 pik listings publish 80511083
 pik listings refresh 80511083
@@ -114,8 +117,8 @@ olx
 
 Three tabs, switched with `tab` / `shift+tab` (`?` opens context-sensitive help):
 
-- **Search** — filter form (keyword, price range, category/brand/model, canton/city, condition, listing type, sort) with live picker lists (`/` to filter, `enter` to pick), an interactive category-attribute editor with enum values, boolean equipment and numeric ranges, a scrollable results list, a scrollable hydrated detail view (`enter` opens, `esc` goes back, `r` retries a failed load), and **Watches** (`ctrl+w` saves the current search form as a named watch; `ctrl+o` / `w` opens the Watch overlay showing unseen matches & price drops, live checks with `r`/`R`, mark seen with `c`, and delete with `d`). `ctrl+s` searches from anywhere in the form; `o` opens an ad in the browser.
-- **Account** — sign in/out (`auth.json` with `0600` permissions; raw passwords are never saved), view live `/me` profile, OLX credit balance, and posting/refresh quotas, and browse your own listings across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden` (`↓` into listings, `1`–`5` or `←`/`→` switch state, `n`/`p` paginate, `enter` opens detail, `o` opens in browser, `b` bump/refresh, `v` hide/unhide, `a` publish inactive, `x` finish/mark sold, `d` delete with confirmation).
+- **Search** — filter form (keyword, price range, category/brand/model, canton/city, condition, listing type, sort) with live picker lists (`/` to filter, `enter` to pick), an interactive category-attribute editor with enum values, boolean equipment and numeric ranges, a scrollable results list, a scrollable hydrated detail view (`enter` opens, `m` fetches an inline market price hint, `esc` goes back, `r` retries a failed load), and **Watches** (`ctrl+w` saves the current search form as a named watch; `ctrl+o` / `w` opens the Watch overlay showing unseen matches & price drops, live checks with `r`/`R`, mark seen with `c`, and delete with `d`). `ctrl+s` searches from anywhere in the form; `o` opens an ad in the browser.
+- **Account** — sign in/out (`auth.json` with `0600` permissions; raw passwords are never saved), view live `/me` profile, OLX credit balance, and posting/refresh quotas, and browse your own listings across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden` (`↓` into listings, `1`–`5` or `←`/`→` switch state, `n`/`p` paginate, `enter` opens detail with automatic inline market price hint [`m` to refresh], `o` opens in browser, `e` quick price edit with DRAFT auto-publish warning, `c`/`%` set or end 3/7/30-day discount, `i` view/promote main image, `b` bump/refresh, `v` hide/unhide, `a` publish inactive, `x` finish/mark sold, `d` delete with confirmation).
 - **MCP** — configure the MCP server (transport, listen address, static token, OAuth, cloudflared tunnel, and `Writes` / `--enable-writes`), persist settings with `ctrl+s`, and start/stop the server from inside the TUI while its logs stream to a console. Settings are saved to `~/.config/olx-ba/tui.json`.
 
 The stdio transport cannot run inside the TUI (it would take over the terminal) — use the HTTP transport in the MCP tab, or run `pik mcp` in a separate terminal.
@@ -128,8 +131,8 @@ Serve over stdio (default):
 pik mcp
 ```
 
-Default tools (25 tools enabled by default):
-- **Search & analytics:** `search_listings`, `get_listing`, `find_deals`, `find_similar`
+Default tools (26 tools enabled by default):
+- **Search & analytics:** `search_listings`, `get_listing`, `find_deals`, `find_similar`, `suggest_listing_price`
 - **Discovery & taxonomy:** `list_categories`, `suggest_category`, `find_category`, `get_category`, `list_attributes`, `list_locations`, `list_countries`, `list_cities`, `get_city`, `list_brands`, `list_models`, `list_user_listings`
 - **Saved watches:** `watch_list`, `watch_add`, `watch_run`, `watch_remove`
 - **Account reads (authenticated):** `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price`

@@ -47,6 +47,12 @@ type accountDetailMsg struct {
 	err    string
 }
 
+type accountPriceHintMsg struct {
+	id   int
+	hint domain.PriceSuggestion
+	err  string
+}
+
 type accountMutationMsg struct {
 	action string
 	id     int
@@ -131,10 +137,16 @@ type inventoryModel struct {
 	loading  bool
 	mutating bool
 
-	viewMode invViewMode
-	results  resultsModel
-	detail   detailModel
-	details  map[int]domain.ListingDetail
+	viewMode   invViewMode
+	results    resultsModel
+	detail     detailModel
+	details    map[int]domain.ListingDetail
+	priceHints map[int]domain.PriceSuggestion
+
+	modal         invModalKind
+	priceModal    priceEditModal
+	discountModal discountEditModal
+	imagesModal   imagesEditModal
 
 	listingLimits *domain.ListingLimits
 	refreshLimits *domain.RefreshLimits
@@ -149,9 +161,10 @@ type inventoryModel struct {
 
 func newInventoryModel() inventoryModel {
 	return inventoryModel{
-		state:   domain.ListingStateActive,
-		page:    1,
-		details: map[int]domain.ListingDetail{},
+		state:      domain.ListingStateActive,
+		page:       1,
+		details:    map[int]domain.ListingDetail{},
+		priceHints: map[int]domain.PriceSuggestion{},
 	}
 }
 
@@ -206,6 +219,7 @@ func (m inventoryModel) availableActionLabels() []string {
 			}
 		}
 	}
+	labels = append(labels, "e price", "c discount", "i images")
 	return labels
 }
 
@@ -367,9 +381,11 @@ func (m inventoryModel) detailFooterLines(width int, hasWrite bool) []string {
 	if m.info != "" {
 		return []string{styleAccent.Render(truncateWidth(m.info, width))}
 	}
-	hints := []string{"esc back", "o open"}
+	hints := []string{"esc back", "o open", "m market"}
 	if hasWrite {
 		hints = append(hints, m.availableActionLabels()...)
+	} else {
+		hints = append(hints, "i images")
 	}
 	return []string{styleDim.Render(truncateWidth(strings.Join(hints, " · "), width))}
 }

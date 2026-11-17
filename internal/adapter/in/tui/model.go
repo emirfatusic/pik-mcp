@@ -94,12 +94,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case accountStatusMsg, accountLoginMsg, accountLogoutMsg,
-		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountMutationMsg:
+		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg:
 		var cmd tea.Cmd
 		m.account, cmd = m.account.Update(msg)
 		return m, cmd
 
-	case watchesLoadedMsg, watchSavedMsg, watchRunOneMsg, watchRunAllMsg, watchSeenMsg, watchRemovedMsg:
+	case watchesLoadedMsg, watchSavedMsg, watchRunOneMsg, watchRunAllMsg, watchSeenMsg, watchRemovedMsg, searchPriceHintMsg:
 		var cmd tea.Cmd
 		m.search, cmd = m.search.Update(msg)
 		return m, cmd

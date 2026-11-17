@@ -109,6 +109,22 @@ type similarArgs struct {
 	Limit         int     `json:"limit,omitempty" jsonschema:"maximum comparable listings to return (default 15)"`
 }
 
+type suggestPriceArgs struct {
+	IDOrURL       string   `json:"id_or_url,omitempty" jsonschema:"draft or active listing ID or OLX.ba URL"`
+	Title         string   `json:"title,omitempty" jsonschema:"listing title (for pre-creation estimates or override)"`
+	CategoryID    int      `json:"category_id,omitempty" jsonschema:"category ID from suggest_category, find_category, or list_categories"`
+	BrandID       int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
+	ModelID       int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
+	State         string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
+	CantonID      int      `json:"canton_id,omitempty" jsonschema:"optional canton ID from list_locations"`
+	CityID        int      `json:"city_id,omitempty" jsonschema:"optional city ID from list_cities"`
+	Attrs         []string `json:"attrs,omitempty" jsonschema:"attribute specs CODE:VALUE (e.g. ['godiste:2018','stanje:Novogradnja'])"`
+	AreaM2        *float64 `json:"area_m2,omitempty" jsonschema:"real estate area in m2 (scales KM/m2 benchmarks into total KM)"`
+	AskingPrice   *float64 `json:"asking_price,omitempty" jsonschema:"target asking price in KM to compare against market stats"`
+	MaxCandidates int      `json:"max_candidates,omitempty" jsonschema:"max comparable listings to inspect (default 25)"`
+	MaxPages      int      `json:"max_pages,omitempty" jsonschema:"max search pages per benchmark query (default 2)"`
+}
+
 func (a searchArgs) toQuery() domain.SearchQuery {
 	q := domain.SearchQuery{
 		Keyword:     a.Keyword,
@@ -580,6 +596,31 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 	})
 }
 
+func runMCPSuggestPrice(ctx context.Context, gateway port.OlxGateway, in suggestPriceArgs) (domain.PriceSuggestion, error) {
+	var cantons, cities []int
+	if in.CantonID != 0 {
+		cantons = []int{in.CantonID}
+	}
+	if in.CityID != 0 {
+		cities = []int{in.CityID}
+	}
+	return service.SuggestListingPrice(ctx, gateway, service.PriceSuggestRequest{
+		IDOrURL:       in.IDOrURL,
+		Title:         in.Title,
+		CategoryID:    in.CategoryID,
+		BrandID:       in.BrandID,
+		ModelID:       in.ModelID,
+		State:         in.State,
+		CantonIDs:     cantons,
+		CityIDs:       cities,
+		AttrSpecs:     in.Attrs,
+		AreaM2:        in.AreaM2,
+		AskingPrice:   in.AskingPrice,
+		MaxCandidates: in.MaxCandidates,
+		MaxPages:      in.MaxPages,
+	})
+}
+
 func runMCPUserListings(ctx context.Context, gateway port.OlxGateway, in userListingsArgs) (domain.SearchDocument, error) {
 	dg, ok := gateway.(port.OlxDiscoveryGateway)
 	if !ok {
@@ -695,7 +736,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
 		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
 		"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
-		"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n" +
+		"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings; suggest_listing_price recommends competitive and fast-sale asking prices for a draft/active listing ID or title+category+attrs.\n" +
 		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking), watch_run (by name or all=true), and watch_remove.\n" +
 		"- Authenticated account inspection: get_me (profile + OLX credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
 	if opts.EnableWrites {
@@ -1032,6 +1073,20 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		doc, err := runMCPSimilar(ctx, gateway, in)
 		if err != nil {
 			return nil, service.SimilarDocument{}, formatToolError(err)
+		}
+		return nil, doc, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:  "suggest_listing_price",
+		Title: "Suggest listing asking price",
+		Description: "Benchmark a draft/active listing ID or title+category+attributes against live OLX market peers to compute " +
+			"sample size, p25/median/p75 KM (and KM/m2 for real estate), recommended fast-sale and competitive asking prices, and seller price comparison.",
+		Annotations: readOnlyAnnotations("Suggest listing asking price"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in suggestPriceArgs) (*mcpsdk.CallToolResult, domain.PriceSuggestion, error) {
+		doc, err := runMCPSuggestPrice(ctx, gateway, in)
+		if err != nil {
+			return nil, domain.PriceSuggestion{}, formatToolError(err)
 		}
 		return nil, doc, nil
 	})

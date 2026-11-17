@@ -14,6 +14,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // searchState is the active sub-view of the Search tab.
@@ -80,6 +81,12 @@ type detailLoadedMsg struct {
 	err    string
 }
 
+type searchPriceHintMsg struct {
+	id   int
+	hint domain.PriceSuggestion
+	err  string
+}
+
 func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case adsLoadedMsg:
@@ -113,6 +120,17 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 		}
 		m.details[msg.id] = msg.detail
 		m.detail.setDetail(msg.detail)
+		return m, nil
+
+	case searchPriceHintMsg:
+		if m.state != stateDetail || m.detail.ad.ID != msg.id {
+			return m, nil
+		}
+		if msg.err != "" {
+			m.detail.failPriceHint(msg.err)
+			return m, nil
+		}
+		m.detail.setPriceHint(msg.hint)
 		return m, nil
 
 	case watchesLoadedMsg:
@@ -404,6 +422,13 @@ func (m searchModel) updateDetail(msg tea.Msg) (searchModel, tea.Cmd) {
 				return m, m.fetchDetail(m.detail.ad.ID)
 			}
 			return m, nil
+		case msg.String() == "m":
+			if !m.detail.priceLoading {
+				m.detail.priceLoading = true
+				m.detail.priceErr = ""
+				return m, m.fetchPriceHint(m.detail.ad.ID)
+			}
+			return m, nil
 		case key.Matches(msg, keys.up):
 			m.detail.scroll(-1)
 			return m, nil
@@ -480,6 +505,20 @@ func (m searchModel) fetchDetail(id int) tea.Cmd {
 	}
 }
 
+func (m searchModel) fetchPriceHint(id int) tea.Cmd {
+	return func() tea.Msg {
+		hint, err := service.SuggestListingPrice(m.ctx, m.gateway, service.PriceSuggestRequest{
+			IDOrURL:       strconv.Itoa(id),
+			MaxPages:      1,
+			MaxCandidates: 15,
+		})
+		if err != nil {
+			return searchPriceHintMsg{id: id, err: err.Error()}
+		}
+		return searchPriceHintMsg{id: id, hint: hint}
+	}
+}
+
 func (m *searchModel) resize(width, height int) {
 	m.width, m.height = width, height
 	if m.state == statePicker {
@@ -526,7 +565,7 @@ func (m searchModel) hints() string {
 	case stateResults:
 		return "↑/↓ move · enter detail · o open · f filters · ctrl+w save watch · w watches · ? help"
 	case stateDetail:
-		return "↑/↓ scroll · o open · esc back · r retry · ? help"
+		return "↑/↓ scroll · o open · m market · esc back · r retry · ? help"
 	case stateWatchSave:
 		return "enter save · ↑/↓ move · esc cancel"
 	case stateWatches:
@@ -578,7 +617,7 @@ func (m searchModel) help() [][2]string {
 	return [][2]string{
 		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s search · ctrl+w save watch · ctrl+o/w watches"},
 		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages · w watches"},
-		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · o open · r retry · esc back"},
+		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · o open · m market price · r retry · esc back"},
 		{"attributes", "enter edit · / filter · d clear · c clear all · esc back; values: space toggle · enter apply"},
 		{"watches", "↑/↓ select · enter events/check · r check · R check all · c mark seen · d delete · esc back"},
 	}

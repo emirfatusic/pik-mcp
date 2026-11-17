@@ -67,7 +67,7 @@ func runNonTickCmds(m Model, cmd tea.Cmd) Model {
 		}
 		return m
 	case accountStatusMsg, accountLoginMsg, accountLogoutMsg,
-		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountMutationMsg:
+		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg:
 		next, nextCmd := m.Update(v)
 		return runNonTickCmds(next.(Model), nextCmd)
 	default:
@@ -480,5 +480,177 @@ func TestTUISellerInventoryReadOnlyAccountFallback(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "ReadOnly Item") {
 		t.Fatalf("expected listing visible in read-only mode:\n%s", m.View())
+	}
+}
+
+type phase7SellerStubGateway struct {
+	sellerWriteStubGateway
+	peers        []domain.Ad
+	lastPrice    *float64
+	lastDiscount *domain.DiscountRequest
+	lastMainImg  string
+}
+
+func (g *phase7SellerStubGateway) SearchAds(context.Context, domain.SearchQuery) (domain.SearchResult, error) {
+	return domain.SearchResult{
+		Ads:  g.peers,
+		Meta: domain.SearchMeta{Total: len(g.peers), CurrentPage: 1, LastPage: 1},
+	}, nil
+}
+
+func (g *phase7SellerStubGateway) UpdateListing(_ context.Context, id int, in domain.ListingWriteInput) (domain.ListingMutationResult, error) {
+	g.lastPrice = in.Price
+	return g.record("update", id), nil
+}
+
+func (g *phase7SellerStubGateway) SetDiscount(_ context.Context, id int, req domain.DiscountRequest) (domain.ListingMutationResult, error) {
+	cp := req
+	g.lastDiscount = &cp
+	return g.record("discount", id), nil
+}
+
+func (g *phase7SellerStubGateway) SetMainListingImage(_ context.Context, id int, imageID string) (domain.ListingMutationResult, error) {
+	g.lastMainImg = imageID
+	return g.record("image_main", id), nil
+}
+
+func TestTUISellerPriceDiscountImagesAndMarketHint(t *testing.T) {
+	gw := &phase7SellerStubGateway{
+		sellerWriteStubGateway: sellerWriteStubGateway{
+			accountOnlyStubGateway: accountOnlyStubGateway{
+				authStubGateway: authStubGateway{
+					status: domain.AuthStatus{Authenticated: true, Source: domain.AuthSourceFile, Username: "seller"},
+				},
+				listings: map[domain.ListingState][]domain.Ad{
+					domain.ListingStateActive: {
+						{ID: 701, Title: "Golf 7 2.0 TDI", CategoryID: 18, Price: 21000, DisplayPrice: "21.000 KM", Status: "active", Available: true},
+					},
+					domain.ListingStateInactive: {
+						{ID: 702, Title: "Draft Laptop", CategoryID: 39, Price: 900, DisplayPrice: "900 KM", Status: "inactive"},
+					},
+				},
+				detailByID: map[int]domain.ListingDetail{
+					701: {
+						ID:         701,
+						Title:      "Golf 7 2.0 TDI",
+						CategoryID: 18,
+						Price:      21000,
+						Status:     "active",
+						Available:  true,
+						Images: []string{
+							"https://cdn.olx.ba/artikli/701/img-1.jpg",
+							"https://cdn.olx.ba/artikli/701/img-2.jpg",
+						},
+					},
+					702: {
+						ID:         702,
+						Title:      "Draft Laptop",
+						CategoryID: 39,
+						Price:      900,
+						Status:     "inactive",
+					},
+				},
+			},
+		},
+		peers: []domain.Ad{
+			{ID: 801, Title: "Golf 7 2.0 TDI", CategoryID: 18, Price: 18000, Status: "active", Available: true},
+			{ID: 802, Title: "Golf 7 2.0 TDI", CategoryID: 18, Price: 19000, Status: "active", Available: true},
+			{ID: 803, Title: "Golf 7 2.0 TDI", CategoryID: 18, Price: 20000, Status: "active", Available: true},
+			{ID: 804, Title: "Golf 7 2.0 TDI", CategoryID: 18, Price: 21000, Status: "active", Available: true},
+		},
+	}
+
+	m := newModel(context.Background(), gw)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})
+	m = runNonTickCmds(updated.(Model), updated.(Model).Init())
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab}) // Account tab
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown}) // focus inventory
+	m = updated.(Model)
+
+	// 1. Open detail on #701 -> auto-loads detail + inline market price hint.
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runNonTickCmds(updated.(Model), cmd)
+	detView := m.View()
+	if !strings.Contains(detView, "Market:") || !strings.Contains(detView, "fast-sale") || !strings.Contains(detView, "competitive") {
+		t.Fatalf("expected inline market price hint in detail view:\n%s", detView)
+	}
+
+	// 2. Open Discount modal ('c'), enter 18500, pick 30 days, and Apply Discount.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	m = updated.(Model)
+	if m.account.inv.modal != invModalDiscount {
+		t.Fatalf("expected discount modal open, got %v", m.account.inv.modal)
+	}
+	if m.quittable() {
+		t.Fatal("quittable() must be false while discount modal is open")
+	}
+	m = typeRunes(m, "18500")
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown}) // focus duration
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight}) // 7 -> 30 days
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown}) // focus Apply Discount
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if gw.lastDiscount == nil || gw.lastDiscount.Price != 18500 || gw.lastDiscount.Days != 30 {
+		t.Fatalf("expected SetDiscount(18500, 30d), got %+v", gw.lastDiscount)
+	}
+
+	// Also test End Discount via Discount modal.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'%'}})
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})  // duration
+	updated, _ = updated.(Model).Update(tea.KeyMsg{Type: tea.KeyDown})  // apply
+	updated, _ = updated.(Model).Update(tea.KeyMsg{Type: tea.KeyRight}) // end discount
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if len(gw.actions) < 2 || gw.actions[len(gw.actions)-1] != "discount_finish" {
+		t.Fatalf("expected discount_finish action, got %v", gw.actions)
+	}
+
+	// 3. Open Images modal ('i'), select second image, promote to main cover.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = updated.(Model)
+	if m.account.inv.modal != invModalImages {
+		t.Fatalf("expected images modal open, got %v", m.account.inv.modal)
+	}
+	if !strings.Contains(m.View(), "img-2.jpg") {
+		t.Fatalf("expected listing images in images modal:\n%s", m.View())
+	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if gw.lastMainImg != "img-2" {
+		t.Fatalf("expected SetMainListingImage('img-2'), got %q", gw.lastMainImg)
+	}
+
+	// 4. Back to list, switch to inactive ('3'), open Quick Price Edit ('e') -> verify DRAFT auto-publish warning & update.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m = updated.(Model)
+	if m.account.inv.modal != invModalPrice {
+		t.Fatalf("expected price modal open, got %v", m.account.inv.modal)
+	}
+	priceView := m.View()
+	if !strings.Contains(priceView, "DRAFT") || !strings.Contains(priceView, "automatically publishes") {
+		t.Fatalf("expected explicit DRAFT auto-publish warning on inactive listing price modal:\n%s", priceView)
+	}
+	// Clear pre-filled "900" and enter "850"
+	for range 4 {
+		updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = updated.(Model)
+	}
+	m = typeRunes(m, "850")
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if gw.lastPrice == nil || *gw.lastPrice != 850 {
+		t.Fatalf("expected UpdateListing price 850, got %v", gw.lastPrice)
 	}
 }

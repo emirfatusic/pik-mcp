@@ -135,10 +135,25 @@ func (c *Client) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.Se
 func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, error) {
 	var resp domain.ListingDetail
 	url := fmt.Sprintf("%s/listings/%d", c.baseURL(), id)
-	if err := c.getJSON(ctx, url, &resp); err != nil {
-		return domain.ListingDetail{}, err
+	err := c.getJSON(ctx, url, &resp)
+	if err == nil {
+		return resp, nil
 	}
-	return resp, nil
+	// Draft/inactive seller listings return 403/404 unauthenticated; retry with
+	// configured local credentials without caching or interactive elicitation.
+	if (errors.Is(err, ErrNotFound) || errors.Is(err, ErrBlocked)) && !c.options().Offline {
+		path, pathErr := authFilePath()
+		if creds, credErr := c.inspectCreds(path, pathErr); credErr == nil && !creds.isEmpty() {
+			if body, authErr := c.doAuthed(ctx, http.MethodGet, url, nil, true, false); authErr == nil {
+				if decErr := json.Unmarshal(body, &resp); decErr == nil {
+					return resp, nil
+				}
+			} else {
+				return domain.ListingDetail{}, authErr
+			}
+		}
+	}
+	return domain.ListingDetail{}, err
 }
 
 // Categories implements port.OlxGateway.

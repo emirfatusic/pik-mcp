@@ -21,6 +21,10 @@ type detailModel struct {
 	loading bool
 	err     string
 
+	priceHint    *domain.PriceSuggestion
+	priceLoading bool
+	priceErr     string
+
 	width  int
 	height int
 	offset int
@@ -41,6 +45,17 @@ func (m *detailModel) fail(err string) {
 	m.loading = false
 	m.err = err
 	m.offset = 0
+}
+
+func (m *detailModel) setPriceHint(s domain.PriceSuggestion) {
+	m.priceHint = &s
+	m.priceLoading = false
+	m.priceErr = ""
+}
+
+func (m *detailModel) failPriceHint(err string) {
+	m.priceLoading = false
+	m.priceErr = err
 }
 
 func (m *detailModel) scroll(delta int) {
@@ -126,6 +141,31 @@ func (m detailModel) contentLines() []string {
 		addStyled(styleDim, "was "+domain.FormatMoney(*item.Price.Regular, domain.CurrencyKM))
 		if item.Price.DiscountEndsAt != nil {
 			addStyled(styleDim, "discount ends "+shortDateTime(*item.Price.DiscountEndsAt))
+		}
+	}
+	if m.priceLoading {
+		addStyled(styleDim, "Market hint: benchmarking comparable listings…")
+	} else if m.priceErr != "" {
+		addStyled(styleDim, "Market hint unavailable: "+m.priceErr)
+	} else if h := m.priceHint; h != nil && h.SampleSize > 0 && (h.Stats != nil || h.UnitStats != nil) {
+		if h.UnitStats != nil {
+			addStyled(styleAccent, fmt.Sprintf("Market: p25 %.0f · median %.0f · p75 %.0f KM/m² (%d peers, %s)",
+				h.UnitStats.P25, h.UnitStats.Median, h.UnitStats.P75, h.SampleSize, h.Confidence))
+		}
+		if h.Stats != nil {
+			addStyled(styleAccent, fmt.Sprintf("Market: p25 %s · median %s · p75 %s (%d peers, %s)",
+				domain.FormatMoney(h.Stats.P25, domain.CurrencyKM),
+				domain.FormatMoney(h.Stats.Median, domain.CurrencyKM),
+				domain.FormatMoney(h.Stats.P75, domain.CurrencyKM),
+				h.SampleSize, h.Confidence))
+		}
+		if h.FastSalePriceKM != nil && h.CompetitivePriceKM != nil {
+			addStyled(styleDim, fmt.Sprintf("  Suggested: fast-sale %s · competitive %s",
+				domain.FormatMoney(*h.FastSalePriceKM, domain.CurrencyKM),
+				domain.FormatMoney(*h.CompetitivePriceKM, domain.CurrencyKM)))
+		}
+		if h.Comparison != nil {
+			addStyled(styleDim, "  Position: "+h.Comparison.Summary)
 		}
 	}
 	blank()

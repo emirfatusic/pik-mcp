@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 type accountField int
@@ -198,6 +200,20 @@ func (m accountModel) loadDetailCmd(id int) tea.Cmd {
 	}
 }
 
+func (m accountModel) loadPriceHintCmd(id int) tea.Cmd {
+	return func() tea.Msg {
+		hint, err := service.SuggestListingPrice(m.ctx, m.gateway, service.PriceSuggestRequest{
+			IDOrURL:       strconv.Itoa(id),
+			MaxPages:      1,
+			MaxCandidates: 15,
+		})
+		if err != nil {
+			return accountPriceHintMsg{id: id, err: err.Error()}
+		}
+		return accountPriceHintMsg{id: id, hint: hint}
+	}
+}
+
 func (m accountModel) runMutationCmd(spec inventoryActionSpec, id int) tea.Cmd {
 	if !m.hasWrite {
 		return nil
@@ -299,6 +315,18 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		return m, nil
 
 	case accountDetailMsg:
+		if msg.err == "" {
+			if m.inv.details == nil {
+				m.inv.details = map[int]domain.ListingDetail{}
+			}
+			m.inv.details[msg.id] = msg.detail
+			if m.inv.modal == invModalImages && m.inv.imagesModal.ad.ID == msg.id {
+				m.inv.imagesModal.setDetail(msg.detail)
+			}
+		} else if m.inv.modal == invModalImages && m.inv.imagesModal.ad.ID == msg.id {
+			m.inv.imagesModal.loading = false
+			m.inv.imagesModal.err = msg.err
+		}
 		if m.inv.viewMode != invViewDetail || m.inv.detail.ad.ID != msg.id {
 			return m, nil
 		}
@@ -307,11 +335,27 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 			m.inv.detail.fail(msg.err)
 			return m, nil
 		}
-		if m.inv.details == nil {
-			m.inv.details = map[int]domain.ListingDetail{}
-		}
-		m.inv.details[msg.id] = msg.detail
 		m.inv.detail.setDetail(msg.detail)
+		return m, nil
+
+	case accountPriceHintMsg:
+		if msg.err == "" {
+			if m.inv.priceHints == nil {
+				m.inv.priceHints = map[int]domain.PriceSuggestion{}
+			}
+			m.inv.priceHints[msg.id] = msg.hint
+			if m.inv.modal == invModalPrice && m.inv.priceModal.ad.ID == msg.id {
+				m.inv.priceModal.marketHint = &msg.hint
+			}
+		}
+		if m.inv.viewMode != invViewDetail || m.inv.detail.ad.ID != msg.id {
+			return m, nil
+		}
+		if msg.err != "" {
+			m.inv.detail.failPriceHint(msg.err)
+			return m, nil
+		}
+		m.inv.detail.setPriceHint(msg.hint)
 		return m, nil
 
 	case accountMutationMsg:
@@ -321,6 +365,7 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 			return m, nil
 		}
 		delete(m.inv.details, msg.id)
+		delete(m.inv.priceHints, msg.id)
 		m.inv.err = ""
 		m.inv.info = strings.TrimSpace(msg.res.Message)
 		if m.inv.info == "" {
@@ -328,9 +373,14 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		}
 		cmds := []tea.Cmd{m.loadQuotasCmd()}
 		if m.inv.viewMode == invViewDetail {
-			if msg.action == "refresh" {
+			stayInDetail := msg.action == "refresh" || msg.action == "discount" || msg.action == "discount_finish" || msg.action == "image_main" ||
+				(msg.action == "price" && m.inv.state != domain.ListingStateInactive)
+			if stayInDetail {
 				m.inv.detail.loading = true
 				cmds = append(cmds, m.loadDetailCmd(msg.id))
+				if msg.action == "price" {
+					cmds = append(cmds, m.loadPriceHintCmd(msg.id))
+				}
 			} else {
 				m.inv.viewMode = invViewList
 			}
@@ -372,6 +422,12 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 }
 
 func (m accountModel) updateAuthedKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
+	if m.inv.modal != invModalNone {
+		if m.inv.mutating {
+			return m, nil
+		}
+		return m.updateModalKey(msg)
+	}
 	if m.inv.confirm != nil {
 		if m.inv.mutating {
 			return m, nil
@@ -475,6 +531,18 @@ func (m accountModel) updateInventoryListKey(msg tea.KeyMsg) (accountModel, tea.
 		return m, nil
 	case key.Matches(msg, keys.enter):
 		return m.openInventoryDetail()
+	case msg.String() == "e":
+		if m.hasWrite {
+			return m.openPriceEditModal()
+		}
+		return m, nil
+	case msg.String() == "c" || msg.String() == "%":
+		if m.hasWrite {
+			return m.openDiscountModal()
+		}
+		return m, nil
+	case msg.String() == "i":
+		return m.openImagesModal()
 	}
 
 	if next, cmd, handled := m.maybeTriggerInventoryAction(msg); handled {
@@ -504,6 +572,25 @@ func (m accountModel) updateInventoryDetailKey(msg tea.KeyMsg) (accountModel, te
 			return m, m.loadDetailCmd(m.inv.detail.ad.ID)
 		}
 		return m, nil
+	case msg.String() == "m":
+		if !m.inv.detail.priceLoading {
+			m.inv.detail.priceLoading = true
+			m.inv.detail.priceErr = ""
+			return m, m.loadPriceHintCmd(m.inv.detail.ad.ID)
+		}
+		return m, nil
+	case msg.String() == "e":
+		if m.hasWrite {
+			return m.openPriceEditModal()
+		}
+		return m, nil
+	case msg.String() == "c" || msg.String() == "%":
+		if m.hasWrite {
+			return m.openDiscountModal()
+		}
+		return m, nil
+	case msg.String() == "i":
+		return m.openImagesModal()
 	}
 
 	if next, cmd, handled := m.maybeTriggerInventoryAction(msg); handled {
@@ -538,12 +625,22 @@ func (m accountModel) openInventoryDetail() (accountModel, tea.Cmd) {
 	m.inv.detail = newDetail(ad, max(m.width-2, 1), max(m.height-4, 1))
 	m.inv.viewMode = invViewDetail
 	m.inv.err = ""
+	var cmds []tea.Cmd
 	if cached, ok := m.inv.details[ad.ID]; ok {
 		m.inv.detail.setDetail(cached)
+	} else {
+		m.inv.detail.loading = true
+		cmds = append(cmds, m.loadDetailCmd(ad.ID))
+	}
+	if hint, ok := m.inv.priceHints[ad.ID]; ok {
+		m.inv.detail.setPriceHint(hint)
+	} else {
+		cmds = append(cmds, m.loadPriceHintCmd(ad.ID))
+	}
+	if len(cmds) == 0 {
 		return m, nil
 	}
-	m.inv.detail.loading = true
-	return m, m.loadDetailCmd(ad.ID)
+	return m, tea.Batch(cmds...)
 }
 
 func (m accountModel) maybeTriggerInventoryAction(msg tea.KeyMsg) (accountModel, tea.Cmd, bool) {
@@ -703,7 +800,7 @@ func (m accountModel) isTyping() bool {
 }
 
 func (m accountModel) quittable() bool {
-	return !m.isTyping() && m.inv.confirm == nil
+	return !m.isTyping() && m.inv.confirm == nil && m.inv.modal == invModalNone
 }
 
 func (m accountModel) displayUsername() string {
@@ -730,12 +827,20 @@ func (m accountModel) hints() string {
 	if m.isTyping() {
 		return "↑/↓ field · enter submit · tab switch tab"
 	}
+	switch m.inv.modal {
+	case invModalPrice:
+		return "enter save price · esc cancel"
+	case invModalDiscount:
+		return "↑/↓ field · ←/→ days/action · enter submit · esc cancel"
+	case invModalImages:
+		return "↑/↓ select · enter set main · o open · e custom ID · esc close"
+	}
 	if m.inv.confirm != nil {
 		return "y/enter confirm · n/esc cancel"
 	}
 	if m.status.Authenticated {
 		if m.inv.viewMode == invViewDetail {
-			return "↑/↓ scroll · esc back · o open · r reload · ? help"
+			return "↑/↓ scroll · esc back · o open · m market · r reload · ? help"
 		}
 		if m.focus == accFieldInventory {
 			base := "1-5 or ←/→ state · ↑/↓ select · enter detail · n/p page · o open · r reload"
@@ -743,6 +848,8 @@ func (m accountModel) hints() string {
 				if labels := m.inv.availableActionLabels(); len(labels) > 0 {
 					base += " · " + strings.Join(labels, " · ")
 				}
+			} else {
+				base += " · i images"
 			}
 			return base
 		}
@@ -783,7 +890,11 @@ func (m accountModel) help() [][2]string {
 		)
 		if m.hasWrite {
 			groups = append(groups,
-				[2]string{"listing actions", "b bump (refresh) · v hide/unhide · a publish (inactive) · x finish · d delete"},
+				[2]string{"listing actions", "e edit price · c/% discount · i images · m market hint · b bump · v hide/unhide · a publish · x finish · d delete"},
+			)
+		} else {
+			groups = append(groups,
+				[2]string{"listing tools", "i view images · m market price hint"},
 			)
 		}
 	}
@@ -796,8 +907,18 @@ func (m accountModel) View(width, height int) string {
 	}
 
 	if m.status.Authenticated {
-		if m.hasAcct && m.inv.viewMode == invViewDetail {
-			return m.inv.detailPanelView(width, height, m.hasWrite)
+		if m.hasAcct {
+			switch m.inv.modal {
+			case invModalPrice:
+				return m.inv.priceModal.View(width, height)
+			case invModalDiscount:
+				return m.inv.discountModal.View(width, height)
+			case invModalImages:
+				return m.inv.imagesModal.View(width, height, m.hasWrite)
+			}
+			if m.inv.viewMode == invViewDetail {
+				return m.inv.detailPanelView(width, height, m.hasWrite)
+			}
 		}
 		statusContent := m.statusView(width - 2)
 		if !m.hasAcct {
