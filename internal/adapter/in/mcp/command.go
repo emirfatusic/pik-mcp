@@ -27,14 +27,22 @@ import (
 // stdin/stdout — nothing else may write to stdout while it runs). With
 // --http it serves streamable HTTP, e.g. behind a tunnel for web clients.
 type McpCmd struct {
-	HTTP   string `name:"http" help:"Serve streamable HTTP on this address (e.g. :8080) instead of stdio."`
-	Tunnel bool   `name:"tunnel" help:"Expose --http via a cloudflared quick tunnel (requires cloudflared in PATH)."`
-	Token  string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
-	OAuth  bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; clients authorize in the browser."`
+	HTTP         string `name:"http" help:"Serve streamable HTTP on this address (e.g. :8080) instead of stdio."`
+	Tunnel       bool   `name:"tunnel" help:"Expose --http via a cloudflared quick tunnel (requires cloudflared in PATH)."`
+	Token        string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
+	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; clients authorize in the browser."`
+	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by OLX_MCP_ENABLE_WRITES=1."`
+}
+
+func envTruthy(v string) bool {
+	s := strings.TrimSpace(strings.ToLower(v))
+	return s == "1" || s == "true" || s == "yes"
 }
 
 func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
-	server := NewServer(gateway)
+	server := NewServerWithOptions(gateway, ServerOptions{
+		EnableWrites: c.EnableWrites || envTruthy(os.Getenv("OLX_MCP_ENABLE_WRITES")),
+	})
 
 	if c.HTTP == "" {
 		if c.Tunnel || c.OAuth {

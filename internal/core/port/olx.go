@@ -152,6 +152,64 @@ func AsAuthGateway(gateway OlxGateway) (OlxAuthGateway, bool) {
 	return ag, ok
 }
 
+// OlxAccountGateway is an optional outbound port covering authenticated account
+// inventory, posting/refresh quotas, and sponsorship dry-run pricing.
+type OlxAccountGateway interface {
+	// MyListings returns one page of the signed-in user's listings in the given state.
+	MyListings(ctx context.Context, state domain.ListingState, page int) (domain.SearchResult, error)
+	// ListingLimits returns per-segment posting quotas via GET /listing-limits.
+	ListingLimits(ctx context.Context) (domain.ListingLimits, error)
+	// RefreshLimits returns free/paid refresh quotas via GET /listing/refresh/limits.
+	RefreshLimits(ctx context.Context) (domain.RefreshLimits, error)
+	// SponsorPrice computes a dry-run credit cost breakdown via GET /listings/:id/sponsore/price.
+	SponsorPrice(ctx context.Context, listingID int, req domain.SponsorPriceRequest) (domain.SponsorPriceBreakdown, error)
+}
+
+// AsAccountGateway returns gateway as OlxAccountGateway when supported.
+func AsAccountGateway(gateway OlxGateway) (OlxAccountGateway, bool) {
+	ag, ok := gateway.(OlxAccountGateway)
+	return ag, ok
+}
+
+// OlxWriteGateway is an optional outbound port covering authenticated listing
+// CRUD, lifecycle transitions, image management, discounts, and paid sponsorships.
+type OlxWriteGateway interface {
+	// CreateListing creates a new listing (starts in DRAFT status) via POST /listings.
+	CreateListing(ctx context.Context, input domain.ListingWriteInput) (domain.ListingMutationResult, error)
+	// UpdateListing updates a listing via PUT /listings/:id (first PUT on DRAFT auto-publishes).
+	UpdateListing(ctx context.Context, id int, input domain.ListingWriteInput) (domain.ListingMutationResult, error)
+	// PublishListing publishes a DRAFT listing via POST /listings/:id/publish.
+	PublishListing(ctx context.Context, id int) (domain.ListingMutationResult, error)
+	// DeleteListing permanently deletes a listing via DELETE /listings/:id.
+	DeleteListing(ctx context.Context, id int) (domain.ListingMutationResult, error)
+	// FinishListing marks a listing as sold/finished via POST /listings/:id/finish.
+	FinishListing(ctx context.Context, id int) (domain.ListingMutationResult, error)
+	// HideListing hides an active listing via POST /listings/:id/hide.
+	HideListing(ctx context.Context, id int) (domain.ListingMutationResult, error)
+	// UnhideListing restores a hidden listing via POST /listings/:id/unhide.
+	UnhideListing(ctx context.Context, id int) (domain.ListingMutationResult, error)
+	// RefreshListing bumps a listing via PUT /listings/:id/refresh.
+	RefreshListing(ctx context.Context, id int) (domain.ListingMutationResult, error)
+	// UploadListingImages uploads local image files or remote image URLs via POST /listings/:id/image-upload.
+	UploadListingImages(ctx context.Context, id int, sources []string) (domain.ImageUploadResult, error)
+	// DeleteListingImage deletes an image by ID via POST /listings/:id/image-delete.
+	DeleteListingImage(ctx context.Context, listingID int, imageID string) (domain.ListingMutationResult, error)
+	// SetMainListingImage promotes an image to cover photo via POST /listings/:id/image-main.
+	SetMainListingImage(ctx context.Context, listingID int, imageID string) (domain.ListingMutationResult, error)
+	// SponsorListing purchases sponsorship (spends real OLX credits) via POST /listings/:id/sponsore.
+	SponsorListing(ctx context.Context, id int, req domain.SponsorPriceRequest) (domain.ListingMutationResult, error)
+	// SetDiscount sets a discounted price in KM via POST /listings/:id/discount.
+	SetDiscount(ctx context.Context, id int, req domain.DiscountRequest) (domain.ListingMutationResult, error)
+	// FinishDiscount ends an active discount early via POST /listings/:id/discount/finish.
+	FinishDiscount(ctx context.Context, id int) (domain.ListingMutationResult, error)
+}
+
+// AsWriteGateway returns gateway as OlxWriteGateway when supported.
+func AsWriteGateway(gateway OlxGateway) (OlxWriteGateway, bool) {
+	wg, ok := gateway.(OlxWriteGateway)
+	return wg, ok
+}
+
 // Credentials holds user-supplied OLX.ba sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string

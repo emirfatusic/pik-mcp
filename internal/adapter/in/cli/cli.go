@@ -36,6 +36,10 @@ type CLI struct {
 	Brands     BrandsCmd     `cmd:"" help:"List brands of a category."`
 	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
 	Seller     SellerCmd     `cmd:"" help:"Browse active listings of a seller by username."`
+	Me         MeCmd         `cmd:"" help:"Show authenticated OLX.ba user profile and credit balance."`
+	MyListings MyListingsCmd `cmd:"" help:"List your own OLX.ba listings across active, finished, inactive, expired, or hidden states."`
+	Limits     LimitsCmd     `cmd:"" help:"Show posting segment quotas and ad-refresh limits."`
+	Listings   ListingsCmd   `cmd:"" help:"Create, update, publish, manage images, discount, sponsor, or delete your listings."`
 	Login      LoginCmd      `cmd:"" help:"Sign in to OLX.ba interactively and save token to auth.json."`
 	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved OLX.ba token."`
 	Auth       AuthCmd       `cmd:"" help:"Inspect OLX.ba authentication status."`
@@ -49,6 +53,7 @@ var commands = map[string]bool{
 	"search": true, "show": true, "listing": true, "get": true, "similar": true, "deals": true, "attributes": true, "watch": true, "help": true,
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true,
+	"me": true, "my-listings": true, "limits": true, "listings": true,
 	"login": true, "logout": true, "auth": true,
 	"mcp": true, "tui": true,
 }

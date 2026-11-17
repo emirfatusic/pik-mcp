@@ -436,8 +436,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 17 {
-		t.Fatalf("expected 17 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 21 {
+		t.Fatalf("expected 21 read-only tools, got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -645,8 +645,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdio ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 17 {
-		t.Fatalf("expected 17 tools over stdio, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 21 {
+		t.Fatalf("expected 21 tools over stdio, got %d", len(toolsRes.Tools))
 	}
 
 	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{

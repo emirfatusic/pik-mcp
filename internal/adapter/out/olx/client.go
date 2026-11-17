@@ -38,6 +38,8 @@ type Client struct {
 var _ port.OlxGateway = (*Client)(nil)
 var _ port.OlxDiscoveryGateway = (*Client)(nil)
 var _ port.OlxAuthGateway = (*Client)(nil)
+var _ port.OlxAccountGateway = (*Client)(nil)
+var _ port.OlxWriteGateway = (*Client)(nil)
 var _ port.Configurable = (*Client)(nil)
 var _ port.URLExplainer = (*Client)(nil)
 
@@ -392,6 +394,10 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 }
 
 func (c *Client) doAuthed(ctx context.Context, method, rawURL string, payload []byte, authRequired, allowElicit bool) ([]byte, error) {
+	return c.doAuthedContentType(ctx, method, rawURL, payload, "application/json", authRequired, allowElicit)
+}
+
+func (c *Client) doAuthedContentType(ctx context.Context, method, rawURL string, payload []byte, contentType string, authRequired, allowElicit bool) ([]byte, error) {
 	var creds resolvedCreds
 	if authRequired {
 		var err error
@@ -401,7 +407,7 @@ func (c *Client) doAuthed(ctx context.Context, method, rawURL string, payload []
 		}
 	}
 
-	body, err := c.doWithRetries(ctx, method, rawURL, payload, creds)
+	body, err := c.doWithRetriesContentType(ctx, method, rawURL, payload, contentType, creds)
 	if err == nil {
 		return body, nil
 	}
@@ -412,13 +418,17 @@ func (c *Client) doAuthed(ctx context.Context, method, rawURL string, payload []
 			return nil, renewErr
 		}
 		if ok {
-			return c.doWithRetries(ctx, method, rawURL, payload, renewed)
+			return c.doWithRetriesContentType(ctx, method, rawURL, payload, contentType, renewed)
 		}
 	}
 	return nil, err
 }
 
 func (c *Client) doWithRetries(ctx context.Context, method, rawURL string, payload []byte, creds resolvedCreds) ([]byte, error) {
+	return c.doWithRetriesContentType(ctx, method, rawURL, payload, "application/json", creds)
+}
+
+func (c *Client) doWithRetriesContentType(ctx context.Context, method, rawURL string, payload []byte, contentType string, creds resolvedCreds) ([]byte, error) {
 	cfg := c.options()
 	var lastErr error
 	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
@@ -429,7 +439,7 @@ func (c *Client) doWithRetries(ctx context.Context, method, rawURL string, paylo
 				return nil, err
 			}
 		}
-		body, status, retryAfter, err := c.doHTTP(ctx, method, rawURL, payload, creds)
+		body, status, retryAfter, err := c.doHTTP(ctx, method, rawURL, payload, contentType, creds)
 		if err == nil {
 			return body, nil
 		}
@@ -498,7 +508,7 @@ func retryable(method string, status int, err error) bool {
 
 // doHTTP performs one rate-limited HTTP request. It returns the body, status
 // code, and the parsed Retry-After duration on 429.
-func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []byte, creds resolvedCreds) ([]byte, int, time.Duration, error) {
+func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []byte, contentType string, creds resolvedCreds) ([]byte, int, time.Duration, error) {
 	c.mu.RLock()
 	limiter := c.limiter
 	sem := c.sem
@@ -525,7 +535,10 @@ func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []by
 	}
 	setHeaders(req)
 	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+		if strings.TrimSpace(contentType) == "" {
+			contentType = "application/json"
+		}
+		req.Header.Set("Content-Type", contentType)
 	}
 	creds.applyHeaders(req)
 
@@ -629,6 +642,19 @@ func (c *Client) cachePut(url string, body []byte) {
 		return
 	}
 	c.cache.put(url, body)
+}
+
+func (c *Client) invalidateListingCache(listingID int) {
+	if c.cache == nil {
+		return
+	}
+	if listingID > 0 {
+		listingURL := fmt.Sprintf("%s/listings/%d", c.baseURL(), listingID)
+		c.cache.deleteURL(listingURL)
+		c.cache.deleteMatching(fmt.Sprintf("/listings/%d", listingID), "/users/")
+		return
+	}
+	c.cache.deleteMatching("/users/")
 }
 
 func (c *Client) logf(format string, args ...any) {

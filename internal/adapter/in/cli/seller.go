@@ -34,70 +34,18 @@ func (c *SellerCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if uname == "" {
 		return fmt.Errorf("seller username is required")
 	}
-
-	page := max(1, c.Page)
-	maxPages := c.MaxPages
-	if maxPages <= 0 {
-		maxPages = 10
-	}
-	if maxPages > 50 {
-		maxPages = 50
-	}
-
-	var ads []domain.Ad
-	stats := domain.PageStats{CurrentPage: page}
-	pages := 0
-	for {
-		res, err := dg.UserListings(ctx, uname, page)
-		if err != nil {
-			return err
-		}
-		ads = append(ads, res.Ads...)
-		pages++
-		if pages == 1 {
-			stats.Total = res.Meta.Total
-			stats.Pages = res.Meta.LastPage
-			stats.PerPage = res.Meta.PerPage
-		}
-		if !c.AllPages || pages >= maxPages {
-			break
-		}
-		if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage || len(res.Ads) == 0 {
-			break
-		}
-		page++
-	}
-	stats.Fetched = len(ads)
-
-	res := newResolver(ctx, gateway)
-	res.Enrich(ads)
-
-	items := make([]domain.SearchItem, 0, len(ads))
-	for _, ad := range ads {
-		items = append(items, domain.NewSearchItem(ad, nil))
-	}
-
-	target, err := openOutput(c.OutputFlags, out)
-	if err != nil {
-		return err
-	}
-	defer target.close()
-
-	opts := renderOptions{
-		Currency: c.Currency,
-		Wide:     c.Wide || c.NoTrunc,
-		NoLink:   c.NoLink,
-		URLOnly:  c.URLOnly,
-	}
-
-	switch {
-	case target.human:
-		printAds(target.w, items, stats, "olx seller "+uname, opts, target.fields, c.NoLink)
-		return nil
-	case target.format == "csv" || target.format == "tsv":
-		return writeSearchCSV(target, items, opts)
-	default:
-		reports := []domain.FilterReport{{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true}}
-		return writeSearchDocument(target, items, stats, reports, nil)
-	}
+	return renderPagedUserListings(ctx, gateway, out, pagedListingsParams{
+		OutputFlags: c.OutputFlags,
+		Page:        c.Page,
+		AllPages:    c.AllPages,
+		MaxPages:    c.MaxPages,
+		Currency:    c.Currency,
+		NoLink:      c.NoLink,
+		URLOnly:     c.URLOnly,
+		Title:       "olx seller " + uname,
+		Report:      domain.FilterReport{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true},
+		Fetch: func(p int) (domain.SearchResult, error) {
+			return dg.UserListings(ctx, uname, p)
+		},
+	})
 }

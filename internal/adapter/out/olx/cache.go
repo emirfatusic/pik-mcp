@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,7 @@ type responseCache struct {
 }
 
 type cacheEntry struct {
+	URL       string    `json:"url,omitempty"`
 	FetchedAt time.Time `json:"fetched_at"`
 	Body      []byte    `json:"body"`
 }
@@ -63,7 +65,7 @@ func (c *responseCache) put(url string, body []byte) {
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
 		return
 	}
-	raw, err := json.Marshal(cacheEntry{FetchedAt: time.Now(), Body: body})
+	raw, err := json.Marshal(cacheEntry{URL: url, FetchedAt: time.Now(), Body: body})
 	if err != nil {
 		return
 	}
@@ -82,4 +84,44 @@ func (c *responseCache) put(url string, body []byte) {
 		return
 	}
 	os.Rename(name, c.path(url)) //nolint:errcheck // best effort cache
+}
+
+// deleteURL removes a single cached entry by exact URL.
+func (c *responseCache) deleteURL(url string) {
+	if c == nil || c.dir == "" || url == "" {
+		return
+	}
+	_ = os.Remove(c.path(url))
+}
+
+// deleteMatching removes cached entries whose recorded URL contains any of the
+// given substrings. Entries without a recorded URL are left intact.
+func (c *responseCache) deleteMatching(substrings ...string) {
+	if c == nil || c.dir == "" || len(substrings) == 0 {
+		return
+	}
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		p := filepath.Join(c.dir, entry.Name())
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var ce cacheEntry
+		if json.Unmarshal(raw, &ce) != nil || ce.URL == "" {
+			continue
+		}
+		for _, sub := range substrings {
+			if sub != "" && strings.Contains(ce.URL, sub) {
+				_ = os.Remove(p)
+				break
+			}
+		}
+	}
 }

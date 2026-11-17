@@ -589,56 +589,9 @@ func runMCPUserListings(ctx context.Context, gateway port.OlxGateway, in userLis
 	if uname == "" {
 		return domain.SearchDocument{}, fmt.Errorf("username is required")
 	}
-	page := in.Page
-	if page <= 0 {
-		page = 1
-	}
-	maxPages := in.MaxPages
-	if maxPages <= 0 {
-		maxPages = 10
-	}
-	if maxPages > 50 {
-		maxPages = 50
-	}
-
-	var ads []domain.Ad
-	stats := domain.PageStats{CurrentPage: page}
-	pages := 0
-	for {
-		res, err := dg.UserListings(ctx, uname, page)
-		if err != nil {
-			return domain.SearchDocument{}, err
-		}
-		ads = append(ads, res.Ads...)
-		pages++
-		if pages == 1 {
-			stats.Total = res.Meta.Total
-			stats.Pages = res.Meta.LastPage
-			stats.PerPage = res.Meta.PerPage
-		}
-		if !in.AllPages || pages >= maxPages {
-			break
-		}
-		if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage || len(res.Ads) == 0 {
-			break
-		}
-		page++
-	}
-	stats.Fetched = len(ads)
-	enrichCityNames(ctx, gateway, ads)
-
-	items := make([]domain.SearchItem, 0, len(ads))
-	for _, ad := range ads {
-		items = append(items, domain.NewSearchItem(ad, nil))
-	}
-	return domain.SearchDocument{
-		SchemaVersion: domain.SchemaVersion,
-		Items:         items,
-		Meta:          stats,
-		Filters: []domain.FilterReport{
-			{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true},
-		},
-	}, nil
+	return fetchPagedListings(ctx, gateway, in.Page, in.AllPages, in.MaxPages, func(p int) (domain.SearchResult, error) {
+		return dg.UserListings(ctx, uname, p)
+	}, domain.FilterReport{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true})
 }
 
 func isCompact(compactFlag *bool, full bool) bool {
@@ -658,6 +611,36 @@ func readOnlyAnnotations(title string) *mcpsdk.ToolAnnotations {
 		Title:           title,
 		ReadOnlyHint:    true,
 		DestructiveHint: boolPtr(false),
+		IdempotentHint:  true,
+		OpenWorldHint:   boolPtr(true),
+	}
+}
+
+func writeIdempotentAnnotations(title string) *mcpsdk.ToolAnnotations {
+	return &mcpsdk.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    false,
+		DestructiveHint: boolPtr(false),
+		IdempotentHint:  true,
+		OpenWorldHint:   boolPtr(true),
+	}
+}
+
+func writeOnceAnnotations(title string) *mcpsdk.ToolAnnotations {
+	return &mcpsdk.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    false,
+		DestructiveHint: boolPtr(false),
+		IdempotentHint:  false,
+		OpenWorldHint:   boolPtr(true),
+	}
+}
+
+func destructiveAnnotations(title string) *mcpsdk.ToolAnnotations {
+	return &mcpsdk.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    false,
+		DestructiveHint: boolPtr(true),
 		IdempotentHint:  true,
 		OpenWorldHint:   boolPtr(true),
 	}
@@ -691,29 +674,52 @@ func formatToolError(err error) error {
 	return err
 }
 
-// NewServer builds an MCP server exposing the gateway as tools.
+// ServerOptions configures optional MCP server capabilities.
+type ServerOptions struct {
+	// EnableWrites exposes seller write/mutation tools (CRUD, images, discounts,
+	// sponsorship). When false, only read-only search, discovery, and account
+	// inspection tools are registered.
+	EnableWrites bool
+}
+
+// NewServer builds an MCP server exposing read-only search, discovery, and
+// account inspection tools. Use NewServerWithOptions to enable seller writes.
 func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
+	return NewServerWithOptions(gateway, ServerOptions{})
+}
+
+// NewServerWithOptions builds an MCP server configured by opts.
+func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.Server {
+	instructions := "Tools for searching, analyzing, and inspecting accounts on OLX.ba marketplace.\n\n" +
+		"Typical flows:\n" +
+		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
+		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
+		"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
+		"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n" +
+		"- Authenticated account inspection: get_me (profile + OLX credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
+	if opts.EnableWrites {
+		instructions += "- Seller write flows (--enable-writes active): create_listing (starts in DRAFT) -> upload_listing_images -> publish_listing; lifecycle actions (finish_listing, hide_listing, unhide_listing, refresh_listing, delete_listing); discounts (set_discount where price is the NEW final price in KM for 3/7/30 days, finish_discount); sponsorship (always run get_sponsor_price first, then sponsor_listing with confirm=true).\n" +
+			"- CRITICAL OLX API QUIRK: the first update_listing (PUT /listings/:id) on a DRAFT listing automatically publishes it to active (same as publish_listing). Warn the user before updating a draft!\n" +
+			"- Safety guards: delete_listing, delete_listing_image, and sponsor_listing (spends real OLX credits) are destructive and require confirm=true.\n"
+	} else {
+		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or OLX_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, and sponsorship.\n"
+	}
+	instructions += "\nAuthentication guidance:\n" +
+		"- Public search and discovery tools work anonymously with zero setup.\n" +
+		"- Never ask the user to paste their OLX password into chat; prefer MCP elicitation or running `pik login` in a terminal (takes effect immediately without restarting the MCP server).\n\n" +
+		"Context efficiency:\n" +
+		"- search_listings (default per_page=20), list_user_listings, list_my_listings, get_listing, list_cities, and list_categories return compact outputs by default; use fields (e.g. ['id','title','price','city']) to project specific fields, or full=true / max_depth=-1 when complete payloads are needed.\n\n" +
+		"Defaults & conventions:\n" +
+		"- All prices are in KM (BAM); SearchDocument and DetailDoc also include amount_eur (1 EUR = 1.95583 KM).\n" +
+		"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
+		"- Real-estate categories treat active listings where OLX sets available=false and status='active' as active.\n" +
+		"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed."
+
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "pik-mcp",
 		Version: "0.1.0",
 	}, &mcpsdk.ServerOptions{
-		Instructions: "Tools for searching, analyzing, and inspecting accounts on OLX.ba marketplace.\n\n" +
-			"Typical flows:\n" +
-			"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
-			"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
-			"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
-			"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n" +
-			"- Authenticated account inspection: get_me fetches the signed-in user's profile and OLX credit balance (triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n\n" +
-			"Authentication guidance:\n" +
-			"- Public search and discovery tools work anonymously with zero setup.\n" +
-			"- Never ask the user to paste their OLX password into chat; prefer MCP elicitation or running `pik login` in a terminal (takes effect immediately without restarting the MCP server).\n\n" +
-			"Context efficiency:\n" +
-			"- search_listings (default per_page=20), list_user_listings, get_listing, list_cities, and list_categories return compact outputs by default; use fields (e.g. ['id','title','price','city']) to project specific fields, or full=true / max_depth=-1 when complete payloads are needed.\n\n" +
-			"Defaults & conventions:\n" +
-			"- All prices are in KM (BAM); SearchDocument and DetailDoc also include amount_eur (1 EUR = 1.95583 KM).\n" +
-			"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
-			"- Real-estate categories treat active listings where OLX sets available=false and status='active' as active.\n" +
-			"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed.",
+		Instructions: instructions,
 	})
 	server.AddReceivingMiddleware(elicitTimeoutMiddleware())
 
@@ -1029,29 +1035,10 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 		return nil, doc, nil
 	})
 
-	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name:        "get_me",
-		Title:       "Get authenticated OLX account",
-		Description: "Fetch the currently authenticated OLX.ba user profile, verification flags, and OLX credit balance. Uses OLX_TOKEN, auth.json from `pik login`, OLX_USERNAME/OLX_PASSWORD, or interactive MCP elicitation when supported.",
-		Annotations: readOnlyAnnotations("Get authenticated OLX account"),
-	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, domain.UserProfile, error) {
-		ag, ok := port.AsAuthGateway(gateway)
-		if !ok {
-			return nil, domain.UserProfile{}, fmt.Errorf("gateway does not support authentication")
-		}
-		if err := handleElicitInputResponse(ctx, ag, req); err != nil {
-			return nil, domain.UserProfile{}, formatToolError(err)
-		}
-		ctx = attachElicitor(ctx, req)
-		profile, err := ag.Me(ctx)
-		if err != nil {
-			if elicitRes, ok := maybeElicitResult(err); ok {
-				return elicitRes, domain.UserProfile{}, nil
-			}
-			return nil, domain.UserProfile{}, formatToolError(err)
-		}
-		return nil, profile, nil
-	})
+	registerAccountReadTools(server, gateway)
+	if opts.EnableWrites {
+		registerSellerWriteTools(server, gateway)
+	}
 
 	return server
 }
