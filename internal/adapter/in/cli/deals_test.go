@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
@@ -515,5 +517,295 @@ func TestSearchHydrateTopAndWordPattern(t *testing.T) {
 	// word:rata excludes ID 2 ("mjesecna rata") while keeping ID 1 ("4 vrata")!
 	if len(doc.Items) != 1 || doc.Items[0].ID != 1 {
 		t.Fatalf("expected only ID 1 after word:rata desc exclusion, got %+v", doc.Items)
+	}
+}
+
+func TestDealsVerifyBucketsNoStarvationAndDetailsOmission(t *testing.T) {
+	y2012 := 2012
+	y2016 := 2016
+
+	details := map[int]domain.ListingDetail{}
+	var ads []domain.Ad
+	// 45 high-discount deals (50% off median 6000) in bucket 0-5000 KM.
+	for i := 1; i <= 45; i++ {
+		id := 1000 + i
+		ads = append(ads, domain.Ad{
+			ID:         id,
+			Title:      "Skoda Fabia 1.2",
+			CategoryID: 18,
+			CityID:     120,
+			Price:      3000,
+			Year:       &y2012,
+			Status:     "active",
+			Available:  true,
+		})
+		details[id] = domain.ListingDetail{
+			ID:         id,
+			CategoryID: 18,
+			Available:  true,
+			Status:     "active",
+			Price:      3000,
+			Additional: domain.Additional{Description: fmt.Sprintf("Fabia detail %d", id)},
+		}
+	}
+	// 1 lower-discount deal (25% off median 12000) in bucket 5001-15000 KM.
+	ads = append(ads, domain.Ad{
+		ID:         2001,
+		Title:      "VW Golf 7 1.6 TDI",
+		CategoryID: 18,
+		CityID:     120,
+		Price:      9000,
+		Year:       &y2016,
+		Status:     "active",
+		Available:  true,
+	})
+	details[2001] = domain.ListingDetail{
+		ID:         2001,
+		CategoryID: 18,
+		Available:  true,
+		Status:     "active",
+		Price:      9000,
+		Additional: domain.Additional{Description: "Golf detail 2001"},
+	}
+
+	gw := &realEstateGateway{
+		attrs: []domain.CategoryAttribute{
+			{ID: 2, Type: "number", Name: "godiste", InputType: "range", DisplayName: "Godište"},
+		},
+		details: details,
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			if q.Keyword == "" {
+				return domain.SearchResult{Ads: ads, Meta: domain.SearchMeta{Total: len(ads), LastPage: 1}}
+			}
+			if strings.Contains(q.Keyword, "Fabia") {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 9001, Title: "Skoda Fabia", CategoryID: 18, Price: 5800, Year: &y2012, Status: "active", Available: true},
+						{ID: 9002, Title: "Skoda Fabia", CategoryID: 18, Price: 6000, Year: &y2012, Status: "active", Available: true},
+						{ID: 9003, Title: "Skoda Fabia", CategoryID: 18, Price: 6200, Year: &y2012, Status: "active", Available: true},
+					},
+				}
+			}
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 9101, Title: "VW Golf 7", CategoryID: 18, Price: 11500, Year: &y2016, Status: "active", Available: true},
+					{ID: 9102, Title: "VW Golf 7", CategoryID: 18, Price: 12000, Year: &y2016, Status: "active", Available: true},
+					{ID: 9103, Title: "VW Golf 7", CategoryID: 18, Price: 12500, Year: &y2016, Status: "active", Available: true},
+				},
+			}
+		},
+	}
+
+	var out bytes.Buffer
+	cmd := &DealsCmd{
+		Category:    []string{"18"},
+		Verify:      true,
+		Details:     false,
+		MinDiscount: 20,
+		Buckets:     "0-5000,5001-15000",
+		PerBucket:   1,
+		OutputFlags: OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("DealsCmd.Run: %v", err)
+	}
+	var doc DealsDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(doc.Items) != 2 {
+		t.Fatalf("expected 2 bucket deals (no bucket starvation), got %d: %+v", len(doc.Items), doc.Items)
+	}
+	if doc.Items[1].ID != 2001 || doc.Items[1].BudgetRange != "5001-15000 KM" {
+		t.Fatalf("expected bucket 2 deal 2001, got %+v", doc.Items[1])
+	}
+	for _, it := range doc.Items {
+		if it.Detail != nil {
+			t.Fatalf("expected Detail to be omitted when --details=false, got %+v", it.Detail)
+		}
+	}
+
+	// Verify --fields id,description still hydrates detail description even when --details=false.
+	var projOut bytes.Buffer
+	cmd.OutputFlags.Fields = "id,description"
+	if err := cmd.Run(context.Background(), gw, &projOut); err != nil {
+		t.Fatalf("DealsCmd.Run projected: %v", err)
+	}
+	if !strings.Contains(projOut.String(), "Golf detail 2001") {
+		t.Fatalf("expected projected description in output, got:\n%s", projOut.String())
+	}
+}
+
+func TestDealsUTF8TruncationAndEmptyJSONArray(t *testing.T) {
+	// Title designed so byte 42 falls inside a 2-byte Bosnian UTF-8 rune.
+	bosnianTitle := "Lenovo ThinkPad X13 odličan računar čćžšđ čćžšđ vrlo povoljno"
+	gw := &multiQueryGateway{
+		cats: []domain.Category{{ID: 39, Name: "Laptopi"}},
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			if q.Keyword == "" {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 55, Title: bosnianTitle, CategoryID: 39, Price: 400, Status: "active", Available: true},
+					},
+					Meta: domain.SearchMeta{Total: 1, LastPage: 1},
+				}
+			}
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 55, Title: "Lenovo ThinkPad X13", CategoryID: 39, Price: 400, Status: "active", Available: true},
+					{ID: 56, Title: "Lenovo ThinkPad X13", CategoryID: 39, Price: 700, Status: "active", Available: true},
+					{ID: 57, Title: "Lenovo ThinkPad X13", CategoryID: 39, Price: 800, Status: "active", Available: true},
+				},
+			}
+		},
+	}
+
+	var tableOut bytes.Buffer
+	cmd := &DealsCmd{
+		Category:    []string{"39"},
+		MinDiscount: 20,
+		Verify:      false,
+		OutputFlags: OutputFlags{Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &tableOut); err != nil {
+		t.Fatalf("table Run: %v", err)
+	}
+	if !utf8.Valid(tableOut.Bytes()) {
+		t.Fatalf("table output contains invalid UTF-8:\n%q", tableOut.String())
+	}
+	if !strings.Contains(tableOut.String(), "…") {
+		t.Fatalf("expected truncated title with ellipsis, got:\n%s", tableOut.String())
+	}
+
+	// Empty results with --json must emit `"items": []`, not `"items": null`.
+	var emptyOut bytes.Buffer
+	cmdEmpty := &DealsCmd{
+		Category:    []string{"39"},
+		MinDiscount: 95,
+		Verify:      false,
+		OutputFlags: OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmdEmpty.Run(context.Background(), gw, &emptyOut); err != nil {
+		t.Fatalf("empty JSON Run: %v", err)
+	}
+	if !strings.Contains(emptyOut.String(), `"items": []`) {
+		t.Fatalf("expected empty JSON array for items, got:\n%s", emptyOut.String())
+	}
+}
+
+func TestDealsStructuredBrandAndExactModelBenchmark(t *testing.T) {
+	y2009 := 2009
+	y2013 := 2013
+
+	var mu sync.Mutex
+	var queries []domain.SearchQuery
+
+	gw := &realEstateGateway{
+		fakeGateway: fakeGateway{
+			brands: []domain.Brand{
+				{ID: 11, Name: "BMW"},
+				{ID: 54, Name: "Volkswagen"},
+			},
+		},
+		attrs: []domain.CategoryAttribute{
+			{ID: 2, Type: "number", Name: "godiste", InputType: "range", DisplayName: "Godište"},
+		},
+		details: map[int]domain.ListingDetail{
+			// Exact model ID 132 ("318") allows zero-title benchmarking even though title has "e90 e91".
+			1: {
+				ID: 1, CategoryID: 18, Available: true, Status: "active", Price: 8500,
+				Brand:   domain.Ref{ID: 11, Name: "BMW"},
+				ModelID: 132, Model: domain.Ref{ID: 132, Name: "318"},
+			},
+			// Generic model "Ostalo" must fall back to BrandID + title model query ("Golf 6").
+			2: {
+				ID: 2, CategoryID: 18, Available: true, Status: "active", Price: 8000,
+				Brand:   domain.Ref{ID: 54, Name: "Volkswagen"},
+				ModelID: 999, Model: domain.Ref{ID: 999, Name: "Ostalo"},
+			},
+		},
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			mu.Lock()
+			queries = append(queries, q)
+			mu.Unlock()
+
+			// Candidate scan
+			if q.Keyword == "" && len(q.BrandIDs) == 0 && len(q.ModelIDs) == 0 {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 1, Title: "BMW e90 e91 318d 105kw", CategoryID: 18, BrandID: 11, Price: 8500, Year: &y2009, Status: "active", Available: true},
+						{ID: 2, Title: "VW Golf 6 1.6 TDI", CategoryID: 18, BrandID: 54, Price: 8000, Year: &y2013, Status: "active", Available: true},
+					},
+					Meta: domain.SearchMeta{Total: 2, LastPage: 1},
+				}
+			}
+			// Exact model query: BrandIDs=[11], ModelIDs=[132], Keyword=""
+			if len(q.ModelIDs) == 1 && q.ModelIDs[0] == 132 && q.Keyword == "" {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 101, Title: "BMW 318", CategoryID: 18, BrandID: 11, Price: 11000, Year: &y2009, Status: "active", Available: true},
+						{ID: 102, Title: "BMW E90 318d", CategoryID: 18, BrandID: 11, Price: 11500, Year: &y2009, Status: "active", Available: true},
+						{ID: 103, Title: "BMW E91 318d", CategoryID: 18, BrandID: 11, Price: 12000, Year: &y2009, Status: "active", Available: true},
+					},
+				}
+			}
+			// BrandID + model-only Keyword ("Golf 6") without "Volkswagen"
+			if len(q.BrandIDs) == 1 && q.BrandIDs[0] == 54 && len(q.ModelIDs) == 0 && q.Keyword == "Golf 6" {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 201, Title: "Golf 6", CategoryID: 18, BrandID: 54, Price: 11500, Year: &y2013, Status: "active", Available: true},
+						{ID: 202, Title: "VW Golf 6", CategoryID: 18, BrandID: 54, Price: 12000, Year: &y2013, Status: "active", Available: true},
+						{ID: 203, Title: "Volkswagen Golf 6", CategoryID: 18, BrandID: 54, Price: 12500, Year: &y2013, Status: "active", Available: true},
+					},
+				}
+			}
+			return domain.SearchResult{}
+		},
+	}
+
+	// 1. Default mode (ExactModel=false): uses BrandID + model-only Keyword (never sends brand name in Keyword).
+	var outBrand bytes.Buffer
+	cmd := &DealsCmd{
+		Category:    []string{"18"},
+		Verify:      false,
+		MinDiscount: 20,
+		OutputFlags: OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &outBrand); err != nil {
+		t.Fatalf("brand-scoped Run: %v", err)
+	}
+	var docBrand DealsDocument
+	if err := json.Unmarshal(outBrand.Bytes(), &docBrand); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	// Candidate 2 (VW Golf 6) matches via BrandID=54 + Keyword="Golf 6" -> median 12000, 33.33% off.
+	if len(docBrand.Items) != 1 || docBrand.Items[0].ID != 2 || docBrand.Items[0].BenchmarkQuery != "Volkswagen Golf 6 (2012-2014)" {
+		t.Fatalf("expected VW Golf 6 benchmarked via BrandID+Golf 6, got %+v", docBrand.Items)
+	}
+
+	// 2. ExactModel=true: hydrates upfront, benchmarks BMW via BrandID=11 + ModelID=132 + Keyword="",
+	// while VW with generic model "Ostalo" still falls back to BrandID=54 + Keyword="Golf 6".
+	queries = nil
+	var outExact bytes.Buffer
+	cmd.ExactModel = true
+	if err := cmd.Run(context.Background(), gw, &outExact); err != nil {
+		t.Fatalf("exact-model Run: %v", err)
+	}
+	var docExact DealsDocument
+	if err := json.Unmarshal(outExact.Bytes(), &docExact); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	if len(docExact.Items) != 2 {
+		t.Fatalf("expected 2 deals with ExactModel, got %+v", docExact.Items)
+	}
+	byID := map[int]DealItem{}
+	for _, it := range docExact.Items {
+		byID[it.ID] = it
+	}
+	if byID[1].BenchmarkQuery != "BMW 318 (2008-2010)" || byID[1].MarketMedian != 11500 {
+		t.Fatalf("unexpected exact-model BMW benchmark: %+v", byID[1])
+	}
+	if byID[2].BenchmarkQuery != "Volkswagen Golf 6 (2012-2014)" || byID[2].MarketMedian != 12000 {
+		t.Fatalf("unexpected fallback Golf benchmark: %+v", byID[2])
 	}
 }

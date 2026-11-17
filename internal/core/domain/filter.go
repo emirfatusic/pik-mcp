@@ -476,8 +476,16 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	if d.User.Username != "" {
 		ad.SellerUsername = d.User.Username
 	}
+	if d.Brand.ID != 0 && ad.BrandID == 0 {
+		ad.BrandID = d.Brand.ID
+	}
 	if d.Brand.Name != "" {
 		ad.BrandName = d.Brand.Name
+	}
+	if d.ModelID != 0 {
+		ad.ModelID = d.ModelID
+	} else if d.Model.ID != 0 {
+		ad.ModelID = d.Model.ID
 	}
 	if d.Model.Name != "" {
 		ad.ModelName = d.Model.Name

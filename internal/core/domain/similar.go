@@ -333,11 +333,23 @@ var dealCosmeticTrimTokens = map[string]bool{
 // ExtractDealBenchmarkQuery builds a concise 2-3 token brand/model query from a
 // listing title for benchmarking comparable listings on the market.
 func ExtractDealBenchmarkQuery(title, brand string) string {
+	return extractDealQuery(title, brand, true)
+}
+
+// ExtractDealModelQuery extracts 1-2 concise model tokens from a listing title
+// when the brand is already constrained via BrandID on the search API.
+func ExtractDealModelQuery(title, brand string) string {
+	return extractDealQuery(title, brand, false)
+}
+
+func extractDealQuery(title, brand string, includeBrand bool) string {
 	titleTokens := alphaNumTokens(title)
 	var parts []string
 	seen := map[string]bool{}
 	if b := strings.TrimSpace(brand); b != "" {
-		parts = append(parts, b)
+		if includeBrand {
+			parts = append(parts, b)
+		}
 		seen[NormaliseText(b)] = true
 		for _, bt := range alphaNumTokens(b) {
 			seen[NormaliseText(bt)] = true
@@ -345,6 +357,13 @@ func ExtractDealBenchmarkQuery(title, brand string) string {
 		if NormaliseText(b) == "volkswagen" {
 			seen["vw"] = true
 		}
+	}
+
+	maxParts := 2
+	minParts := 1
+	if includeBrand {
+		maxParts = 3
+		minParts = 2
 	}
 
 	hasCosmeticMarker := false
@@ -412,11 +431,11 @@ func ExtractDealBenchmarkQuery(title, brand string) string {
 		}
 		seen[norm] = true
 		parts = append(parts, tok)
-		if len(parts) == 3 {
+		if len(parts) == maxParts {
 			break
 		}
 	}
-	if len(parts) < 2 {
+	if len(parts) < minParts {
 		return ""
 	}
 	return strings.Join(parts, " ")

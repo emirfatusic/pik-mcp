@@ -223,6 +223,7 @@ type DealsRequest struct {
 	DedupeCrossSeller bool
 	Details           bool
 	VerifyDetails     bool
+	ExactModel        bool
 	PerUnit           string // "", "auto", "price", "m2", "kvadrata"
 	Concurrency       int
 	OnProgress        func(msg string)
@@ -451,9 +452,9 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		return nil, nil
 	}
 
-	// Only hydrate upfront when unit pricing or pre-benchmark detail filters require it.
+	// Only hydrate upfront when unit pricing, exact-model lookup, or pre-benchmark detail filters require it.
 	// StrictCity / Details / ExcludeForeign detail verification happens lazily on matched deals.
-	needPreHydrate := useM2 || len(clientAttrChecks) > 0 || catFilters.NeedDetails ||
+	needPreHydrate := useM2 || req.ExactModel || len(clientAttrChecks) > 0 || catFilters.NeedDetails ||
 		req.HasDescription || len(req.DescContains) > 0 || len(req.DescExcludes) > 0 || len(req.Require) > 0
 
 	var details map[int]*domain.ListingDetail
@@ -476,6 +477,9 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		deals := domain.EvaluateUnitDeals(candidates, details, req.MinDiscount, unitLimit)
 		if len(buckets) > 0 {
 			deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
+		}
+		if !req.Details {
+			stripDealDetails(deals)
 		}
 		return deals, nil
 	}
@@ -516,6 +520,8 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 
 	type benchKey struct {
 		catID    int
+		brandID  int
+		modelID  int
 		query    string
 		yearFrom int
 		yearTo   int
@@ -554,11 +560,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		return e.ads, e.err
 	}
 
-	type benchResult struct {
-		ad   domain.Ad
-		deal *domain.DealItem
-	}
-	results := make([]benchResult, len(candidates))
+	results := make([]dealBenchResult, len(candidates))
 	conc := req.Concurrency
 	if conc <= 0 {
 		conc = defaultHydrateConcurrency
@@ -573,8 +575,8 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			query := domain.ExtractDealBenchmarkQuery(ad.Title, ad.BrandName)
-			if query == "" {
+			brandID, modelID, query, benchLabel, ok := buildDealBenchmarkSpec(ad, req)
+			if !ok {
 				return
 			}
 			var catPtr *int
@@ -582,14 +584,20 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 				v := ad.CategoryID
 				catPtr = &v
 			}
+			var benchBrandIDs, benchModelIDs []int
+			if brandID != 0 {
+				benchBrandIDs = []int{brandID}
+			}
+			if modelID != 0 {
+				benchModelIDs = []int{modelID}
+			}
 
 			yFrom, yTo := 0, 0
 			var benchServerAttrs []domain.AttributeFilter
-			benchLabel := query
 			if ad.Year != nil && *ad.Year >= 1950 {
 				yFrom = *ad.Year - 1
 				yTo = *ad.Year + 1
-				benchLabel = fmt.Sprintf("%s (%d-%d)", query, yFrom, yTo)
+				benchLabel = fmt.Sprintf("%s (%d-%d)", benchLabel, yFrom, yTo)
 				if set, ok := getAttrSet(ad.CategoryID); ok {
 					if d, found := set.Find("godiste"); found && d.Filterable {
 						if f, err := domain.ResolveAttributeSpec(set, fmt.Sprintf("godiste:%d-%d", yFrom, yTo)); err == nil {
@@ -600,10 +608,12 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			}
 
 			peers, err := fetchBenchmarkPeers(
-				benchKey{catID: ad.CategoryID, query: query, yearFrom: yFrom, yearTo: yTo},
+				benchKey{catID: ad.CategoryID, brandID: brandID, modelID: modelID, query: query, yearFrom: yFrom, yearTo: yTo},
 				domain.SearchQuery{
 					Keyword:          query,
 					CategoryID:       catPtr,
+					BrandIDs:         benchBrandIDs,
+					ModelIDs:         benchModelIDs,
 					ServerAttributes: benchServerAttrs,
 					PerPage:          domain.MaxPerPage,
 					Page:             1,
@@ -650,7 +660,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 				return
 			}
 			item := domain.NewSearchItem(ad, details[ad.ID])
-			results[i] = benchResult{
+			results[i] = dealBenchResult{
 				ad: ad,
 				deal: &domain.DealItem{
 					SearchItem:     item,
@@ -666,7 +676,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	}
 	wg.Wait()
 
-	var matched []benchResult
+	var matched []dealBenchResult
 	for _, r := range results {
 		if r.deal != nil {
 			matched = append(matched, r)
@@ -679,42 +689,114 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
 	needPostVerify := details == nil && (req.StrictCity || req.Details || req.ExcludeForeign || req.VerifyDetails)
 	if needPostVerify && len(matched) > 0 {
-		verifyPool := len(matched)
-		if len(buckets) == 0 && req.Limit > 0 {
-			capPool := req.Limit * 3
-			if capPool < 30 {
-				capPool = 30
-			}
-			if capPool < verifyPool {
-				verifyPool = capPool
-			}
-		} else if len(buckets) > 0 {
-			pb := req.PerBucket
-			if pb <= 0 {
-				pb = 3
-			}
-			capPool := len(buckets) * pb * 4
-			if capPool < 40 {
-				capPool = 40
-			}
-			if capPool < verifyPool {
-				verifyPool = capPool
-			}
+		matched = verifyMatchedDeals(ctx, gateway, matched, buckets, req, baseFilters)
+	}
+
+	deals := make([]domain.DealItem, len(matched))
+	for i, m := range matched {
+		deals[i] = *m.deal
+	}
+	if len(buckets) > 0 {
+		deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
+	} else if req.Limit > 0 && len(deals) > req.Limit {
+		deals = deals[:req.Limit]
+	}
+	if !req.Details {
+		stripDealDetails(deals)
+	}
+	return deals, nil
+}
+
+type dealBenchResult struct {
+	ad   domain.Ad
+	deal *domain.DealItem
+}
+
+func stripDealDetails(deals []domain.DealItem) {
+	for i := range deals {
+		deals[i].Detail = nil
+	}
+}
+
+func isGenericModelName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "ostalo", "ostali", "ostali modeli", "other", "drugo":
+		return true
+	default:
+		return false
+	}
+}
+
+func buildDealBenchmarkSpec(ad domain.Ad, req DealsRequest) (brandID, modelID int, keyword, label string, ok bool) {
+	brandID = ad.BrandID
+	if brandID == 0 && len(req.BrandIDs) == 1 {
+		brandID = req.BrandIDs[0]
+	}
+	modelID = ad.ModelID
+	if modelID == 0 && len(req.ModelIDs) == 1 {
+		modelID = req.ModelIDs[0]
+	}
+	if isGenericModelName(ad.ModelName) {
+		modelID = 0
+	}
+	if brandID != 0 && modelID != 0 {
+		switch {
+		case ad.BrandName != "" && ad.ModelName != "":
+			label = ad.BrandName + " " + ad.ModelName
+		case ad.BrandName != "":
+			label = fmt.Sprintf("%s model:%d", ad.BrandName, modelID)
+		case ad.ModelName != "":
+			label = fmt.Sprintf("brand:%d %s", brandID, ad.ModelName)
+		default:
+			label = fmt.Sprintf("brand:%d model:%d", brandID, modelID)
 		}
-		toHydrate := make([]domain.Ad, verifyPool)
-		for i := 0; i < verifyPool; i++ {
-			toHydrate[i] = matched[i].ad
+		return brandID, modelID, "", label, true
+	}
+	if brandID != 0 {
+		mq := domain.ExtractDealModelQuery(ad.Title, ad.BrandName)
+		if mq == "" {
+			return 0, 0, "", "", false
+		}
+		if ad.BrandName != "" {
+			label = ad.BrandName + " " + mq
+		} else {
+			label = fmt.Sprintf("brand:%d %s", brandID, mq)
+		}
+		return brandID, 0, mq, label, true
+	}
+	q := domain.ExtractDealBenchmarkQuery(ad.Title, ad.BrandName)
+	if q == "" {
+		return 0, 0, "", "", false
+	}
+	return 0, 0, q, q, true
+}
+
+func verifyMatchedDeals(
+	ctx context.Context,
+	gateway port.OlxGateway,
+	matched []dealBenchResult,
+	buckets []domain.BudgetBucket,
+	req DealsRequest,
+	baseFilters domain.ListingFilters,
+) []dealBenchResult {
+	verifyBatch := func(batch []dealBenchResult) []*dealBenchResult {
+		if len(batch) == 0 {
+			return nil
+		}
+		toHydrate := make([]domain.Ad, len(batch))
+		for i := range batch {
+			toHydrate[i] = batch[i].ad
 		}
 		if req.OnProgress != nil {
 			req.OnProgress(fmt.Sprintf("verifying details for %d top deal candidates...", len(toHydrate)))
 		}
 		postDetails := HydrateDetails(ctx, gateway, toHydrate, req.Concurrency, nil, nil)
-		verified := make([]benchResult, 0, len(matched))
-		for i := 0; i < verifyPool; i++ {
-			r := matched[i]
+		out := make([]*dealBenchResult, len(batch))
+		for i, r := range batch {
 			d := postDetails[r.ad.ID]
 			if isEmptyStubDetail(d) {
-				verified = append(verified, r)
+				cp := r
+				out[i] = &cp
 				continue
 			}
 			fres := domain.ApplyFilters([]domain.Ad{r.ad}, map[int]*domain.ListingDetail{r.ad.ID: d}, baseFilters)
@@ -723,22 +805,98 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			}
 			r.ad = fres.Ads[0]
 			r.deal.SearchItem = domain.NewSearchItem(r.ad, d)
-			verified = append(verified, r)
+			out[i] = &r
 		}
-		matched = verified
+		return out
 	}
 
-	deals := make([]domain.DealItem, len(matched))
-	for i, m := range matched {
-		deals[i] = *m.deal
+	if len(buckets) == 0 {
+		if req.Limit <= 0 {
+			var out []dealBenchResult
+			for _, res := range verifyBatch(matched) {
+				if res != nil {
+					out = append(out, *res)
+				}
+			}
+			return out
+		}
+		batchSize := req.Limit * 3
+		if batchSize < 30 {
+			batchSize = 30
+		}
+		verified := make([]dealBenchResult, 0, req.Limit)
+		for offset := 0; offset < len(matched) && len(verified) < req.Limit; offset += batchSize {
+			end := offset + batchSize
+			if end > len(matched) {
+				end = len(matched)
+			}
+			for _, res := range verifyBatch(matched[offset:end]) {
+				if res != nil {
+					verified = append(verified, *res)
+				}
+			}
+		}
+		return verified
 	}
-	if len(buckets) > 0 {
-		return domain.SelectBucketDeals(deals, buckets, req.PerBucket), nil
+
+	// Bucketed mode: verify candidates per bucket so high-discount deals in one
+	// price tier never starve other budget buckets.
+	pb := req.PerBucket
+	if pb <= 0 {
+		pb = 3
 	}
-	if req.Limit > 0 && len(deals) > req.Limit {
-		deals = deals[:req.Limit]
+	perBucketBatch := pb * 3
+	if perBucketBatch < 10 {
+		perBucketBatch = 10
 	}
-	return deals, nil
+
+	grouped := make([][]dealBenchResult, len(buckets))
+	for _, r := range matched {
+		p := r.deal.Price.Amount
+		for bi, b := range buckets {
+			if p >= float64(b.Min) && (b.Max == 0 || p <= float64(b.Max)) {
+				grouped[bi] = append(grouped[bi], r)
+				break
+			}
+		}
+	}
+
+	cursors := make([]int, len(buckets))
+	bucketVerified := make([][]dealBenchResult, len(buckets))
+	for {
+		var roundBatch []dealBenchResult
+		var roundBucketIdx []int
+		for bi := range buckets {
+			if len(bucketVerified[bi]) >= pb || cursors[bi] >= len(grouped[bi]) {
+				continue
+			}
+			end := cursors[bi] + perBucketBatch
+			if end > len(grouped[bi]) {
+				end = len(grouped[bi])
+			}
+			for j := cursors[bi]; j < end; j++ {
+				roundBatch = append(roundBatch, grouped[bi][j])
+				roundBucketIdx = append(roundBucketIdx, bi)
+			}
+			cursors[bi] = end
+		}
+		if len(roundBatch) == 0 {
+			break
+		}
+
+		for i, res := range verifyBatch(roundBatch) {
+			if res != nil {
+				bi := roundBucketIdx[i]
+				bucketVerified[bi] = append(bucketVerified[bi], *res)
+			}
+		}
+	}
+
+	var out []dealBenchResult
+	for _, bv := range bucketVerified {
+		out = append(out, bv...)
+	}
+	return out
 }
 
 func isScopedDealsRequest(req DealsRequest, serverAttrs []domain.AttributeFilter) bool {

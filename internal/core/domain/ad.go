@@ -62,6 +62,7 @@ type Ad struct {
 	SellerUsername  string   `json:"-"`
 	CategoryName    string   `json:"-"`
 	BrandName       string   `json:"-"`
+	ModelID         int      `json:"-"`
 	ModelName       string   `json:"-"`
 	CityName        string   `json:"-"`
 	CantonID        int      `json:"-"`

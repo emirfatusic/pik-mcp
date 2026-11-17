@@ -72,6 +72,7 @@ type DealsCmd struct {
 	PerBucket         int      `name:"per-bucket" default:"3" help:"Maximum deals to keep per budget bucket when --buckets is set."`
 	Details           bool     `name:"details" help:"Include hydrated detail objects on returned deals."`
 	Verify            bool     `name:"verify" default:"true" negatable:"" help:"Verify top deal details (city, customs, description traps) after benchmarking."`
+	ExactModel        bool     `name:"exact-model" help:"Hydrate candidates upfront to benchmark by exact OLX model ID instead of title keywords (when available)."`
 	Currency          string   `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
 	NoLink            bool     `name:"no-link" help:"Omit the link column."`
 	URLOnly           bool     `name:"url" help:"Print only links."`
@@ -156,6 +157,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 	}
 
 	minPower, maxPower := domain.ResolvePowerBounds(c.MinPower, c.MaxPower, c.MinHP, c.MaxHP)
+	fields := splitFields(c.Fields)
 	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
 		Keyword:           c.Keyword,
 		CategoryIDs:       catIDs,
@@ -196,8 +198,9 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		ExcludeForeign:    c.ExcludeForeign,
 		ExcludeTitle:      c.ExcludeTitle,
 		DedupeCrossSeller: c.DedupeCrossSeller,
-		Details:           c.Details,
+		Details:           c.Details || fieldsNeedDetails(fields),
 		VerifyDetails:     c.Verify,
+		ExactModel:        c.ExactModel,
 		PerUnit:           c.PerUnit,
 		Concurrency:       c.HTTPFlags.Concurrency,
 		OnProgress:        onProgress,
@@ -224,6 +227,9 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 	}
 
 	fields := splitFields(c.Fields)
+	if deals == nil {
+		deals = []DealItem{}
+	}
 	switch target.format {
 	case "json":
 		if len(fields) == 0 {
@@ -341,8 +347,8 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 				city = d.City.Name
 			}
 			title := d.Title
-			if !c.Wide && !c.NoTrunc && len(title) > 45 {
-				title = title[:42] + "..."
+			if !c.Wide && !c.NoTrunc {
+				title = truncate(title, 45)
 			}
 			priceStr := domain.FormatMoney(d.Price.Amount, c.Currency)
 			medianStr := domain.FormatMoney(d.MarketMedian, c.Currency)

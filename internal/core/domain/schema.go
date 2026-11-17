@@ -242,8 +242,8 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	if a.BrandID != 0 || a.BrandName != "" {
 		item.Brand = &Ref{ID: a.BrandID, Name: a.BrandName}
 	}
-	if a.ModelName != "" {
-		item.Model = &Ref{Name: a.ModelName}
+	if a.ModelID != 0 || a.ModelName != "" {
+		item.Model = &Ref{ID: a.ModelID, Name: a.ModelName}
 	}
 	if a.Transmission != "" {
 		item.Transmission = stringPtr(a.Transmission)

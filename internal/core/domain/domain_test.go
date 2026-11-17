@@ -549,6 +549,23 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 			t.Fatalf("ExtractDealBenchmarkQuery(%q, %q) = %q, want %q", tc.title, tc.brand, got, tc.want)
 		}
 	}
+
+	modelOnlyCases := []struct {
+		title, brand, want string
+	}{
+		{"VW Golf 6 1.6 TDI", "Volkswagen", "Golf 6"},
+		{"Golf 6 1.6 TDI", "Volkswagen", "Golf 6"},
+		{"Mercedes-Benz A 160 2009 god", "Mercedes-Benz", "A 160"},
+		{"BMW e90 e91 318d 105 kw", "BMW", "e90 e91"},
+		{"BMW prodajem hitno", "BMW", ""},
+		{"Škoda Octavia RS 2.0 TSI", "Škoda", "Octavia RS"},
+		{"Stapni usisivac Xiaomi Vacuum Cleaner G20 Lite", "Xiaomi", "G20 Lite"},
+	}
+	for _, tc := range modelOnlyCases {
+		if got := ExtractDealModelQuery(tc.title, tc.brand); got != tc.want {
+			t.Fatalf("ExtractDealModelQuery(%q, %q) = %q, want %q", tc.title, tc.brand, got, tc.want)
+		}
+	}
 }
 
 func TestBumpedAtPriceBreakdownsAndDescriptionSpecMatching(t *testing.T) {
