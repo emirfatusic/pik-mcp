@@ -604,5 +604,6 @@ func normaliseNumberValues(op, raw string) (parsedNumberFilter, error) {
 	if !ok {
 		return parsedNumberFilter{}, fmt.Errorf("expected a number or range, got %q", raw)
 	}
-	return parsedNumberFilter{values: []string{raw}, min: &v, max: &v}, nil
+	num := formatNum(v)
+	return parsedNumberFilter{values: []string{num + "-" + num}, isRange: true, min: &v, max: &v}, nil
 }

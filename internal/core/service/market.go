@@ -232,8 +232,8 @@ type DealsRequest struct {
 // (year-scoped for vehicles) or, for real-estate unit pricing, against KM/m²
 // peers in the same category (and condition when >=3 peers match).
 func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) ([]domain.DealItem, error) {
-	if req.MinDiscount < 0 || req.MinDiscount >= 100 {
-		return nil, fmt.Errorf("min_discount must be between 0 and 99")
+	if req.MinDiscount < -99 || req.MinDiscount >= 100 {
+		return nil, fmt.Errorf("min_discount must be between -99 and 99")
 	}
 	if req.MaxCandidates < 0 {
 		return nil, fmt.Errorf("max_candidates must be zero or positive")
@@ -627,6 +627,17 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 				}
 				if yFrom > 0 && m.Year != nil && (*m.Year < yFrom || *m.Year > yTo) {
 					continue
+				}
+				if ad.CategoryID == 18 {
+					if ad.Fuel != "" && m.Fuel != "" && !domain.MatchAnyFuel(m.Fuel, ad.Fuel) {
+						continue
+					}
+					if ad.PowerKW != nil && *ad.PowerKW > 0 && m.PowerKW != nil && *m.PowerKW > 0 {
+						diff := math.Abs(float64(*m.PowerKW-*ad.PowerKW)) / float64(*ad.PowerKW)
+						if diff > 0.20 {
+							continue
+						}
+					}
 				}
 				comparable = append(comparable, m)
 			}

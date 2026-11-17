@@ -45,7 +45,9 @@ type DealsCmd struct {
 	MaxKM             *int     `name:"max-km" help:"Maximum mileage."`
 	MinPower          *int     `name:"min-power" help:"Minimum power in kW."`
 	MaxPower          *int     `name:"max-power" help:"Maximum power in kW."`
-	Fuel              string   `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, elektro (or a site value)."`
+	MinHP             *int     `name:"min-hp" help:"Minimum power in HP/KS."`
+	MaxHP             *int     `name:"max-hp" help:"Maximum power in HP/KS."`
+	Fuel              string   `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, mild hibrid, plug in hibrid, elektro (comma-separated for OR)."`
 	Transmission      string   `name:"transmission" help:"manual or automatic."`
 	MinPhotos         int      `name:"min-photos" help:"Minimum number of photos."`
 	HasDescription    bool     `name:"has-description" help:"Only listings with a description."`
@@ -61,7 +63,7 @@ type DealsCmd struct {
 	ExcludeTitle      []string `name:"exclude-title" help:"Title must not match text, word:<term>, or /regex/ (repeatable)."`
 	DedupeCrossSeller bool     `name:"dedupe-cross-seller" help:"Also collapse cross-seller/agency real-estate duplicates matching area and price."`
 	PerUnit           string   `name:"per-unit" default:"auto" enum:"auto,price,m2,kvadrata" help:"Benchmark metric: auto (KM/m2 for real estate), price, or m2."`
-	MinDiscount       float64  `name:"min-discount" default:"15" help:"Minimum percentage below market median (0-99)."`
+	MinDiscount       float64  `name:"min-discount" default:"15" help:"Minimum percentage below market median (-99 to 99; negative includes near-market listings)."`
 	MaxCandidates     int      `name:"max-candidates" default:"0" help:"Maximum candidate listings to inspect/benchmark (0 = all fetched candidates)."`
 	MaxPages          int      `name:"max-pages" default:"0" help:"Result pages per category to scan (0 = auto: 5 scoped, 3 real-estate, 2 unscoped)."`
 	All               bool     `name:"all" help:"Scan all available result pages (up to 50 pages / 5,000 ads per category)."`
@@ -76,8 +78,8 @@ type DealsCmd struct {
 }
 
 func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
-	if c.MinDiscount < 0 || c.MinDiscount >= 100 {
-		return fmt.Errorf("--min-discount must be between 0 and 99")
+	if c.MinDiscount < -99 || c.MinDiscount >= 100 {
+		return fmt.Errorf("--min-discount must be between -99 and 99")
 	}
 	if c.MaxCandidates < 0 {
 		return fmt.Errorf("--max-candidates must be zero or positive")
@@ -153,6 +155,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		}
 	}
 
+	minPower, maxPower := domain.ResolvePowerBounds(c.MinPower, c.MaxPower, c.MinHP, c.MaxHP)
 	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
 		Keyword:           c.Keyword,
 		CategoryIDs:       catIDs,
@@ -171,8 +174,8 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		MaxYear:           c.MaxYear,
 		MinKM:             c.MinKM,
 		MaxKM:             c.MaxKM,
-		MinPower:          c.MinPower,
-		MaxPower:          c.MaxPower,
+		MinPower:          minPower,
+		MaxPower:          maxPower,
 		MinPhotos:         c.MinPhotos,
 		HasDescription:    c.HasDescription,
 		DescContains:      c.DescContains,
@@ -361,11 +364,15 @@ func (c *DealsCmd) render(out io.Writer, deals []DealItem) error {
 			if hasBuckets {
 				cols = append(cols, d.BudgetRange)
 			}
+			vsMkt := fmt.Sprintf("-%.0f%%", d.VsMarketPct)
+			if d.VsMarketPct < 0 {
+				vsMkt = fmt.Sprintf("+%.0f%%", -d.VsMarketPct)
+			}
 			cols = append(cols,
 				strconv.Itoa(d.ID),
 				priceStr,
 				medianStr,
-				fmt.Sprintf("-%.0f%%", d.VsMarketPct),
+				vsMkt,
 				strconv.Itoa(d.MarketSamples),
 			)
 			if hasVehicles {

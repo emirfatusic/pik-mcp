@@ -57,7 +57,9 @@ type SearchCmd struct {
 	MaxKM        *int   `name:"max-km" help:"Maximum mileage."`
 	MinPower     *int   `name:"min-power" help:"Minimum power in kW."`
 	MaxPower     *int   `name:"max-power" help:"Maximum power in kW."`
-	Fuel         string `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, elektro (or a site value)."`
+	MinHP        *int   `name:"min-hp" help:"Minimum power in HP/KS."`
+	MaxHP        *int   `name:"max-hp" help:"Maximum power in HP/KS."`
+	Fuel         string `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, mild hibrid, plug in hibrid, elektro (comma-separated for OR)."`
 	Transmission string `name:"transmission" help:"manual or automatic."`
 
 	SellerType     string   `name:"seller-type" help:"Shop or private seller."`
@@ -550,11 +552,12 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		})
 	}
 
+	minPower, maxPower := domain.ResolvePowerBounds(c.MinPower, c.MaxPower, c.MinHP, c.MaxHP)
 	plan.filters.Fuel = c.Fuel
 	plan.filters.Transmission = c.Transmission
 	plan.filters.MinYear, plan.filters.MaxYear = c.MinYear, c.MaxYear
 	plan.filters.MinKM, plan.filters.MaxKM = c.MinKM, c.MaxKM
-	plan.filters.MinPower, plan.filters.MaxPower = c.MinPower, c.MaxPower
+	plan.filters.MinPower, plan.filters.MaxPower = minPower, maxPower
 	plan.filters.SellerType = c.SellerType
 	plan.filters.MinPhotos = c.MinPhotos
 	plan.filters.HasDescription = c.HasDescription
@@ -640,8 +643,8 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		MaxYear:      c.MaxYear,
 		MinKM:        c.MinKM,
 		MaxKM:        c.MaxKM,
-		MinPower:     c.MinPower,
-		MaxPower:     c.MaxPower,
+		MinPower:     minPower,
+		MaxPower:     maxPower,
 	}, func(warn string) {
 		fmt.Fprintln(os.Stderr, warn)
 	})
@@ -1209,6 +1212,12 @@ func (c *SearchCmd) commandLine() string {
 	}
 	if c.MaxPower != nil {
 		fmt.Fprintf(&b, " --max-power %d", *c.MaxPower)
+	}
+	if c.MinHP != nil {
+		fmt.Fprintf(&b, " --min-hp %d", *c.MinHP)
+	}
+	if c.MaxHP != nil {
+		fmt.Fprintf(&b, " --max-hp %d", *c.MaxHP)
 	}
 	if c.Fuel != "" {
 		fmt.Fprintf(&b, " --fuel %s", c.Fuel)

@@ -703,3 +703,55 @@ func TestWordBoundaryVehicleNoiseForeignAndBuckets(t *testing.T) {
 		t.Fatalf("unexpected BudgetRange labels: %q, %q", selected[0].BudgetRange, selected[2].BudgetRange)
 	}
 }
+
+func TestExactNumberAttrFuelHPAndModelHydration(t *testing.T) {
+	set := AttributeSet{CategoryID: 18, Descriptors: []AttributeDescriptor{
+		{ID: 1144, Code: "kubikaza", Name: "Kubikaža", Type: "number", Filterable: true},
+		{ID: 7, Code: "gorivo", Name: "Gorivo", Type: "enum", Filterable: true, Values: []string{"Dizel", "Benzin", "Hibrid", "Mild Hibrid", "Plug in Hibrid"}},
+	}}
+
+	f, err := ResolveAttributeSpec(set, "kubikaza:1.5")
+	if err != nil {
+		t.Fatalf("ResolveAttributeSpec(kubikaza:1.5): %v", err)
+	}
+	if got := f.Encode(); got != "1144(1.5-1.5)" {
+		t.Fatalf("kubikaza encode = %q, want 1144(1.5-1.5)", got)
+	}
+	if !f.MatchDetail(&ListingDetail{Attributes: []Attribute{{Code: "kubikaza", Type: "number", Value: 1.5}}}) {
+		t.Fatalf("expected kubikaza:1.5 to match detail 1.5")
+	}
+
+	if got := CanonicalFuelList("benzin, mhev | phev"); got != "Benzin,Mild Hibrid,Plug in Hibrid" {
+		t.Fatalf("CanonicalFuelList = %q", got)
+	}
+	if !MatchAnyFuel("Mild Hibrid", "benzin,mhev") {
+		t.Fatalf("expected Mild Hibrid to match benzin,mhev")
+	}
+	if MatchAnyFuel("Dizel", "benzin,mhev") {
+		t.Fatalf("did not expect Dizel to match benzin,mhev")
+	}
+
+	if kw := HPToKW(150); kw != 110 {
+		t.Fatalf("HPToKW(150) = %d, want 110", kw)
+	}
+	minHP, maxHP := 150, 150
+	minKW, maxKW := ResolvePowerBounds(nil, nil, &minHP, &maxHP)
+	if minKW == nil || *minKW != 110 || maxKW == nil || *maxKW != 110 {
+		t.Fatalf("ResolvePowerBounds(150 HP) = (%v, %v), want (110, 110)", minKW, maxKW)
+	}
+
+	ad := Ad{ID: 100, Title: "Škoda Octavia", ModelName: "Octavia", Available: true}
+	det := &ListingDetail{
+		ID:         100,
+		Title:      "Škoda Octavia",
+		Model:      Ref{ID: 1450, Name: "Octavia"},
+		Attributes: []Attribute{{Code: "konjskih-snaga", Type: "number", Value: 150}},
+	}
+	item := NewSearchItem(ad, det)
+	if item.Model == nil || item.Model.ID != 1450 {
+		t.Fatalf("expected hydrated model ID 1450, got %+v", item.Model)
+	}
+	if item.PowerKW == nil || *item.PowerKW != 110 {
+		t.Fatalf("expected fallback PowerKW 110 from konjskih-snaga 150, got %v", item.PowerKW)
+	}
+}

@@ -282,6 +282,10 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			c := d.Category
 			item.Category = &c
 		}
+		if (d.Model.ID != 0 || d.Model.Name != "") && (item.Model == nil || item.Model.ID == 0 || item.Model.Name == "") {
+			m := d.Model
+			item.Model = &m
+		}
 		attrs := d.TriStateAttributes()
 		if v, ok := attrs["godiste"]; ok {
 			item.Year = intFromAny(v)
@@ -300,6 +304,14 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		}
 		if v, ok := attrs["kilovata-kw"]; ok {
 			item.PowerKW = intFromAny(v)
+		}
+		if item.PowerKW == nil {
+			if v, ok := attrs["konjskih-snaga"]; ok {
+				if hp := intFromAny(v); hp != nil && *hp > 0 {
+					kw := HPToKW(*hp)
+					item.PowerKW = &kw
+				}
+			}
 		}
 		if v, ok := attrs["transmisija"]; ok {
 			item.Transmission = stringFromAny(v)

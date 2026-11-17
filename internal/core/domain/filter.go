@@ -2,11 +2,93 @@ package domain
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
+
+// HPToKW converts metric horsepower (KS/PS) to kilowatts (kW), rounded to the
+// nearest integer.
+func HPToKW(hp int) int {
+	return int(math.Round(float64(hp) * 0.73549875))
+}
+
+// ResolvePowerBounds merges explicit kW bounds with optional HP (KS) bounds.
+// Explicit kW bounds take precedence when both are provided.
+func ResolvePowerBounds(minKW, maxKW, minHP, maxHP *int) (*int, *int) {
+	if minKW == nil && minHP != nil {
+		v := HPToKW(*minHP)
+		minKW = &v
+	}
+	if maxKW == nil && maxHP != nil {
+		v := HPToKW(*maxHP)
+		maxKW = &v
+	}
+	return minKW, maxKW
+}
+
+// CanonicalFuel normalises common Bosnian and English fuel names to OLX values.
+func CanonicalFuel(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "petrol", "gasoline", "benzin":
+		return "Benzin"
+	case "diesel", "dizel":
+		return "Dizel"
+	case "gas", "lpg", "plin":
+		return "Plin"
+	case "hybrid", "hibrid":
+		return "Hibrid"
+	case "mild hibrid", "mild hybrid", "mild-hibrid", "mild-hybrid", "mhev":
+		return "Mild Hibrid"
+	case "plug in hibrid", "plug-in hibrid", "plug in hybrid", "plug-in hybrid", "phev":
+		return "Plug in Hibrid"
+	case "electric", "elektro", "ev":
+		return "Elektro"
+	}
+	return strings.TrimSpace(s)
+}
+
+// CanonicalFuelList normalises a comma- or pipe-separated list of fuel names.
+func CanonicalFuelList(s string) string {
+	parts := splitFuelValues(s)
+	if len(parts) == 0 {
+		return ""
+	}
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = CanonicalFuel(p)
+	}
+	return strings.Join(out, ",")
+}
+
+func splitFuelValues(s string) []string {
+	raw := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == '|'
+	})
+	var out []string
+	for _, r := range raw {
+		if t := strings.TrimSpace(r); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// MatchAnyFuel reports whether adFuel matches any comma/pipe-separated fuel
+// specifier in filterFuel (after canonicalising aliases).
+func MatchAnyFuel(adFuel, filterFuel string) bool {
+	if adFuel == "" || filterFuel == "" {
+		return true
+	}
+	for _, want := range splitFuelValues(filterFuel) {
+		if sameText(adFuel, CanonicalFuel(want)) || sameText(adFuel, want) {
+			return true
+		}
+	}
+	return false
+}
 
 // GeoPoint is a resolved --near location.
 type GeoPoint struct {
@@ -128,7 +210,7 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 
 	if f.Fuel != "" && ad.Fuel != "" {
 		verified["fuel"] = true
-		if !sameText(ad.Fuel, f.Fuel) {
+		if !MatchAnyFuel(ad.Fuel, f.Fuel) {
 			return false
 		}
 	}
@@ -357,6 +439,14 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	}
 	if v, ok := attrs["kilovata-kw"]; ok {
 		ad.PowerKW = intFromAny(v)
+	}
+	if ad.PowerKW == nil {
+		if v, ok := attrs["konjskih-snaga"]; ok {
+			if hp := intFromAny(v); hp != nil && *hp > 0 {
+				kw := HPToKW(*hp)
+				ad.PowerKW = &kw
+			}
+		}
 	}
 	if v, ok := attrs["transmisija"]; ok {
 		if s := stringFromAny(v); s != nil {

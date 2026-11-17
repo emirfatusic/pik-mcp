@@ -33,19 +33,7 @@ func (d DerivedFilterInput) HasAny() bool {
 
 // CanonicalFuel normalises common Bosnian and English fuel names to OLX values.
 func CanonicalFuel(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "petrol", "gasoline", "benzin":
-		return "Benzin"
-	case "diesel", "dizel":
-		return "Dizel"
-	case "gas", "lpg", "plin":
-		return "Plin"
-	case "hybrid", "hibrid":
-		return "Hibrid"
-	case "electric", "elektro", "ev":
-		return "Elektro"
-	}
-	return s
+	return domain.CanonicalFuel(s)
 }
 
 // CanonicalTransmission normalises manual/automatic transmission aliases to OLX values.
@@ -159,7 +147,7 @@ func ResolveCategoryFilters(
 	}
 
 	if derived.Fuel != "" {
-		fuel := CanonicalFuel(derived.Fuel)
+		fuel := domain.CanonicalFuelList(derived.Fuel)
 		server, err := derivedServer("gorivo", "gorivo:"+fuel)
 		if err != nil {
 			return out, err
