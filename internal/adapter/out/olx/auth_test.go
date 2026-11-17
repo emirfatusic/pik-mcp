@@ -1,0 +1,435 @@
+package olx
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+)
+
+func newTestClient(baseURL string) *Client {
+	return NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     baseURL,
+		NoCache:     true,
+		RPS:         200,
+		Concurrency: 16,
+		MaxRetries:  2,
+		Timeout:     500 * time.Millisecond,
+	})
+}
+
+func TestAuthFilePermissionsAndHandling(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	path := filepath.Join(cfgDir, "auth.json")
+
+	// Missing file -> not found, no error.
+	if _, ok, err := readAuthFile(path); err != nil || ok {
+		t.Fatalf("missing file: ok=%v err=%v", ok, err)
+	}
+
+	// Pre-create with permissive 0644 to verify overwrite enforces 0600.
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatalf("seed file: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := writeAuthFile(path, storedAuth{Token: "tok-1", Username: "mustafa", SavedAt: now}); err != nil {
+		t.Fatalf("writeAuthFile: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat auth.json: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("auth.json mode = %o, want 0600", mode)
+	}
+
+	got, ok, err := readAuthFile(path)
+	if err != nil || !ok || got.Token != "tok-1" || got.Username != "mustafa" {
+		t.Fatalf("readAuthFile = %+v, ok=%v, err=%v", got, ok, err)
+	}
+
+	// Corrupt JSON must surface an error instead of panicking or silently passing.
+	if err := os.WriteFile(path, []byte("{bad json"), 0o600); err != nil {
+		t.Fatalf("write corrupt file: %v", err)
+	}
+	if _, ok, err := readAuthFile(path); err == nil || ok {
+		t.Fatalf("expected corrupt JSON error, got ok=%v err=%v", ok, err)
+	}
+}
+
+func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var lastAuthHeader atomic.Value
+	var lastClientID atomic.Value
+	var lastClientTok atomic.Value
+	var loginCalls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastAuthHeader.Store(r.Header.Get("Authorization"))
+		lastClientID.Store(r.Header.Get("OLX-CLIENT-ID"))
+		lastClientTok.Store(r.Header.Get("OLX-CLIENT-TOKEN"))
+		switch r.URL.Path {
+		case "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "meta": map[string]any{"total": 0}})
+		case "/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{"id": 7, "username": "alice", "type": "private", "credit": 12.5},
+			})
+		case "/auth/login":
+			loginCalls.Add(1)
+			var req loginRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "env-exchanged-" + req.Username,
+				"user":  map[string]any{"id": 7, "username": req.Username},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Legacy headers when nothing else is set.
+	t.Setenv("OLX_CLIENT_ID", "cid")
+	t.Setenv("OLX_CLIENT_TOKEN", "ctok")
+	c := newTestClient(srv.URL)
+	ctx := context.Background()
+
+	// Public search must stay anonymous even with credentials configured!
+	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("SearchAds: %v", err)
+	}
+	if h, _ := lastAuthHeader.Load().(string); h != "" {
+		t.Fatalf("public SearchAds leaked Authorization header: %q", h)
+	}
+	if cid, _ := lastClientID.Load().(string); cid != "" {
+		t.Fatalf("public SearchAds leaked OLX-CLIENT-ID header: %q", cid)
+	}
+
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("Me with legacy headers: %v", err)
+	}
+	if cid, _ := lastClientID.Load().(string); cid != "cid" {
+		t.Fatalf("expected OLX-CLIENT-ID=cid, got %q", cid)
+	}
+
+	// 2. OLX_USERNAME + OLX_PASSWORD beats legacy headers and does NOT write auth.json.
+	t.Setenv("OLX_USERNAME", "bob")
+	t.Setenv("OLX_PASSWORD", "secret")
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("Me with env credentials: %v", err)
+	}
+	if h, _ := lastAuthHeader.Load().(string); h != "Bearer env-exchanged-bob" {
+		t.Fatalf("expected env-exchanged bearer, got %q", h)
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "auth.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("env login must NOT write auth.json, stat err=%v", err)
+	}
+
+	// 3. auth.json beats OLX_USERNAME/OLX_PASSWORD when no runtime token is held.
+	c = newTestClient(srv.URL)
+	if err := writeAuthFile(filepath.Join(cfgDir, "auth.json"), storedAuth{
+		Token: "file-tok", Username: "fromfile", SavedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("writeAuthFile: %v", err)
+	}
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("Me with auth.json: %v", err)
+	}
+	if h, _ := lastAuthHeader.Load().(string); h != "Bearer file-tok" {
+		t.Fatalf("expected file-tok, got %q", h)
+	}
+
+	// 4. OLX_TOKEN beats auth.json.
+	t.Setenv("OLX_TOKEN", "env-tok")
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("Me with OLX_TOKEN: %v", err)
+	}
+	if h, _ := lastAuthHeader.Load().(string); h != "Bearer env-tok" {
+		t.Fatalf("expected env-tok, got %q", h)
+	}
+
+	// 5. Runtime Login() sets in-memory token (beats OLX_TOKEN) and writes auth.json.
+	st, err := c.Login(ctx, "runtime-user", "pw", "pik-mcp")
+	if err != nil || !st.Authenticated {
+		t.Fatalf("Login: st=%+v err=%v", st, err)
+	}
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("Me after runtime Login: %v", err)
+	}
+	if h, _ := lastAuthHeader.Load().(string); h != "Bearer env-exchanged-runtime-user" {
+		t.Fatalf("expected runtime login token, got %q", h)
+	}
+}
+
+func TestLazyAuthFilePickupAndLogout(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var seenToken atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/me" {
+			tok := r.Header.Get("Authorization")
+			seenToken.Store(tok)
+			if tok == "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": 1, "username": "u"}})
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+	ctx := context.Background()
+
+	// Initially unauthenticated.
+	if _, err := c.Me(ctx); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized before login, got %v", err)
+	}
+
+	// Simulate `pik login` in another terminal writing auth.json.
+	if err := writeAuthFile(filepath.Join(cfgDir, "auth.json"), storedAuth{
+		Token: "external-tok", Username: "u", SavedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("writeAuthFile: %v", err)
+	}
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("expected live client to pick up external auth.json: %v", err)
+	}
+	if got, _ := seenToken.Load().(string); got != "Bearer external-tok" {
+		t.Fatalf("seenToken = %q, want Bearer external-tok", got)
+	}
+
+	// Logout clears memory and deletes auth.json without falling back.
+	if err := c.Logout(ctx); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "auth.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected auth.json removed, err=%v", err)
+	}
+	if _, err := c.Me(ctx); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized after Logout, got %v", err)
+	}
+}
+
+func TestSingleFlightLoginAnd401RenewalStateMachine(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("OLX_USERNAME", "concurrent-user")
+	t.Setenv("OLX_PASSWORD", "secret")
+
+	var loginCalls atomic.Int32
+	var rejectAll atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login":
+			n := loginCalls.Add(1)
+			time.Sleep(30 * time.Millisecond) // overlap concurrent callers
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "fresh-tok-" + string(rune('0'+n)),
+				"user":  map[string]any{"id": 2, "username": "concurrent-user"},
+			})
+		case "/me":
+			if rejectAll.Load() || r.Header.Get("Authorization") == "Bearer stale-tok" || r.Header.Get("Authorization") == "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": 2, "username": "concurrent-user"}})
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+	ctx := context.Background()
+
+	// 8 concurrent Me calls should trigger exactly 1 POST /auth/login.
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := c.Me(ctx)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Me failed: %v", err)
+		}
+	}
+	if got := loginCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 single-flight login call, got %d", got)
+	}
+
+	// Simulate stale token in memory -> 401 -> renew once -> succeeds.
+	c.auth.setMemory("stale-tok", domain.AuthSourceEnvCreds, "u", nil)
+	if _, err := c.Me(ctx); err != nil {
+		t.Fatalf("expected 401 recovery to succeed, got %v", err)
+	}
+	if got := loginCalls.Load(); got != 2 {
+		t.Fatalf("expected 1 renewal login call (total 2), got %d", got)
+	}
+
+	// If renewal ALSO gets 401, cap at 1 renewal per request and preserve rejected token.
+	rejectAll.Store(true)
+	c.auth.setMemory("stale-tok", domain.AuthSourceEnvCreds, "u", nil)
+	if _, err := c.Me(ctx); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized when renewed token is also rejected, got %v", err)
+	}
+	if got := loginCalls.Load(); got != 3 {
+		t.Fatalf("expected exactly 1 renewal attempt (total 3), got %d", got)
+	}
+	tok, _, _, _ := c.auth.snapshot()
+	if tok == "" {
+		t.Fatal("rejected token must not be cleared on failed re-auth")
+	}
+}
+
+func Test401ExternalAuthFileRefresh(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var meCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/me" {
+			meCalls.Add(1)
+			if r.Header.Get("Authorization") != "Bearer updated-file-tok" {
+				// Simulate another terminal updating auth.json while first token is in-flight.
+				_ = writeAuthFile(filepath.Join(cfgDir, "auth.json"), storedAuth{
+					Token: "updated-file-tok", Username: "u", SavedAt: time.Now().UTC(),
+				})
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": 9, "username": "u"}})
+		}
+	}))
+	defer srv.Close()
+
+	if err := writeAuthFile(filepath.Join(cfgDir, "auth.json"), storedAuth{
+		Token: "old-file-tok", Username: "u", SavedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed auth.json: %v", err)
+	}
+
+	c := newTestClient(srv.URL)
+	p, err := c.Me(context.Background())
+	if err != nil {
+		t.Fatalf("Me after external auth.json refresh: %v", err)
+	}
+	if p.Username != "u" || meCalls.Load() != 2 {
+		t.Fatalf("profile=%+v meCalls=%d", p, meCalls.Load())
+	}
+}
+
+func TestMethodSafeRetriesAndTypedErrors(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var postCalls atomic.Int32
+	var getCalls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login":
+			postCalls.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("<html><body>502 Bad Gateway</body></html>"))
+		case "/listings/502":
+			getCalls.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("<html>502 upstream down</html>"))
+		case "/listings/422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"message":"The title field is required."}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		NoCache:     true,
+		RPS:         200,
+		Concurrency: 4,
+		MaxRetries:  2,
+		Timeout:     500 * time.Millisecond,
+	})
+
+	// POST must fail immediately after 1 call on 502 (no retries on 5xx).
+	_, err := c.Login(context.Background(), "alice", "pw", "pik-mcp")
+	if !errors.Is(err, ErrServerError) {
+		t.Fatalf("expected ErrServerError for POST 502, got %v", err)
+	}
+	if postCalls.Load() != 1 {
+		t.Fatalf("POST must not retry on 5xx, got %d calls", postCalls.Load())
+	}
+	if !strings.Contains(err.Error(), "502 Bad Gateway") {
+		t.Fatalf("expected non-JSON HTML error snippet in error, got %q", err.Error())
+	}
+
+	// GET retries 502 up to MaxRetries (1 + 2 = 3 calls).
+	_, err = c.Listing(context.Background(), 502)
+	if !errors.Is(err, ErrServerError) {
+		t.Fatalf("expected ErrServerError for GET 502, got %v", err)
+	}
+	if getCalls.Load() != 3 {
+		t.Fatalf("expected 3 GET attempts (1 + 2 retries), got %d", getCalls.Load())
+	}
+
+	// 422 maps to ErrValidation with message snippet.
+	_, err = c.Listing(context.Background(), 422)
+	if !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), "title field is required") {
+		t.Fatalf("expected ErrValidation with message, got %v", err)
+	}
+}
+
+func TestPOSTTimeoutDoesNotRetry(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var postCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		postCalls.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		NoCache:     true,
+		RPS:         200,
+		Concurrency: 4,
+		MaxRetries:  3,
+		Timeout:     40 * time.Millisecond,
+	})
+
+	_, err := c.Login(context.Background(), "alice", "pw", "pik-mcp")
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("expected ErrTimeout, got %v", err)
+	}
+	if postCalls.Load() != 1 {
+		t.Fatalf("POST timeout must NOT retry, got %d calls", postCalls.Load())
+	}
+}

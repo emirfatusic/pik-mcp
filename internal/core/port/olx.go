@@ -3,6 +3,7 @@ package port
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -16,6 +17,9 @@ const DefaultOLXBaseURL = "https://api.olx.ba"
 
 // Sentinel errors returned by OlxGateway implementations.
 var (
+	// ErrUnauthorized is returned when authentication is missing or rejected (401).
+	ErrUnauthorized = errors.New("OLX API authentication required or rejected")
+
 	// ErrRateLimited is returned when the OLX API returns 429 (Too Many Requests).
 	ErrRateLimited = errors.New("rate limited by OLX API")
 
@@ -25,12 +29,64 @@ var (
 	// ErrNotFound is returned when the OLX API returns 404.
 	ErrNotFound = errors.New("resource not found on OLX API")
 
+	// ErrValidation is returned when the OLX API returns 422 (Unprocessable Entity).
+	ErrValidation = errors.New("OLX API validation error")
+
 	// ErrServerError is returned when the OLX API returns 5xx.
 	ErrServerError = errors.New("OLX API server error")
 
+	// ErrTimeout is returned when an OLX API request exceeds the configured timeout.
+	ErrTimeout = errors.New("OLX API request timed out")
+
 	// ErrCacheMiss is returned in --offline mode when the URL is not cached.
 	ErrCacheMiss = errors.New("no cached response")
+
+	// ErrElicitationDeclined is returned when an MCP user cancels or declines sign-in.
+	ErrElicitationDeclined = errors.New("authentication cancelled by user")
+
+	// ErrElicitationUnavailable is returned when interactive MCP elicitation is disabled or unsupported.
+	ErrElicitationUnavailable = errors.New("interactive MCP sign-in is unavailable")
 )
+
+// APIError is a structured error returned by OLX API HTTP calls, preserving
+// the status code, method, endpoint, and a bounded error snippet alongside a
+// sentinel error for errors.Is matching.
+type APIError struct {
+	Status   int
+	Method   string
+	Endpoint string
+	Message  string
+	Body     string
+	Err      error
+}
+
+// Error implements error.
+func (e *APIError) Error() string {
+	detail := strings.TrimSpace(e.Message)
+	if detail == "" {
+		detail = strings.TrimSpace(e.Body)
+	}
+	base := ""
+	if e.Err != nil {
+		base = e.Err.Error()
+	} else if e.Status > 0 {
+		base = fmt.Sprintf("OLX API HTTP %d", e.Status)
+	} else {
+		base = "OLX API request failed"
+	}
+	if e.Status > 0 && e.Endpoint != "" {
+		base = fmt.Sprintf("%s (HTTP %d %s %s)", base, e.Status, e.Method, e.Endpoint)
+	} else if e.Endpoint != "" {
+		base = fmt.Sprintf("%s (%s %s)", base, e.Method, e.Endpoint)
+	}
+	if detail != "" {
+		return base + ": " + detail
+	}
+	return base
+}
+
+// Unwrap allows errors.Is/As against the underlying sentinel error.
+func (e *APIError) Unwrap() error { return e.Err }
 
 // OlxGateway is an outbound (driven) port: how the core queries OLX.ba.
 type OlxGateway interface {
@@ -73,6 +129,55 @@ type OlxDiscoveryGateway interface {
 	Countries(ctx context.Context) ([]domain.Country, error)
 	// UserListings returns one page of active listings for a seller username.
 	UserListings(ctx context.Context, username string, page int) (domain.SearchResult, error)
+}
+
+// OlxAuthGateway is an optional outbound port covering OLX.ba authentication,
+// session management, and authenticated user profile lookup.
+type OlxAuthGateway interface {
+	// Login authenticates with OLX using username/email and password, storing the
+	// resulting bearer token in auth.json (0600) and in memory.
+	Login(ctx context.Context, username, password, deviceName string) (domain.AuthStatus, error)
+	// Logout clears the in-memory token and removes auth.json from disk.
+	Logout(ctx context.Context) error
+	// AuthStatus inspects the active credential source and, when verify is true
+	// and credentials exist, verifies them live against GET /me.
+	AuthStatus(ctx context.Context, verify bool) (domain.AuthStatus, error)
+	// Me returns the currently authenticated user's profile via GET /me.
+	Me(ctx context.Context) (domain.UserProfile, error)
+}
+
+// AsAuthGateway returns gateway as OlxAuthGateway when supported.
+func AsAuthGateway(gateway OlxGateway) (OlxAuthGateway, bool) {
+	ag, ok := gateway.(OlxAuthGateway)
+	return ag, ok
+}
+
+// Credentials holds user-supplied OLX.ba sign-in credentials from interactive prompts.
+type Credentials struct {
+	Username string
+	Password string
+}
+
+// ElicitorFunc requests OLX.ba credentials interactively (e.g. via MCP elicitation/create).
+type ElicitorFunc func(ctx context.Context, message string) (Credentials, error)
+
+type elicitorContextKey struct{}
+
+// WithElicitor attaches an interactive credential elicitor to ctx for authenticated requests.
+func WithElicitor(ctx context.Context, fn ElicitorFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, elicitorContextKey{}, fn)
+}
+
+// ElicitorFromContext returns the credential elicitor attached to ctx, if any.
+func ElicitorFromContext(ctx context.Context) (ElicitorFunc, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	fn, ok := ctx.Value(elicitorContextKey{}).(ElicitorFunc)
+	return fn, ok && fn != nil
 }
 
 // HTTPOptions configure base URL, pacing, retries and the response cache of an

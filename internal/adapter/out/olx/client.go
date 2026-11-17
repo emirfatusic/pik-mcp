@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -30,25 +31,27 @@ type Client struct {
 	limiter *rate.Limiter
 	sem     chan struct{}
 	cache   *responseCache
+	auth    *authState
 }
 
 // Compile-time check that the adapter satisfies the outbound ports.
 var _ port.OlxGateway = (*Client)(nil)
 var _ port.OlxDiscoveryGateway = (*Client)(nil)
+var _ port.OlxAuthGateway = (*Client)(nil)
 var _ port.Configurable = (*Client)(nil)
 var _ port.URLExplainer = (*Client)(nil)
 
 // NewClient creates an OLX API client with the polite defaults: paced
 // requests, retry/backoff and a small on-disk cache.
 func NewClient() *Client {
-	c := &Client{}
+	c := &Client{auth: newAuthState()}
 	c.Configure(port.DefaultHTTPOptions())
 	return c
 }
 
 // NewClientWithOptions creates a client with explicit options.
 func NewClientWithOptions(opts port.HTTPOptions) *Client {
-	c := &Client{}
+	c := &Client{auth: newAuthState()}
 	c.Configure(opts)
 	return c
 }
@@ -78,6 +81,9 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.auth == nil {
+		c.auth = newAuthState()
+	}
 	c.cfg = opts
 	c.http = &http.Client{Timeout: opts.Timeout}
 	c.limiter = rate.NewLimiter(rate.Limit(opts.RPS), max(1, int(opts.RPS)))
@@ -338,22 +344,82 @@ func (c *Client) getJSON(ctx context.Context, url string, out any) error {
 	return nil
 }
 
-func (c *Client) get(ctx context.Context, url string) ([]byte, error) {
+func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	cfg := c.options()
 
 	if cfg.Offline {
-		if body, ok := c.cacheGet(url, true); ok {
+		if body, ok := c.cacheGet(rawURL, true); ok {
 			return body, nil
 		}
-		return nil, fmt.Errorf("%w: %s", ErrCacheMiss, url)
+		return nil, fmt.Errorf("%w: %s", ErrCacheMiss, rawURL)
 	}
 	if !cfg.NoCache {
-		if body, ok := c.cacheGet(url, false); ok {
-			c.logf("cache hit %s", url)
+		if body, ok := c.cacheGet(rawURL, false); ok {
+			c.logf("cache hit %s", rawURL)
 			return body, nil
 		}
 	}
 
+	body, err := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, resolvedCreds{})
+	if err == nil {
+		if !cfg.NoCache {
+			c.cachePut(rawURL, body)
+		}
+		return body, nil
+	}
+
+	// Strictly lazy auth: public endpoints remain anonymous unless OLX responds
+	// with 401 AND non-interactive credentials are already configured. Never
+	// trigger interactive elicitation from a public read endpoint.
+	if errors.Is(err, ErrUnauthorized) {
+		creds, credErr := c.resolveCreds(ctx, true, false)
+		if credErr == nil && !creds.isEmpty() {
+			body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, creds)
+			if retryErr == nil {
+				return body, nil
+			}
+			if errors.Is(retryErr, ErrUnauthorized) {
+				if renewed, ok, renewErr := c.renewOn401(ctx, creds, false); ok {
+					return c.doWithRetries(ctx, http.MethodGet, rawURL, nil, renewed)
+				} else if renewErr != nil {
+					return nil, renewErr
+				}
+			}
+			return nil, retryErr
+		}
+	}
+	return nil, err
+}
+
+func (c *Client) doAuthed(ctx context.Context, method, rawURL string, payload []byte, authRequired, allowElicit bool) ([]byte, error) {
+	var creds resolvedCreds
+	if authRequired {
+		var err error
+		creds, err = c.resolveCreds(ctx, true, allowElicit)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	body, err := c.doWithRetries(ctx, method, rawURL, payload, creds)
+	if err == nil {
+		return body, nil
+	}
+
+	if authRequired && errors.Is(err, ErrUnauthorized) {
+		renewed, ok, renewErr := c.renewOn401(ctx, creds, allowElicit)
+		if renewErr != nil {
+			return nil, renewErr
+		}
+		if ok {
+			return c.doWithRetries(ctx, method, rawURL, payload, renewed)
+		}
+	}
+	return nil, err
+}
+
+func (c *Client) doWithRetries(ctx context.Context, method, rawURL string, payload []byte, creds resolvedCreds) ([]byte, error) {
+	cfg := c.options()
 	var lastErr error
 	for attempt := 0; attempt <= cfg.MaxRetries; attempt++ {
 		if attempt > 0 {
@@ -363,15 +429,12 @@ func (c *Client) get(ctx context.Context, url string) ([]byte, error) {
 				return nil, err
 			}
 		}
-		body, status, retryAfter, err := c.doGET(ctx, url)
+		body, status, retryAfter, err := c.doHTTP(ctx, method, rawURL, payload, creds)
 		if err == nil {
-			if !cfg.NoCache {
-				c.cachePut(url, body)
-			}
 			return body, nil
 		}
 		lastErr = err
-		if !retryable(status, err) {
+		if !retryable(method, status, err) {
 			return nil, err
 		}
 		if status == http.StatusTooManyRequests && retryAfter > 0 {
@@ -392,6 +455,9 @@ func (e *retryAfterError) Unwrap() error { return e.err }
 func backoff(attempt int, lastErr error) time.Duration {
 	var ra *retryAfterError
 	if errors.As(lastErr, &ra) && ra.wait > 0 {
+		if ra.wait > 60*time.Second {
+			return 60 * time.Second
+		}
 		return ra.wait
 	}
 	base := time.Second
@@ -407,20 +473,32 @@ func backoff(attempt int, lastErr error) time.Duration {
 	return d + jitter
 }
 
-func retryable(status int, err error) bool {
-	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) {
+// retryable restricts 5xx and network/timeout retries strictly to GET so
+// non-GET mutations cannot create duplicate resources or double-charge credits.
+func retryable(method string, status int, err error) bool {
+	if errors.Is(err, ErrRateLimited) {
 		return true
 	}
-	if status >= 500 {
+	if method != http.MethodGet {
+		return false
+	}
+	if errors.Is(err, ErrServerError) || status >= 500 {
 		return true
 	}
-	// Network/timeout errors have status 0 and no known HTTP cause.
-	return status == 0 && !errors.Is(err, ErrBlocked) && !errors.Is(err, ErrNotFound)
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	// Network/timeout errors have status 0 and no known non-retryable HTTP cause.
+	return status == 0 &&
+		!errors.Is(err, ErrUnauthorized) &&
+		!errors.Is(err, ErrBlocked) &&
+		!errors.Is(err, ErrNotFound) &&
+		!errors.Is(err, ErrValidation)
 }
 
-// doGET performs one rate-limited request. It returns the body, status code
-// and the parsed Retry-After duration on 429.
-func (c *Client) doGET(ctx context.Context, url string) ([]byte, int, time.Duration, error) {
+// doHTTP performs one rate-limited HTTP request. It returns the body, status
+// code, and the parsed Retry-After duration on 429.
+func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []byte, creds resolvedCreds) ([]byte, int, time.Duration, error) {
 	c.mu.RLock()
 	limiter := c.limiter
 	sem := c.sem
@@ -437,33 +515,74 @@ func (c *Client) doGET(ctx context.Context, url string) ([]byte, int, time.Durat
 		return nil, 0, 0, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	var bodyReader io.Reader
+	if payload != nil {
+		bodyReader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("could not create request: %w", err)
 	}
 	setHeaders(req)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	creds.applyHeaders(req)
 
 	resp, err := client.Do(req)
 	if err != nil {
+		var netErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return nil, 0, 0, &port.APIError{
+				Method:   method,
+				Endpoint: endpointPath(rawURL),
+				Message:  err.Error(),
+				Err:      port.ErrTimeout,
+			}
+		}
 		return nil, 0, 0, fmt.Errorf("error fetching data from OLX: %w", err)
 	}
 	defer resp.Body.Close()
-	c.logf("GET %s -> %d", url, resp.StatusCode)
+	c.logf("%s %s -> %d", method, rawURL, resp.StatusCode)
 
+	endpoint := endpointPath(rawURL)
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<14)) //nolint:errcheck
-		return nil, resp.StatusCode, retryAfter, ErrRateLimited
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, retryAfter, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrRateLimited,
+		}
+	case resp.StatusCode == http.StatusUnauthorized:
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, 0, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrUnauthorized,
+		}
 	case resp.StatusCode == http.StatusForbidden:
-		return nil, resp.StatusCode, 0, ErrBlocked
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, 0, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrBlocked,
+		}
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, resp.StatusCode, 0, ErrNotFound
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, 0, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrNotFound,
+		}
+	case resp.StatusCode == http.StatusUnprocessableEntity:
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, 0, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrValidation,
+		}
 	case resp.StatusCode >= 500:
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<14)) //nolint:errcheck
-		return nil, resp.StatusCode, 0, fmt.Errorf("%w: status %d", ErrServerError, resp.StatusCode)
-	case resp.StatusCode != http.StatusOK:
-		return nil, resp.StatusCode, 0, fmt.Errorf("received non-200 status code: %d", resp.StatusCode)
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, 0, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrServerError,
+		}
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		snippet := readBoundedSnippet(resp.Body)
+		return nil, resp.StatusCode, 0, &port.APIError{
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet,
+		}
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -471,6 +590,14 @@ func (c *Client) doGET(ctx context.Context, url string) ([]byte, int, time.Durat
 		return nil, resp.StatusCode, 0, fmt.Errorf("reading response: %w", err)
 	}
 	return body, resp.StatusCode, 0, nil
+}
+
+func endpointPath(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Path == "" {
+		return rawURL
+	}
+	return u.Path
 }
 
 func setHeaders(req *http.Request) {

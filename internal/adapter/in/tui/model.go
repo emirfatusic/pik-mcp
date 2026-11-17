@@ -32,6 +32,7 @@ type tabID int
 
 const (
 	tabSearch tabID = iota
+	tabAccount
 	tabMCP
 	tabCount
 )
@@ -40,23 +41,26 @@ func (t tabID) name() string {
 	switch t {
 	case tabSearch:
 		return "Search"
+	case tabAccount:
+		return "Account"
 	case tabMCP:
 		return "MCP"
 	}
 	return "?"
 }
 
-// Model is the root Bubble Tea model: two tabs (Search, MCP), a shared help
-// overlay and a status bar.
+// Model is the root Bubble Tea model: three tabs (Search, Account, MCP), a
+// shared help overlay and a status bar.
 type Model struct {
 	ctx     context.Context
 	gateway port.OlxGateway
 	width   int
 	height  int
 
-	tab    tabID
-	search searchModel
-	mcp    mcpModel
+	tab     tabID
+	search  searchModel
+	account accountModel
+	mcp     mcpModel
 
 	spinner  spinner.Model
 	helpOpen bool
@@ -70,13 +74,14 @@ func newModel(ctx context.Context, gateway port.OlxGateway) Model {
 		ctx:     ctx,
 		gateway: gateway,
 		search:  newSearchModel(ctx, gateway),
+		account: newAccountModel(ctx, gateway),
 		mcp:     newMCPModel(),
 		spinner: s,
 	}
 }
 
 func (m Model) Init() tea.Cmd {
-	return m.spinner.Tick
+	return tea.Batch(m.spinner.Tick, m.account.loadStatusCmd(true))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -84,8 +89,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.search.resize(msg.Width, msg.Height-2)
+		m.account.resize(msg.Width, msg.Height-2)
 		m.mcp.resize(msg.Width, msg.Height-2)
 		return m, nil
+
+	case accountStatusMsg, accountLoginMsg, accountLogoutMsg:
+		var cmd tea.Cmd
+		m.account, cmd = m.account.Update(msg)
+		return m, cmd
 
 	case tea.KeyMsg:
 		if key.Matches(msg, keys.forceQuit) {
@@ -97,7 +108,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if key.Matches(msg, keys.help) {
+		if key.Matches(msg, keys.help) && m.quittable() {
 			m.helpOpen = true
 			return m, nil
 		}
@@ -120,9 +131,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	var cmd tea.Cmd
-	if m.tab == tabSearch {
+	switch m.tab {
+	case tabSearch:
 		m.search, cmd = m.search.Update(msg)
-	} else {
+	case tabAccount:
+		m.account, cmd = m.account.Update(msg)
+	case tabMCP:
 		m.mcp, cmd = m.mcp.Update(msg)
 	}
 	return m, tea.Batch(cmd, m.spinner.Tick)
@@ -137,10 +151,14 @@ func (m Model) quit() (tea.Model, tea.Cmd) {
 // quittable reports whether pressing q should quit: never while typing in a
 // text input (where q is a character).
 func (m Model) quittable() bool {
-	if m.tab == tabSearch {
+	switch m.tab {
+	case tabSearch:
 		return m.search.quittable()
+	case tabAccount:
+		return m.account.quittable()
+	default:
+		return m.mcp.quittable()
 	}
-	return m.mcp.quittable()
 }
 
 func (m Model) View() string {
@@ -155,13 +173,21 @@ func (m Model) View() string {
 }
 
 func (m Model) tabView() string {
-	if m.tab == tabSearch {
+	switch m.tab {
+	case tabSearch:
 		return m.search.View(m.width, m.height-2)
+	case tabAccount:
+		return m.account.View(m.width, m.height-2)
+	default:
+		return m.mcp.View(m.width, m.height-2)
 	}
-	return m.mcp.View(m.width, m.height-2)
 }
 func (m Model) tabBar() string {
 	wordmark := styleAccent.Render("▚ OLX.ba")
+	left := wordmark
+	if m.account.hasAuth {
+		left = lipgloss.JoinHorizontal(lipgloss.Left, wordmark, "  ", m.account.headerBadge())
+	}
 	var tabs []string
 	for i := range int(tabCount) {
 		t := tabID(i)
@@ -172,19 +198,22 @@ func (m Model) tabBar() string {
 		}
 	}
 	right := lipgloss.JoinHorizontal(lipgloss.Left, tabs...)
-	gapW := m.width - lipgloss.Width(wordmark) - lipgloss.Width(right)
+	gapW := m.width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gapW < 1 {
 		gapW = 1
 	}
 	gap := lipgloss.NewStyle().Width(gapW).Render("")
-	return lipgloss.JoinHorizontal(lipgloss.Left, wordmark, gap, right)
+	return lipgloss.JoinHorizontal(lipgloss.Left, left, gap, right)
 }
 
 func (m Model) statusBar() string {
 	var left, right string
-	if m.tab == tabSearch {
+	switch m.tab {
+	case tabSearch:
 		left, right = m.search.hints(), m.search.status()
-	} else {
+	case tabAccount:
+		left, right = m.account.hints(), m.account.statusText()
+	default:
 		left, right = m.mcp.hints(), m.mcp.statusText()
 	}
 	if right == "" {
@@ -203,9 +232,12 @@ func (m Model) helpView() string {
 	groups := [][2]string{
 		{"global", "q quit · ctrl+c force quit · ? close · tab/shift+tab switch tab"},
 	}
-	if m.tab == tabSearch {
+	switch m.tab {
+	case tabSearch:
 		groups = append(groups, m.search.help()...)
-	} else {
+	case tabAccount:
+		groups = append(groups, m.account.help()...)
+	default:
 		groups = append(groups, m.mcp.help()...)
 	}
 	var lines []string

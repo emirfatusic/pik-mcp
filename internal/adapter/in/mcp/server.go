@@ -669,6 +669,15 @@ func formatToolError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, port.ErrElicitationDeclined) {
+		return fmt.Errorf("%w\n\n(Sign-in was cancelled. You can run `pik login` in a terminal anytime without restarting the MCP server, or configure OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
+	}
+	if errors.Is(err, port.ErrUnauthorized) {
+		return fmt.Errorf("%w\n\n(OLX.ba authentication is required or the token was rejected. Run `pik login` in a terminal — no MCP server restart is required — or set OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
+	}
+	if errors.Is(err, port.ErrValidation) {
+		return fmt.Errorf("%w\n\n(OLX rejected the request parameters; review the field error above.)", err)
+	}
 	if errors.Is(err, port.ErrBlocked) || errors.Is(err, port.ErrNotFound) {
 		return fmt.Errorf("%w\n\n(OLX returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
 	}
@@ -676,8 +685,8 @@ func formatToolError(err error) error {
 		return fmt.Errorf("%w\n\n(OLX rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
 	}
 	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return fmt.Errorf("%w\n\n(OLX did not respond before the request timeout; try again or narrow the query.)", err)
+	if errors.Is(err, port.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return fmt.Errorf("%w\n\n(OLX did not respond before the request timeout; try again, narrow the query, or increase the timeout.)", err)
 	}
 	return err
 }
@@ -688,12 +697,16 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 		Name:    "pik-mcp",
 		Version: "0.1.0",
 	}, &mcpsdk.ServerOptions{
-		Instructions: "Read-only tools for searching and analyzing OLX.ba marketplace listings.\n\n" +
+		Instructions: "Tools for searching, analyzing, and inspecting accounts on OLX.ba marketplace.\n\n" +
 			"Typical flows:\n" +
 			"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
 			"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
 			"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
-			"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n\n" +
+			"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n" +
+			"- Authenticated account inspection: get_me fetches the signed-in user's profile and OLX credit balance (triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n\n" +
+			"Authentication guidance:\n" +
+			"- Public search and discovery tools work anonymously with zero setup.\n" +
+			"- Never ask the user to paste their OLX password into chat; prefer MCP elicitation or running `pik login` in a terminal (takes effect immediately without restarting the MCP server).\n\n" +
 			"Context efficiency:\n" +
 			"- search_listings (default per_page=20), list_user_listings, get_listing, list_cities, and list_categories return compact outputs by default; use fields (e.g. ['id','title','price','city']) to project specific fields, or full=true / max_depth=-1 when complete payloads are needed.\n\n" +
 			"Defaults & conventions:\n" +
@@ -702,6 +715,7 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 			"- Real-estate categories treat active listings where OLX sets available=false and status='active' as active.\n" +
 			"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed.",
 	})
+	server.AddReceivingMiddleware(elicitTimeoutMiddleware())
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "search_listings",
@@ -1013,6 +1027,30 @@ func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 			return nil, service.SimilarDocument{}, formatToolError(err)
 		}
 		return nil, doc, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_me",
+		Title:       "Get authenticated OLX account",
+		Description: "Fetch the currently authenticated OLX.ba user profile, verification flags, and OLX credit balance. Uses OLX_TOKEN, auth.json from `pik login`, OLX_USERNAME/OLX_PASSWORD, or interactive MCP elicitation when supported.",
+		Annotations: readOnlyAnnotations("Get authenticated OLX account"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, domain.UserProfile, error) {
+		ag, ok := port.AsAuthGateway(gateway)
+		if !ok {
+			return nil, domain.UserProfile{}, fmt.Errorf("gateway does not support authentication")
+		}
+		if err := handleElicitInputResponse(ctx, ag, req); err != nil {
+			return nil, domain.UserProfile{}, formatToolError(err)
+		}
+		ctx = attachElicitor(ctx, req)
+		profile, err := ag.Me(ctx)
+		if err != nil {
+			if elicitRes, ok := maybeElicitResult(err); ok {
+				return elicitRes, domain.UserProfile{}, nil
+			}
+			return nil, domain.UserProfile{}, formatToolError(err)
+		}
+		return nil, profile, nil
 	})
 
 	return server

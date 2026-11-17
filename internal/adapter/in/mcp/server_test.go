@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -435,8 +436,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 16 {
-		t.Fatalf("expected 16 tools, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 17 {
+		t.Fatalf("expected 17 tools, got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -644,8 +645,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdio ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 16 {
-		t.Fatalf("expected 16 tools over stdio, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 17 {
+		t.Fatalf("expected 17 tools over stdio, got %d", len(toolsRes.Tools))
 	}
 
 	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -664,5 +665,177 @@ func TestMCPStdioSubprocess(t *testing.T) {
 	}
 	if len(doc.Items) != 1 || doc.Items[0].ID != 555 {
 		t.Fatalf("unexpected stdio search items: %+v", doc.Items)
+	}
+}
+
+func TestMCPElicitationFlow(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var validToken atomic.Value
+	validToken.Store("tok-v1")
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": 1, "title": "Car", "price": 5000, "available": true, "status": "active"}},
+				"meta": map[string]any{"total": 1, "last_page": 1, "current_page": 1, "per_page": 20},
+			})
+		case "/auth/login":
+			var req map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req["username"] != "mustafa" || req["password"] != "secret" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			tok, _ := validToken.Load().(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": tok,
+				"user":  map[string]any{"id": 7, "username": "mustafa", "type": "private"},
+			})
+		case "/me":
+			tok, _ := validToken.Load().(string)
+			if r.Header.Get("Authorization") != "Bearer "+tok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{"id": 7, "username": "mustafa", "type": "private", "credit": 25.0},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+
+	gw := olx.NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     api.URL,
+		NoCache:     true,
+		RPS:         100,
+		Concurrency: 4,
+		MaxRetries:  0,
+	})
+	srv := NewServer(gw)
+	ctx := context.Background()
+
+	// 1. Client with elicitation capability: public search must NOT elicit; get_me elicits and persists auth.json (0600).
+	var elicitCalls atomic.Int32
+	var elicitAction atomic.Value
+	elicitAction.Store("accept")
+
+	st, ct := mcpsdk.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	defer ss.Close()
+
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "elicit-client", Version: "1.0.0"}, &mcpsdk.ClientOptions{
+		ElicitationHandler: func(_ context.Context, req *mcpsdk.ElicitRequest) (*mcpsdk.ElicitResult, error) {
+			elicitCalls.Add(1)
+			act, _ := elicitAction.Load().(string)
+			if act != "accept" {
+				return &mcpsdk.ElicitResult{Action: act}, nil
+			}
+			return &mcpsdk.ElicitResult{
+				Action:  "accept",
+				Content: map[string]any{"username": "mustafa", "password": "secret"},
+			}, nil
+		},
+	})
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer cs.Close()
+
+	// Public read-only tool must never elicit.
+	sr, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "search_listings", Arguments: map[string]any{"keyword": "car"}})
+	if err != nil || sr.IsError {
+		t.Fatalf("search_listings failed: err=%v res=%+v", err, sr)
+	}
+	if elicitCalls.Load() != 0 {
+		t.Fatalf("public search_listings must not trigger elicitation, got %d calls", elicitCalls.Load())
+	}
+
+	// Authenticated get_me triggers elicitation once, logs in, writes auth.json (0600), and returns UserProfile.
+	meRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_me", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("get_me call error: %v", err)
+	}
+	if meRes.IsError {
+		t.Fatalf("get_me with elicitation failed: %s", assertToolText(t, meRes))
+	}
+	if elicitCalls.Load() != 1 {
+		t.Fatalf("expected 1 elicitation call, got %d", elicitCalls.Load())
+	}
+	var prof domain.UserProfile
+	if err := json.Unmarshal([]byte(assertToolText(t, meRes)), &prof); err != nil {
+		t.Fatalf("decode UserProfile: %v", err)
+	}
+	if prof.Username != "mustafa" || prof.Credit == nil || *prof.Credit != 25.0 {
+		t.Fatalf("unexpected profile: %+v", prof)
+	}
+	info, err := os.Stat(filepath.Join(cfgDir, "auth.json"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected auth.json mode 0600, err=%v info=%v", err, info)
+	}
+
+	// Rotate server token -> 401 -> elicitation renewal -> retry succeeds.
+	validToken.Store("tok-v2")
+	meRes2, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_me", Arguments: map[string]any{}})
+	if err != nil || meRes2.IsError {
+		t.Fatalf("get_me after 401 renewal failed: err=%v res=%+v", err, meRes2)
+	}
+	if elicitCalls.Load() != 2 {
+		t.Fatalf("expected renewal elicitation call (total 2), got %d", elicitCalls.Load())
+	}
+
+	// 2. Declined elicitation -> actionable IsError mentioning `pik login`.
+	_ = gw.Logout(ctx)
+	elicitAction.Store("decline")
+	declinedRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_me", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool get_me declined: %v", err)
+	}
+	if !declinedRes.IsError || !strings.Contains(assertToolText(t, declinedRes), "pik login") {
+		t.Fatalf("expected IsError with 'pik login' hint, got %+v (%s)", declinedRes, assertToolText(t, declinedRes))
+	}
+
+	// 3. OLX_NO_ELICIT=1 skips elicitation even when client supports it.
+	t.Setenv("OLX_NO_ELICIT", "1")
+	beforeCalls := elicitCalls.Load()
+	noElicitRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_me", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool get_me OLX_NO_ELICIT: %v", err)
+	}
+	if elicitCalls.Load() != beforeCalls {
+		t.Fatalf("OLX_NO_ELICIT=1 must skip elicitation")
+	}
+	if !noElicitRes.IsError || !strings.Contains(assertToolText(t, noElicitRes), "pik login") {
+		t.Fatalf("expected IsError with 'pik login' hint, got %s", assertToolText(t, noElicitRes))
+	}
+
+	// 4. Client without elicitation capability gets clear `pik login` guidance.
+	t.Setenv("OLX_NO_ELICIT", "")
+	st2, ct2 := mcpsdk.NewInMemoryTransports()
+	ss2, err := srv.Connect(ctx, st2, nil)
+	if err != nil {
+		t.Fatalf("server connect 2: %v", err)
+	}
+	defer ss2.Close()
+	plainClient := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "plain-client", Version: "1.0.0"}, nil)
+	cs2, err := plainClient.Connect(ctx, ct2, nil)
+	if err != nil {
+		t.Fatalf("plain client connect: %v", err)
+	}
+	defer cs2.Close()
+	plainRes, err := cs2.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_me", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool plain client get_me: %v", err)
+	}
+	if !plainRes.IsError || !strings.Contains(assertToolText(t, plainRes), "pik login") {
+		t.Fatalf("expected actionable olx login error for non-eliciting client, got %s", assertToolText(t, plainRes))
 	}
 }
