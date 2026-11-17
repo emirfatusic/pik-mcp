@@ -23,6 +23,7 @@ const (
 	accFieldLogin
 	accFieldRefresh
 	accFieldLogout
+	accFieldInventory
 )
 
 type accountStatusMsg struct {
@@ -40,19 +41,26 @@ type accountLogoutMsg struct {
 }
 
 // accountModel is the Account tab: live auth status, OLX credit balance,
-// masked terminal sign-in form, and logout control.
+// masked terminal sign-in form, logout control, and seller inventory browser.
 type accountModel struct {
-	ctx     context.Context
-	gateway port.OlxGateway
-	authGw  port.OlxAuthGateway
-	hasAuth bool
+	ctx       context.Context
+	gateway   port.OlxGateway
+	authGw    port.OlxAuthGateway
+	accountGw port.OlxAccountGateway
+	writeGw   port.OlxWriteGateway
+	hasAuth   bool
+	hasAcct   bool
+	hasWrite  bool
 
 	status domain.AuthStatus
 	focus  accountField
 
 	username textinput.Model
 	password textinput.Model
+	inv      inventoryModel
 
+	width   int
+	height  int
 	loading bool
 	err     string
 	info    string
@@ -60,6 +68,8 @@ type accountModel struct {
 
 func newAccountModel(ctx context.Context, gateway port.OlxGateway) accountModel {
 	ag, hasAuth := port.AsAuthGateway(gateway)
+	acg, hasAcct := port.AsAccountGateway(gateway)
+	wg, hasWrite := port.AsWriteGateway(gateway)
 
 	u := textinput.New()
 	u.Placeholder = "username or email"
@@ -77,13 +87,18 @@ func newAccountModel(ctx context.Context, gateway port.OlxGateway) accountModel 
 	styleInput(&p)
 
 	m := accountModel{
-		ctx:      ctx,
-		gateway:  gateway,
-		authGw:   ag,
-		hasAuth:  hasAuth,
-		focus:    accFieldUsername,
-		username: u,
-		password: p,
+		ctx:       ctx,
+		gateway:   gateway,
+		authGw:    ag,
+		accountGw: acg,
+		writeGw:   wg,
+		hasAuth:   hasAuth,
+		hasAcct:   hasAcct,
+		hasWrite:  hasWrite,
+		focus:     accFieldUsername,
+		username:  u,
+		password:  p,
+		inv:       newInventoryModel(),
 	}
 	return m
 }
@@ -134,7 +149,67 @@ func (m accountModel) logoutCmd() tea.Cmd {
 	}
 }
 
-func (m *accountModel) resize(int, int) {}
+func (m *accountModel) resize(width, height int) {
+	m.width = width
+	m.height = height
+	m.inv.resize(width, height)
+}
+
+func (m accountModel) loadInventoryCmd(state domain.ListingState, page int) tea.Cmd {
+	if !m.hasAcct {
+		return nil
+	}
+	return func() tea.Msg {
+		res, err := m.accountGw.MyListings(m.ctx, state, page)
+		if err != nil {
+			return accountInventoryMsg{state: state, page: page, err: err.Error()}
+		}
+		return accountInventoryMsg{state: state, page: page, res: res}
+	}
+}
+
+func (m accountModel) loadQuotasCmd() tea.Cmd {
+	if !m.hasAcct {
+		return nil
+	}
+	return func() tea.Msg {
+		var msg accountQuotasMsg
+		if ll, err := m.accountGw.ListingLimits(m.ctx); err == nil {
+			msg.listing = &ll
+		} else {
+			msg.err = err.Error()
+		}
+		if rl, err := m.accountGw.RefreshLimits(m.ctx); err == nil {
+			msg.refresh = &rl
+		} else if msg.err == "" {
+			msg.err = err.Error()
+		}
+		return msg
+	}
+}
+
+func (m accountModel) loadDetailCmd(id int) tea.Cmd {
+	return func() tea.Msg {
+		d, err := m.gateway.Listing(m.ctx, id)
+		if err != nil {
+			return accountDetailMsg{id: id, err: err.Error()}
+		}
+		return accountDetailMsg{id: id, detail: d}
+	}
+}
+
+func (m accountModel) runMutationCmd(spec inventoryActionSpec, id int) tea.Cmd {
+	if !m.hasWrite {
+		return nil
+	}
+	return func() tea.Msg {
+		res, err := spec.run(m.ctx, m.writeGw, id)
+		if err != nil {
+			return accountMutationMsg{action: spec.action, id: id, err: err.Error()}
+		}
+		return accountMutationMsg{action: spec.action, id: id, res: res}
+	}
+}
 
 func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -149,6 +224,14 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 			m.err = ""
 		}
 		m.syncFocusForState()
+		if !m.status.Authenticated {
+			m.inv.reset()
+			return m, nil
+		}
+		if m.hasAcct && !m.inv.loaded && !m.inv.loading {
+			m.inv.loading = true
+			return m, tea.Batch(m.loadInventoryCmd(m.inv.state, m.inv.page), m.loadQuotasCmd())
+		}
 		return m, nil
 
 	case accountLoginMsg:
@@ -163,6 +246,11 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		m.password.SetValue("")
 		m.info = "signed in as " + m.displayUsername()
 		m.syncFocusForState()
+		if m.hasAcct {
+			m.inv.reset()
+			m.inv.loading = true
+			return m, tea.Batch(m.loadInventoryCmd(m.inv.state, 1), m.loadQuotasCmd())
+		}
 		return m, nil
 
 	case accountLogoutMsg:
@@ -173,6 +261,7 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		}
 		m.err = ""
 		m.info = "logged out (local auth.json cleared)"
+		m.inv.reset()
 		m.status = domain.AuthStatus{
 			Authenticated: false,
 			Source:        domain.AuthSourceNone,
@@ -181,9 +270,81 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		m.syncFocusForState()
 		return m, m.loadStatusCmd(false)
 
+	case accountInventoryMsg:
+		if msg.state != m.inv.state || msg.page != m.inv.page {
+			return m, nil
+		}
+		m.inv.loading = false
+		if msg.err != "" {
+			m.inv.err = msg.err
+			return m, nil
+		}
+		m.inv.loaded = true
+		m.inv.err = ""
+		if len(msg.res.Ads) == 0 && msg.page > 1 && msg.res.Meta.LastPage > 0 && msg.page > msg.res.Meta.LastPage {
+			m.inv.page = msg.res.Meta.LastPage
+			m.inv.loading = true
+			return m, m.loadInventoryCmd(m.inv.state, m.inv.page)
+		}
+		m.inv.results = newResults(msg.res, domain.SearchQuery{Page: msg.page}, max(m.width-2, 1), max(m.height-2, 1))
+		return m, nil
+
+	case accountQuotasMsg:
+		if msg.listing != nil {
+			m.inv.listingLimits = msg.listing
+		}
+		if msg.refresh != nil {
+			m.inv.refreshLimits = msg.refresh
+		}
+		return m, nil
+
+	case accountDetailMsg:
+		if m.inv.viewMode != invViewDetail || m.inv.detail.ad.ID != msg.id {
+			return m, nil
+		}
+		m.inv.detail.loading = false
+		if msg.err != "" {
+			m.inv.detail.fail(msg.err)
+			return m, nil
+		}
+		if m.inv.details == nil {
+			m.inv.details = map[int]domain.ListingDetail{}
+		}
+		m.inv.details[msg.id] = msg.detail
+		m.inv.detail.setDetail(msg.detail)
+		return m, nil
+
+	case accountMutationMsg:
+		m.inv.mutating = false
+		if msg.err != "" {
+			m.inv.err = msg.err
+			return m, nil
+		}
+		delete(m.inv.details, msg.id)
+		m.inv.err = ""
+		m.inv.info = strings.TrimSpace(msg.res.Message)
+		if m.inv.info == "" {
+			m.inv.info = fmt.Sprintf("%s completed on #%d", msg.action, msg.id)
+		}
+		cmds := []tea.Cmd{m.loadQuotasCmd()}
+		if m.inv.viewMode == invViewDetail {
+			if msg.action == "refresh" {
+				m.inv.detail.loading = true
+				cmds = append(cmds, m.loadDetailCmd(msg.id))
+			} else {
+				m.inv.viewMode = invViewList
+			}
+		}
+		m.inv.loading = true
+		cmds = append(cmds, m.loadInventoryCmd(m.inv.state, m.inv.page))
+		return m, tea.Batch(cmds...)
+
 	case tea.KeyMsg:
 		if m.loading {
 			return m, nil
+		}
+		if m.status.Authenticated {
+			return m.updateAuthedKey(msg)
 		}
 		typing := m.isTyping()
 		switch {
@@ -192,16 +353,6 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 			return m, nil
 		case msg.Type == tea.KeyDown || (!typing && key.Matches(msg, keys.down)):
 			m.focusNext()
-			return m, nil
-		case !typing && key.Matches(msg, keys.left):
-			if m.status.Authenticated {
-				m.focus = accFieldRefresh
-			}
-			return m, nil
-		case !typing && key.Matches(msg, keys.right):
-			if m.status.Authenticated {
-				m.focus = accFieldLogout
-			}
 			return m, nil
 		case !typing && key.Matches(msg, keys.retry):
 			return m.refresh()
@@ -218,6 +369,210 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		m.password, cmd = m.password.Update(msg)
 	}
 	return m, cmd
+}
+
+func (m accountModel) updateAuthedKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
+	if m.inv.confirm != nil {
+		if m.inv.mutating {
+			return m, nil
+		}
+		c := m.inv.confirm
+		switch strings.ToLower(msg.String()) {
+		case "y", "enter":
+			m.inv.confirm = nil
+			m.inv.mutating = true
+			m.inv.err = ""
+			m.inv.info = fmt.Sprintf("running %s on #%d…", c.action, c.id)
+			return m, func() tea.Msg {
+				res, err := c.run(m.ctx, m.writeGw, c.id)
+				if err != nil {
+					return accountMutationMsg{action: c.action, id: c.id, err: err.Error()}
+				}
+				return accountMutationMsg{action: c.action, id: c.id, res: res}
+			}
+		default:
+			m.inv.confirm = nil
+			m.inv.info = "cancelled " + c.action
+			return m, nil
+		}
+	}
+
+	if m.inv.viewMode == invViewDetail {
+		return m.updateInventoryDetailKey(msg)
+	}
+	if m.focus == accFieldInventory {
+		return m.updateInventoryListKey(msg)
+	}
+
+	switch {
+	case key.Matches(msg, keys.left), key.Matches(msg, keys.right):
+		if m.focus == accFieldRefresh {
+			m.setFocus(accFieldLogout)
+		} else {
+			m.setFocus(accFieldRefresh)
+		}
+		return m, nil
+	case msg.Type == tea.KeyDown || key.Matches(msg, keys.down):
+		if m.hasAcct {
+			m.setFocus(accFieldInventory)
+		}
+		return m, nil
+	case key.Matches(msg, keys.retry):
+		return m.refresh()
+	case key.Matches(msg, keys.enter):
+		return m.activateFocused()
+	}
+	return m, nil
+}
+
+func (m accountModel) updateInventoryListKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
+	switch msg.String() {
+	case "1", "2", "3", "4", "5":
+		idx := int(msg.String()[0] - '1')
+		return m.switchInventoryState(inventoryStates[idx])
+	}
+
+	switch {
+	case key.Matches(msg, keys.back):
+		m.setFocus(accFieldRefresh)
+		return m, nil
+	case key.Matches(msg, keys.left):
+		idx := (m.inv.stateIndex() + len(inventoryStates) - 1) % len(inventoryStates)
+		return m.switchInventoryState(inventoryStates[idx])
+	case key.Matches(msg, keys.right):
+		idx := (m.inv.stateIndex() + 1) % len(inventoryStates)
+		return m.switchInventoryState(inventoryStates[idx])
+	case key.Matches(msg, keys.up) && m.inv.results.cursor == 0:
+		m.setFocus(accFieldRefresh)
+		return m, nil
+	case key.Matches(msg, keys.nextPage):
+		if m.inv.results.hasNextPage() && !m.inv.loading {
+			m.inv.page++
+			m.inv.loading = true
+			m.inv.err = ""
+			return m, m.loadInventoryCmd(m.inv.state, m.inv.page)
+		}
+		return m, nil
+	case key.Matches(msg, keys.prevPage):
+		if m.inv.results.hasPrevPage() && !m.inv.loading {
+			m.inv.page--
+			m.inv.loading = true
+			m.inv.err = ""
+			return m, m.loadInventoryCmd(m.inv.state, m.inv.page)
+		}
+		return m, nil
+	case key.Matches(msg, keys.retry):
+		m.inv.loading = true
+		m.inv.err = ""
+		m.inv.info = ""
+		return m, tea.Batch(m.loadInventoryCmd(m.inv.state, m.inv.page), m.loadQuotasCmd())
+	case key.Matches(msg, keys.open):
+		if ad, ok := m.inv.results.selectedAd(); ok {
+			if err := openURL(ad.URL()); err != nil {
+				m.inv.err = "open: " + err.Error()
+			}
+		}
+		return m, nil
+	case key.Matches(msg, keys.enter):
+		return m.openInventoryDetail()
+	}
+
+	if next, cmd, handled := m.maybeTriggerInventoryAction(msg); handled {
+		return next, cmd
+	}
+
+	var cmd tea.Cmd
+	m.inv.results, cmd = m.inv.results.Update(msg)
+	return m, cmd
+}
+
+func (m accountModel) updateInventoryDetailKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
+	switch {
+	case key.Matches(msg, keys.back):
+		m.inv.viewMode = invViewList
+		m.inv.err = ""
+		return m, nil
+	case key.Matches(msg, keys.open):
+		if err := openURL(m.inv.detail.ad.URL()); err != nil {
+			m.inv.err = "open: " + err.Error()
+		}
+		return m, nil
+	case key.Matches(msg, keys.retry):
+		if !m.inv.detail.loading {
+			m.inv.detail.loading = true
+			m.inv.detail.err = ""
+			return m, m.loadDetailCmd(m.inv.detail.ad.ID)
+		}
+		return m, nil
+	}
+
+	if next, cmd, handled := m.maybeTriggerInventoryAction(msg); handled {
+		return next, cmd
+	}
+	scrollDetailKey(&m.inv.detail, msg)
+	return m, nil
+}
+
+func (m accountModel) switchInventoryState(state domain.ListingState) (accountModel, tea.Cmd) {
+	if !m.hasAcct {
+		return m, nil
+	}
+	if state == m.inv.state && m.inv.loaded && !m.inv.loading {
+		return m, nil
+	}
+	m.inv.state = state
+	m.inv.page = 1
+	m.inv.loading = true
+	m.inv.err = ""
+	m.inv.info = ""
+	m.inv.confirm = nil
+	m.inv.results = newResults(domain.SearchResult{}, domain.SearchQuery{Page: 1}, max(m.width-2, 1), max(m.height-2, 1))
+	return m, m.loadInventoryCmd(state, 1)
+}
+
+func (m accountModel) openInventoryDetail() (accountModel, tea.Cmd) {
+	ad, ok := m.inv.results.selectedAd()
+	if !ok {
+		return m, nil
+	}
+	m.inv.detail = newDetail(ad, max(m.width-2, 1), max(m.height-4, 1))
+	m.inv.viewMode = invViewDetail
+	m.inv.err = ""
+	if cached, ok := m.inv.details[ad.ID]; ok {
+		m.inv.detail.setDetail(cached)
+		return m, nil
+	}
+	m.inv.detail.loading = true
+	return m, m.loadDetailCmd(ad.ID)
+}
+
+func (m accountModel) maybeTriggerInventoryAction(msg tea.KeyMsg) (accountModel, tea.Cmd, bool) {
+	if !m.hasWrite || m.inv.mutating {
+		return m, nil, false
+	}
+	spec, ok := m.inv.hasActionForState(msg.String())
+	if !ok {
+		return m, nil, false
+	}
+	ad, ok := m.inv.selectedListing()
+	if !ok || ad.ID <= 0 {
+		return m, nil, true
+	}
+	if spec.confirm {
+		m.inv.err = ""
+		m.inv.info = ""
+		m.inv.confirm = &inventoryConfirm{
+			action: spec.action,
+			id:     ad.ID,
+			prompt: m.inv.confirmPrompt(spec, ad),
+			run:    spec.run,
+		}
+		return m, nil, true
+	}
+	m.inv.mutating = true
+	m.inv.err = ""
+	m.inv.info = fmt.Sprintf("running %s on #%d…", spec.action, ad.ID)
+	return m, m.runMutationCmd(spec, ad.ID), true
 }
 
 func (m accountModel) activateFocused() (accountModel, tea.Cmd) {
@@ -270,19 +625,23 @@ func (m accountModel) refresh() (accountModel, tea.Cmd) {
 	m.loading = true
 	m.err = ""
 	m.info = "verifying session…"
+	if m.status.Authenticated && m.hasAcct {
+		m.inv.loading = true
+		return m, tea.Batch(m.loadStatusCmd(true), m.loadInventoryCmd(m.inv.state, m.inv.page), m.loadQuotasCmd())
+	}
 	return m, m.loadStatusCmd(true)
 }
 
 func (m *accountModel) syncFocusForState() {
 	if m.status.Authenticated {
-		if m.focus != accFieldRefresh && m.focus != accFieldLogout {
+		if m.focus != accFieldRefresh && m.focus != accFieldLogout && (m.focus != accFieldInventory || !m.hasAcct) {
 			m.setFocus(accFieldRefresh)
 		} else {
 			m.applyTextFocus()
 		}
 		return
 	}
-	if m.focus == accFieldRefresh || m.focus == accFieldLogout {
+	if m.focus == accFieldRefresh || m.focus == accFieldLogout || m.focus == accFieldInventory {
 		m.setFocus(accFieldUsername)
 	} else {
 		m.applyTextFocus()
@@ -344,7 +703,7 @@ func (m accountModel) isTyping() bool {
 }
 
 func (m accountModel) quittable() bool {
-	return !m.isTyping()
+	return !m.isTyping() && m.inv.confirm == nil
 }
 
 func (m accountModel) displayUsername() string {
@@ -371,18 +730,42 @@ func (m accountModel) hints() string {
 	if m.isTyping() {
 		return "↑/↓ field · enter submit · tab switch tab"
 	}
+	if m.inv.confirm != nil {
+		return "y/enter confirm · n/esc cancel"
+	}
 	if m.status.Authenticated {
+		if m.inv.viewMode == invViewDetail {
+			return "↑/↓ scroll · esc back · o open · r reload · ? help"
+		}
+		if m.focus == accFieldInventory {
+			base := "1-5 or ←/→ state · ↑/↓ select · enter detail · n/p page · o open · r reload"
+			if m.hasWrite {
+				if labels := m.inv.availableActionLabels(); len(labels) > 0 {
+					base += " · " + strings.Join(labels, " · ")
+				}
+			}
+			return base
+		}
+		if m.hasAcct {
+			return "←/→ button · ↓ listings · enter activate · r refresh · ? help"
+		}
 		return "←/→ or ↑/↓ select · enter activate · r refresh · ? help"
 	}
 	return "↑/↓ move · enter sign in · r refresh · ? help"
 }
 
 func (m accountModel) statusText() string {
-	if m.loading {
+	if m.loading || m.inv.mutating {
 		return styleAccent.Render("● contacting OLX.ba…")
 	}
 	if m.err != "" {
 		return styleError.Render(truncateWidth(m.err, 90))
+	}
+	if m.inv.err != "" {
+		return styleError.Render(truncateWidth(m.inv.err, 90))
+	}
+	if m.inv.info != "" {
+		return styleDim.Render(truncateWidth(m.inv.info, 90))
 	}
 	if m.info != "" {
 		return styleDim.Render(truncateWidth(m.info, 90))
@@ -391,9 +774,20 @@ func (m accountModel) statusText() string {
 }
 
 func (m accountModel) help() [][2]string {
-	return [][2]string{
+	groups := [][2]string{
 		{"account", "↑/↓ move · enter sign in / activate · r refresh /me · ? help"},
 	}
+	if m.hasAcct && m.status.Authenticated {
+		groups = append(groups,
+			[2]string{"my listings", "1-5 or ←/→ state · ↑/↓ move · n/p page · enter detail · o open · r reload · esc buttons"},
+		)
+		if m.hasWrite {
+			groups = append(groups,
+				[2]string{"listing actions", "b bump (refresh) · v hide/unhide · a publish (inactive) · x finish · d delete"},
+			)
+		}
+	}
+	return groups
 }
 
 func (m accountModel) View(width, height int) string {
@@ -401,14 +795,27 @@ func (m accountModel) View(width, height int) string {
 		return panel("Account", styleDim.Render("Configured gateway does not support OLX.ba authentication."), width, height, true)
 	}
 
-	statusContent := m.statusView(width - 2)
-	statusH := lipgloss.Height(statusContent) + 2
-	if statusH > height-4 && !m.status.Authenticated {
-		statusH = max(5, height/2)
+	if m.status.Authenticated {
+		if m.hasAcct && m.inv.viewMode == invViewDetail {
+			return m.inv.detailPanelView(width, height, m.hasWrite)
+		}
+		statusContent := m.statusView(width - 2)
+		if !m.hasAcct {
+			return panel("Account", statusContent, width, height, true)
+		}
+		statusH := lipgloss.Height(statusContent) + 2
+		headerH := min(statusH, max(6, height-8))
+		invH := max(height-headerH, 5)
+		headerActive := m.focus != accFieldInventory
+		headerPanel := panel("Account", statusContent, width, headerH, headerActive)
+		invPanel := panel(fmt.Sprintf("My Listings · %s", m.inv.state), m.inv.listView(width, invH), width, invH, !headerActive)
+		return lipgloss.JoinVertical(lipgloss.Left, headerPanel, invPanel)
 	}
 
-	if m.status.Authenticated {
-		return panel("Account", statusContent, width, height, true)
+	statusContent := m.statusView(width - 2)
+	statusH := lipgloss.Height(statusContent) + 2
+	if statusH > height-4 {
+		statusH = max(5, height/2)
 	}
 
 	formH := height - statusH
@@ -472,6 +879,9 @@ func (m accountModel) statusView(width int) string {
 		if len(verified) > 0 {
 			rows = append(rows, kvRow("Verified", strings.Join(verified, ", "), width))
 		}
+	}
+	if q := m.inv.quotaSummary(); m.status.Authenticated && q != "" {
+		rows = append(rows, kvRow("Quotas", q, width))
 	}
 
 	if m.status.Authenticated {

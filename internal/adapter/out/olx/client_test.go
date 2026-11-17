@@ -274,3 +274,45 @@ func TestLiveSearch(t *testing.T) {
 		t.Fatalf("live Countries: %v", err)
 	}
 }
+
+func TestLiveListingAndTaxonomyContracts(t *testing.T) {
+	if os.Getenv("OLX_LIVE_TESTS") == "" {
+		t.Skip("set OLX_LIVE_TESTS=1 to run live OLX API contract tests")
+	}
+	client := NewClient()
+	ctx := context.Background()
+
+	cats, err := client.Categories(ctx)
+	if err != nil || len(cats) == 0 {
+		t.Fatalf("live Categories: len=%d err=%v", len(cats), err)
+	}
+	attrs, err := client.CategoryAttributes(ctx, 18)
+	if err != nil || len(attrs) == 0 {
+		t.Fatalf("live CategoryAttributes(18): len=%d err=%v", len(attrs), err)
+	}
+	locs, err := client.Locations(ctx)
+	if err != nil || len(locs) == 0 {
+		t.Fatalf("live Locations: len=%d err=%v", len(locs), err)
+	}
+	brands, _, err := client.Brands(ctx, 18)
+	if err != nil || len(brands) == 0 {
+		t.Fatalf("live Brands(18): len=%d err=%v", len(brands), err)
+	}
+
+	catID := 18
+	res, err := client.SearchAds(ctx, domain.SearchQuery{CategoryID: &catID, PerPage: 3})
+	if err != nil || len(res.Ads) == 0 {
+		t.Fatalf("live SearchAds(cat=18): len=%d err=%v", len(res.Ads), err)
+	}
+	detail, err := client.Listing(ctx, res.Ads[0].ID)
+	if err != nil || detail.ID != res.Ads[0].ID || detail.Title == "" {
+		t.Fatalf("live Listing(%d): %+v err=%v", res.Ads[0].ID, detail, err)
+	}
+	if u := detail.User.Username; u != "" {
+		if ul, err := client.UserListings(ctx, u, 1); err != nil {
+			t.Fatalf("live UserListings(%q): %v", u, err)
+		} else if len(ul.Ads) == 0 {
+			t.Fatalf("live UserListings(%q) returned 0 ads for active seller", u)
+		}
+	}
+}

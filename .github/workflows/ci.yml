@@ -31,7 +31,7 @@ jobs:
         continue-on-error: true
         env:
           OLX_LIVE_TESTS: "1"
-        run: go test -v ./internal/adapter/out/olx -run TestLiveSearch
+        run: go test -v ./internal/adapter/out/olx -run TestLive
 
   release:
     needs: test

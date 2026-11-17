@@ -23,6 +23,7 @@ const (
 	mcpFieldToken
 	mcpFieldOAuth
 	mcpFieldTunnel
+	mcpFieldEnableWrites
 	mcpFieldSave
 	mcpFieldStart
 	mcpFieldLogs
@@ -140,6 +141,9 @@ func (m mcpModel) Update(msg tea.Msg) (mcpModel, tea.Cmd) {
 			case mcpFieldTunnel:
 				m.cfg.Tunnel = !m.cfg.Tunnel
 				return m, nil
+			case mcpFieldEnableWrites:
+				m.cfg.EnableWrites = !m.cfg.EnableWrites
+				return m, nil
 			case mcpFieldAddress:
 				m.focus = mcpFieldToken
 				m.applyTextFocus()
@@ -207,6 +211,9 @@ func (m *mcpModel) cycle(dir int) bool {
 	case mcpFieldTunnel:
 		m.cfg.Tunnel = !m.cfg.Tunnel
 		return true
+	case mcpFieldEnableWrites:
+		m.cfg.EnableWrites = !m.cfg.EnableWrites
+		return true
 	}
 	return false
 }
@@ -234,6 +241,9 @@ func (m *mcpModel) toggleFocused() bool {
 		return true
 	case mcpFieldTunnel:
 		m.cfg.Tunnel = !m.cfg.Tunnel
+		return true
+	case mcpFieldEnableWrites:
+		m.cfg.EnableWrites = !m.cfg.EnableWrites
 		return true
 	}
 	return false
@@ -342,6 +352,7 @@ func (m mcpModel) View(width, height int) string {
 		m.textRow("Token", &m.token, mcpFieldToken, width-2),
 		m.checkRow("OAuth", m.cfg.OAuth, mcpFieldOAuth, "OAuth 2.0 (PKCE) — clients authorize in the browser", width-2),
 		m.checkRow("Tunnel", m.cfg.Tunnel, mcpFieldTunnel, "expose --http via cloudflared quick tunnel", width-2),
+		m.checkRow("Writes", m.cfg.EnableWrites, mcpFieldEnableWrites, "expose seller write/mutation MCP tools (--enable-writes)", width-2),
 		m.buttonsRow(width - 2),
 	}
 	settings := lipgloss.JoinVertical(lipgloss.Left, rows...)
@@ -392,7 +403,7 @@ func (m mcpModel) textRow(label string, in *textinput.Model, field mcpField, wid
 }
 
 func (m mcpModel) checkRow(label string, checked bool, field mcpField, desc string, width int) string {
-	dim := m.cfg.Transport != "http"
+	dim := m.cfg.Transport != "http" && field != mcpFieldEnableWrites
 	box := "[ ]"
 	if checked {
 		box = "[x]"

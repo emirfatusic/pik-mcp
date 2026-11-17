@@ -20,6 +20,8 @@ type mcpConfig struct {
 	OAuth bool `json:"oauth"`
 	// Tunnel exposes --http through a cloudflared quick tunnel.
 	Tunnel bool `json:"tunnel"`
+	// EnableWrites exposes seller write/mutation MCP tools (--enable-writes).
+	EnableWrites bool `json:"enable_writes,omitempty"`
 }
 
 func defaultConfig() mcpConfig {
@@ -94,7 +96,11 @@ func sanitize(c mcpConfig) mcpConfig {
 // args maps the settings to `pik mcp` CLI arguments.
 func (c mcpConfig) args() []string {
 	if c.Transport != "http" {
-		return []string{"mcp"}
+		args := []string{"mcp"}
+		if c.EnableWrites {
+			args = append(args, "--enable-writes")
+		}
+		return args
 	}
 	args := []string{"mcp", "--http", c.Address}
 	if c.Token != "" {
@@ -105,6 +111,9 @@ func (c mcpConfig) args() []string {
 	}
 	if c.Tunnel {
 		args = append(args, "--tunnel")
+	}
+	if c.EnableWrites {
+		args = append(args, "--enable-writes")
 	}
 	return args
 }

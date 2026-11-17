@@ -66,7 +66,8 @@ func runNonTickCmds(m Model, cmd tea.Cmd) Model {
 			m = runNonTickCmds(m, sub)
 		}
 		return m
-	case accountStatusMsg, accountLoginMsg, accountLogoutMsg:
+	case accountStatusMsg, accountLoginMsg, accountLogoutMsg,
+		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountMutationMsg:
 		next, nextCmd := m.Update(v)
 		return runNonTickCmds(next.(Model), nextCmd)
 	default:
@@ -155,5 +156,329 @@ func TestTUIAccountTabLoginAndLogout(t *testing.T) {
 	}
 	if v := m.View(); !strings.Contains(v, "guest") || !strings.Contains(v, "Sign In") {
 		t.Fatalf("expected guest state and Sign In form after logout:\n%s", v)
+	}
+}
+
+type accountOnlyStubGateway struct {
+	authStubGateway
+	listings      map[domain.ListingState][]domain.Ad
+	detailByID    map[int]domain.ListingDetail
+	listingLimits domain.ListingLimits
+	refreshLimits domain.RefreshLimits
+	myCalls       []struct {
+		state domain.ListingState
+		page  int
+	}
+}
+
+func (g *accountOnlyStubGateway) MyListings(_ context.Context, state domain.ListingState, page int) (domain.SearchResult, error) {
+	g.myCalls = append(g.myCalls, struct {
+		state domain.ListingState
+		page  int
+	}{state: state, page: page})
+	ads := g.listings[state]
+	const perPage = 1
+	if len(ads) > 1 {
+		total := len(ads)
+		start := (page - 1) * perPage
+		if start < 0 {
+			start = 0
+		}
+		if start > len(ads) {
+			start = len(ads)
+		}
+		end := min(start+perPage, len(ads))
+		return domain.SearchResult{
+			Ads: ads[start:end],
+			Meta: domain.SearchMeta{
+				Total:       total,
+				CurrentPage: page,
+				LastPage:    total,
+				PerPage:     perPage,
+			},
+		}, nil
+	}
+	return domain.SearchResult{
+		Ads: ads,
+		Meta: domain.SearchMeta{
+			Total:       len(ads),
+			CurrentPage: 1,
+			LastPage:    1,
+			PerPage:     40,
+		},
+	}, nil
+}
+
+func (g *accountOnlyStubGateway) ListingLimits(context.Context) (domain.ListingLimits, error) {
+	return g.listingLimits, nil
+}
+
+func (g *accountOnlyStubGateway) RefreshLimits(context.Context) (domain.RefreshLimits, error) {
+	return g.refreshLimits, nil
+}
+
+func (g *accountOnlyStubGateway) SponsorPrice(context.Context, int, domain.SponsorPriceRequest) (domain.SponsorPriceBreakdown, error) {
+	return domain.SponsorPriceBreakdown{}, nil
+}
+
+func (g *accountOnlyStubGateway) Listing(_ context.Context, id int) (domain.ListingDetail, error) {
+	if d, ok := g.detailByID[id]; ok {
+		return d, nil
+	}
+	return domain.ListingDetail{ID: id, Title: "Detail", Additional: domain.Additional{Description: "Seller test description"}}, nil
+}
+
+type sellerWriteStubGateway struct {
+	accountOnlyStubGateway
+	actions []string
+}
+
+func (g *sellerWriteStubGateway) record(action string, id int) domain.ListingMutationResult {
+	g.actions = append(g.actions, action)
+	return domain.ListingMutationResult{ID: id, Message: action + " ok"}
+}
+
+func (g *sellerWriteStubGateway) CreateListing(context.Context, domain.ListingWriteInput) (domain.ListingMutationResult, error) {
+	return g.record("create", 0), nil
+}
+func (g *sellerWriteStubGateway) UpdateListing(_ context.Context, id int, _ domain.ListingWriteInput) (domain.ListingMutationResult, error) {
+	return g.record("update", id), nil
+}
+func (g *sellerWriteStubGateway) PublishListing(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("publish", id), nil
+}
+func (g *sellerWriteStubGateway) DeleteListing(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("delete", id), nil
+}
+func (g *sellerWriteStubGateway) FinishListing(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("finish", id), nil
+}
+func (g *sellerWriteStubGateway) HideListing(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("hide", id), nil
+}
+func (g *sellerWriteStubGateway) UnhideListing(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("unhide", id), nil
+}
+func (g *sellerWriteStubGateway) RefreshListing(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("refresh", id), nil
+}
+func (g *sellerWriteStubGateway) UploadListingImages(context.Context, int, []string) (domain.ImageUploadResult, error) {
+	return domain.ImageUploadResult{}, nil
+}
+func (g *sellerWriteStubGateway) DeleteListingImage(context.Context, int, string) (domain.ListingMutationResult, error) {
+	return domain.ListingMutationResult{}, nil
+}
+func (g *sellerWriteStubGateway) SetMainListingImage(context.Context, int, string) (domain.ListingMutationResult, error) {
+	return domain.ListingMutationResult{}, nil
+}
+func (g *sellerWriteStubGateway) SponsorListing(_ context.Context, id int, _ domain.SponsorPriceRequest) (domain.ListingMutationResult, error) {
+	return g.record("sponsor", id), nil
+}
+func (g *sellerWriteStubGateway) SetDiscount(_ context.Context, id int, _ domain.DiscountRequest) (domain.ListingMutationResult, error) {
+	return g.record("discount", id), nil
+}
+func (g *sellerWriteStubGateway) FinishDiscount(_ context.Context, id int) (domain.ListingMutationResult, error) {
+	return g.record("discount_finish", id), nil
+}
+
+func newAuthedSellerTestModel(gw *sellerWriteStubGateway) Model {
+	m := newModel(context.Background(), gw)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 34})
+	m = updated.(Model)
+	m = runNonTickCmds(m, m.Init())
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	return updated.(Model)
+}
+
+func TestTUISellerInventoryStatesPaginationAndDetail(t *testing.T) {
+	credit := 15.0
+	gw := &sellerWriteStubGateway{
+		accountOnlyStubGateway: accountOnlyStubGateway{
+			authStubGateway: authStubGateway{
+				status: domain.AuthStatus{
+					Authenticated: true,
+					Source:        domain.AuthSourceFile,
+					Username:      "seller1",
+					Profile:       &domain.UserProfile{ID: 7, Username: "seller1", Credit: &credit},
+				},
+			},
+			listingLimits: domain.ListingLimits{
+				Cars: &domain.SegmentLimit{Limit: 3, Used: 1, Remaining: 2},
+			},
+			refreshLimits: domain.RefreshLimits{FreeLimit: 5, FreeCount: 2},
+			listings: map[domain.ListingState][]domain.Ad{
+				domain.ListingStateActive: {
+					{ID: 101, Title: "Golf 7 TDI", DisplayPrice: "21.000 KM", State: "used"},
+					{ID: 102, Title: "Passat B8", DisplayPrice: "28.500 KM", State: "used"},
+				},
+				domain.ListingStateHidden: {
+					{ID: 201, Title: "Hidden Bike", DisplayPrice: "900 KM", State: "used"},
+				},
+			},
+			detailByID: map[int]domain.ListingDetail{
+				101: {ID: 101, Title: "Golf 7 TDI", Additional: domain.Additional{Description: "Clean service history"}, Views: 42},
+			},
+		},
+	}
+
+	m := newAuthedSellerTestModel(gw)
+	v := m.View()
+	for _, want := range []string{"@seller1", "refresh 3/5 free", "cars 2/3", "1:active", "5:hidden", "Golf 7 TDI"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("expected %q in authenticated seller view:\n%s", want, v)
+		}
+	}
+
+	// Move down into inventory panel, paginate to page 2 and back.
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = updated.(Model)
+	if m.account.focus != accFieldInventory {
+		t.Fatalf("expected accFieldInventory focus, got %v", m.account.focus)
+	}
+
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if !strings.Contains(m.View(), "Passat B8") {
+		t.Fatalf("expected page 2 listing Passat B8:\n%s", m.View())
+	}
+
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if !strings.Contains(m.View(), "Golf 7 TDI") {
+		t.Fatalf("expected page 1 listing Golf 7 TDI:\n%s", m.View())
+	}
+
+	// Open detail view and return with Esc.
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if m.account.inv.viewMode != invViewDetail {
+		t.Fatalf("expected detail view mode")
+	}
+	if dv := m.View(); !strings.Contains(dv, "Clean service history") || !strings.Contains(dv, "My Listing #101") {
+		t.Fatalf("expected hydrated listing detail:\n%s", dv)
+	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = updated.(Model)
+	if m.account.inv.viewMode != invViewList {
+		t.Fatalf("expected return to inventory list")
+	}
+
+	// Switch to hidden state with key '5'.
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'5'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+	if m.account.inv.state != domain.ListingStateHidden || !strings.Contains(m.View(), "Hidden Bike") {
+		t.Fatalf("expected hidden state and Hidden Bike:\n%s", m.View())
+	}
+}
+
+func TestTUISellerInventoryQuickActionsAndConfirm(t *testing.T) {
+	gw := &sellerWriteStubGateway{
+		accountOnlyStubGateway: accountOnlyStubGateway{
+			authStubGateway: authStubGateway{
+				status: domain.AuthStatus{Authenticated: true, Source: domain.AuthSourceFile, Username: "seller2"},
+			},
+			refreshLimits: domain.RefreshLimits{FreeLimit: 5, FreeCount: 2},
+			listings: map[domain.ListingState][]domain.Ad{
+				domain.ListingStateActive:   {{ID: 301, Title: "Active Item", DisplayPrice: "500 KM"}},
+				domain.ListingStateInactive: {{ID: 302, Title: "Draft Item", DisplayPrice: "200 KM"}},
+				domain.ListingStateHidden:   {{ID: 303, Title: "Hidden Item", DisplayPrice: "300 KM"}},
+			},
+		},
+	}
+
+	m := newAuthedSellerTestModel(gw)
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = updated.(Model)
+
+	// 'v' hides active listing immediately.
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+
+	// 'b' prompts for bump confirmation with quota info; 'n' cancels; 'b' + 'y' executes.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+	m = updated.(Model)
+	if m.account.inv.confirm == nil || !strings.Contains(m.View(), "3/5 free refreshes left") {
+		t.Fatalf("expected bump confirmation prompt with quota info:\n%s", m.View())
+	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = updated.(Model)
+	if m.account.inv.confirm != nil {
+		t.Fatal("expected confirmation cancelled on 'n'")
+	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+
+	// 'x' finishes active listing after confirmation.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+
+	// 'd' confirms irreversible delete; 'n' cancels, 'd' + 'y' deletes.
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = updated.(Model)
+	if m.account.inv.confirm == nil || !strings.Contains(m.View(), "Permanently delete #301") {
+		t.Fatalf("expected delete confirmation prompt:\n%s", m.View())
+	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+
+	// Switch to inactive ('3') and publish ('a' + 'y').
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = updated.(Model)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+
+	// Switch to hidden ('5') and unhide ('v').
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'5'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	m = runNonTickCmds(updated.(Model), cmd)
+
+	want := []string{"hide", "refresh", "finish", "delete", "publish", "unhide"}
+	if len(gw.actions) != len(want) {
+		t.Fatalf("expected actions %v, got %v", want, gw.actions)
+	}
+	for i := range want {
+		if gw.actions[i] != want[i] {
+			t.Fatalf("action[%d]: want %q, got %q (all=%v)", i, want[i], gw.actions[i], gw.actions)
+		}
+	}
+}
+
+func TestTUISellerInventoryReadOnlyAccountFallback(t *testing.T) {
+	gw := &accountOnlyStubGateway{
+		authStubGateway: authStubGateway{
+			status: domain.AuthStatus{Authenticated: true, Source: domain.AuthSourceFile, Username: "readonly"},
+		},
+		listings: map[domain.ListingState][]domain.Ad{
+			domain.ListingStateActive: {{ID: 401, Title: "ReadOnly Item", DisplayPrice: "100 KM"}},
+		},
+	}
+
+	m := newModel(context.Background(), gw)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = runNonTickCmds(updated.(Model), updated.(Model).Init())
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = updated.(Model)
+
+	// Pressing write keys on a read-only account gateway must be a safe no-op.
+	acc, accCmd := m.account.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m.account = acc
+	if accCmd != nil || m.account.inv.confirm != nil || m.account.inv.mutating {
+		t.Fatal("expected write shortcut to be ignored when OlxWriteGateway is not implemented")
+	}
+	if !strings.Contains(m.View(), "ReadOnly Item") {
+		t.Fatalf("expected listing visible in read-only mode:\n%s", m.View())
 	}
 }

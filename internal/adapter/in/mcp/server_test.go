@@ -627,45 +627,125 @@ func TestMCPStdioSubprocess(t *testing.T) {
 		t.Fatalf("go build ./cmd/pik failed: %v\n%s", err, out)
 	}
 
-	cmd := exec.Command(binPath, "mcp")
-	cmd.Env = append(os.Environ(),
-		"OLX_BASE_URL="+api.URL,
-		"XDG_CACHE_HOME="+t.TempDir(),
-	)
+	t.Run("read_only_default", func(t *testing.T) {
+		cmd := exec.Command(binPath, "mcp")
+		cmd.Env = append(os.Environ(),
+			"OLX_BASE_URL="+api.URL,
+			"XDG_CACHE_HOME="+t.TempDir(),
+		)
 
-	ctx := context.Background()
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "stdio-smoke", Version: "1.0.0"}, nil)
-	cs, err := client.Connect(ctx, &mcpsdk.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		t.Fatalf("connect stdio subprocess: %v", err)
-	}
-	defer cs.Close()
+		ctx := context.Background()
+		client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "stdio-smoke", Version: "1.0.0"}, nil)
+		cs, err := client.Connect(ctx, &mcpsdk.CommandTransport{Command: cmd}, nil)
+		if err != nil {
+			t.Fatalf("connect stdio subprocess: %v", err)
+		}
+		defer cs.Close()
 
-	toolsRes, err := cs.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatalf("stdio ListTools: %v", err)
-	}
-	if len(toolsRes.Tools) != 21 {
-		t.Fatalf("expected 21 tools over stdio, got %d", len(toolsRes.Tools))
-	}
+		if initRes := cs.InitializeResult(); initRes == nil || initRes.Instructions == "" {
+			t.Fatalf("expected non-empty server Instructions in InitializeResult, got %+v", initRes)
+		}
 
-	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
-		Name:      "search_listings",
-		Arguments: map[string]any{"keyword": "golf"},
+		toolsRes, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatalf("stdio ListTools: %v", err)
+		}
+		if len(toolsRes.Tools) != 21 {
+			t.Fatalf("expected 21 tools over stdio, got %d", len(toolsRes.Tools))
+		}
+
+		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+			Name:      "search_listings",
+			Arguments: map[string]any{"keyword": "golf"},
+		})
+		if err != nil {
+			t.Fatalf("stdio search_listings: %v", err)
+		}
+		if res.IsError {
+			t.Fatalf("stdio search_listings error: %s", assertToolText(t, res))
+		}
+		var doc domain.SearchDocument
+		if err := json.Unmarshal([]byte(assertToolText(t, res)), &doc); err != nil {
+			t.Fatalf("decode stdio search_listings: %v", err)
+		}
+		if len(doc.Items) != 1 || doc.Items[0].ID != 555 {
+			t.Fatalf("unexpected stdio search items: %+v", doc.Items)
+		}
 	})
-	if err != nil {
-		t.Fatalf("stdio search_listings: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("stdio search_listings error: %s", assertToolText(t, res))
-	}
-	var doc domain.SearchDocument
-	if err := json.Unmarshal([]byte(assertToolText(t, res)), &doc); err != nil {
-		t.Fatalf("decode stdio search_listings: %v", err)
-	}
-	if len(doc.Items) != 1 || doc.Items[0].ID != 555 {
-		t.Fatalf("unexpected stdio search items: %+v", doc.Items)
-	}
+
+	t.Run("enable_writes_flag_and_env", func(t *testing.T) {
+		writeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer smoke-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.Method == http.MethodPost && r.URL.Path == "/listings" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{"id": 888, "status": "draft", "title": "Smoke Laptop"},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer writeAPI.Close()
+
+		for _, tc := range []struct {
+			name string
+			args []string
+			env  []string
+		}{
+			{name: "flag", args: []string{"mcp", "--enable-writes"}},
+			{name: "env", args: []string{"mcp"}, env: []string{"OLX_MCP_ENABLE_WRITES=1"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cmd := exec.Command(binPath, tc.args...)
+				cmd.Env = append(os.Environ(),
+					"OLX_BASE_URL="+writeAPI.URL,
+					"OLX_TOKEN=smoke-token",
+					"OLX_CONFIG_DIR="+t.TempDir(),
+					"XDG_CACHE_HOME="+t.TempDir(),
+				)
+				cmd.Env = append(cmd.Env, tc.env...)
+
+				ctx := context.Background()
+				client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "stdio-write-smoke", Version: "1.0.0"}, nil)
+				cs, err := client.Connect(ctx, &mcpsdk.CommandTransport{Command: cmd}, nil)
+				if err != nil {
+					t.Fatalf("connect stdio subprocess (%s): %v", tc.name, err)
+				}
+				defer cs.Close()
+
+				toolsRes, err := cs.ListTools(ctx, nil)
+				if err != nil {
+					t.Fatalf("stdio ListTools (%s): %v", tc.name, err)
+				}
+				if len(toolsRes.Tools) != 35 {
+					t.Fatalf("expected 35 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
+				}
+
+				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+					Name: "create_listing",
+					Arguments: map[string]any{
+						"title":       "Smoke Laptop",
+						"category_id": 39,
+					},
+				})
+				if err != nil {
+					t.Fatalf("stdio create_listing: %v", err)
+				}
+				if res.IsError {
+					t.Fatalf("stdio create_listing returned error: %s", assertToolText(t, res))
+				}
+				var out domain.ListingMutationResult
+				if err := json.Unmarshal([]byte(assertToolText(t, res)), &out); err != nil {
+					t.Fatalf("decode create_listing result: %v", err)
+				}
+				if out.ID != 888 {
+					t.Fatalf("expected created ID 888, got %+v", out)
+				}
+			})
+		}
+	})
 }
 
 func TestMCPElicitationFlow(t *testing.T) {

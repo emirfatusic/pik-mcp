@@ -93,7 +93,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mcp.resize(msg.Width, msg.Height-2)
 		return m, nil
 
-	case accountStatusMsg, accountLoginMsg, accountLogoutMsg:
+	case accountStatusMsg, accountLoginMsg, accountLogoutMsg,
+		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountMutationMsg:
 		var cmd tea.Cmd
 		m.account, cmd = m.account.Update(msg)
 		return m, cmd
