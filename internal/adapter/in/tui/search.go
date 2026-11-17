@@ -25,6 +25,8 @@ const (
 	stateAttributes
 	stateResults
 	stateDetail
+	stateWatchSave
+	stateWatches
 )
 
 // searchModel is the Search tab: a filter form, filter pickers, the results
@@ -35,25 +37,31 @@ type searchModel struct {
 	width   int
 	height  int
 
-	state   searchState
-	form    formModel
-	picker  pickerModel
-	attrs   attributeModel
-	results resultsModel
-	detail  detailModel
+	state        searchState
+	detailReturn searchState
+	form         formModel
+	picker       pickerModel
+	attrs        attributeModel
+	results      resultsModel
+	detail       detailModel
+	watchSave    watchSaveModel
+	watches      watchOverlayModel
 
-	details map[int]domain.ListingDetail
-	loading bool
-	err     string
+	details       map[int]domain.ListingDetail
+	unseenWatches int
+	loading       bool
+	err           string
+	info          string
 }
 
 func newSearchModel(ctx context.Context, gateway port.OlxGateway) searchModel {
 	return searchModel{
-		ctx:     ctx,
-		gateway: gateway,
-		state:   stateForm,
-		form:    newFormModel(),
-		details: map[int]domain.ListingDetail{},
+		ctx:          ctx,
+		gateway:      gateway,
+		state:        stateForm,
+		detailReturn: stateResults,
+		form:         newFormModel(),
+		details:      map[int]domain.ListingDetail{},
 	}
 }
 
@@ -106,6 +114,41 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 		m.details[msg.id] = msg.detail
 		m.detail.setDetail(msg.detail)
 		return m, nil
+
+	case watchesLoadedMsg:
+		unseen := 0
+		for _, e := range msg.entries {
+			unseen += len(e.UnseenEvents)
+		}
+		m.unseenWatches = unseen
+		if m.state == stateWatches {
+			var cmd tea.Cmd
+			m.watches, cmd, _, _ = m.watches.Update(msg)
+			return m, cmd
+		}
+		return m, nil
+
+	case watchSavedMsg:
+		m.watchSave.saving = false
+		if msg.err != "" {
+			m.watchSave.err = msg.err
+			return m, nil
+		}
+		m.err = ""
+		m.info = fmt.Sprintf("saved watch %s", msg.name)
+		m.state = m.watchSave.returnState
+		if m.state == stateForm {
+			m.form.applyTextFocus()
+		}
+		return m, loadWatchesCmd()
+
+	case watchRunOneMsg, watchRunAllMsg, watchSeenMsg, watchRemovedMsg:
+		if m.state == stateWatches {
+			var cmd tea.Cmd
+			m.watches, cmd, _, _ = m.watches.Update(msg)
+			return m, cmd
+		}
+		return m, nil
 	}
 
 	switch m.state {
@@ -119,21 +162,60 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 		return m.updateResults(msg)
 	case stateDetail:
 		return m.updateDetail(msg)
+	case stateWatchSave:
+		return m.updateWatchSave(msg)
+	case stateWatches:
+		return m.updateWatches(msg)
 	}
 	return m, nil
 }
 
 // ---- form ----
 
+func (m searchModel) openWatchSave(returnState searchState) (searchModel, tea.Cmd) {
+	wq, errMsg := m.form.watchQuery()
+	if errMsg != "" {
+		m.err = errMsg
+		return m, nil
+	}
+	if !wq.HasAny() {
+		m.err = "enter a keyword or filter before saving a watch"
+		return m, nil
+	}
+	m.err = ""
+	m.info = ""
+	m.form.blurText()
+	m.watchSave = newWatchSaveModel(m.form, wq, returnState)
+	m.state = stateWatchSave
+	return m, textinput.Blink
+}
+
+func (m searchModel) openWatches(returnState searchState) (searchModel, tea.Cmd) {
+	m.err = ""
+	m.info = ""
+	m.form.blurText()
+	m.watches = newWatchOverlayModel(m.ctx, m.gateway, m.width-2, m.height-2, returnState)
+	m.state = stateWatches
+	return m, loadWatchesCmd()
+}
+
 func (m searchModel) updateForm(msg tea.Msg) (searchModel, tea.Cmd) {
 	if msg, ok := msg.(tea.KeyMsg); ok {
 		switch {
 		case key.Matches(msg, keys.searchNow):
 			return m.submitSearch()
+		case key.Matches(msg, keys.saveWatch):
+			return m.openWatchSave(stateForm)
+		case key.Matches(msg, keys.watches) || (!m.form.textFocused() && msg.String() == "w"):
+			return m.openWatches(stateForm)
 		case key.Matches(msg, keys.enter):
 			switch {
 			case m.form.focusedIsSubmit():
 				return m.submitSearch()
+			case m.form.focusedIsSaveWatch():
+				return m.openWatchSave(stateForm)
+			case m.form.focusedIsWatches():
+				return m.openWatches(stateForm)
 			case m.form.focusedIsAttributes():
 				if m.form.categoryID == 0 {
 					m.err = "choose a category first"
@@ -254,9 +336,14 @@ func (m searchModel) updateAttributes(msg tea.Msg) (searchModel, tea.Cmd) {
 func (m searchModel) updateResults(msg tea.Msg) (searchModel, tea.Cmd) {
 	if msg, ok := msg.(tea.KeyMsg); ok {
 		switch {
+		case key.Matches(msg, keys.saveWatch):
+			return m.openWatchSave(stateResults)
+		case key.Matches(msg, keys.watches) || msg.String() == "w":
+			return m.openWatches(stateResults)
 		case key.Matches(msg, keys.enter):
 			if ad, ok := m.results.selectedAd(); ok {
 				m.detail = newDetail(ad, m.width-2, m.height-2)
+				m.detailReturn = stateResults
 				m.state = stateDetail
 				if cached, ok := m.details[ad.ID]; ok {
 					m.detail.setDetail(cached)
@@ -299,7 +386,11 @@ func (m searchModel) updateDetail(msg tea.Msg) (searchModel, tea.Cmd) {
 	if msg, ok := msg.(tea.KeyMsg); ok {
 		switch {
 		case key.Matches(msg, keys.back):
-			m.state = stateResults
+			if m.detailReturn == stateWatches {
+				m.state = stateWatches
+			} else {
+				m.state = stateResults
+			}
 			return m, nil
 		case key.Matches(msg, keys.open):
 			if err := openURL(m.detail.ad.URL()); err != nil {
@@ -337,6 +428,48 @@ func (m searchModel) updateDetail(msg tea.Msg) (searchModel, tea.Cmd) {
 	return m, nil
 }
 
+// ---- watches ----
+
+func (m searchModel) updateWatchSave(msg tea.Msg) (searchModel, tea.Cmd) {
+	var cmd tea.Cmd
+	var cancel bool
+	m.watchSave, cmd, cancel = m.watchSave.Update(msg)
+	if cancel {
+		m.state = m.watchSave.returnState
+		if m.state == stateForm {
+			m.form.applyTextFocus()
+		}
+		return m, nil
+	}
+	return m, cmd
+}
+
+func (m searchModel) updateWatches(msg tea.Msg) (searchModel, tea.Cmd) {
+	var cmd tea.Cmd
+	var closeOverlay bool
+	var openAd *domain.Ad
+	m.watches, cmd, closeOverlay, openAd = m.watches.Update(msg)
+	if openAd != nil {
+		m.detail = newDetail(*openAd, m.width-2, m.height-2)
+		m.detailReturn = stateWatches
+		m.state = stateDetail
+		if cached, ok := m.details[openAd.ID]; ok {
+			m.detail.setDetail(cached)
+			return m, nil
+		}
+		m.detail.loading = true
+		return m, m.fetchDetail(openAd.ID)
+	}
+	if closeOverlay {
+		m.state = m.watches.returnState
+		if m.state == stateForm {
+			m.form.applyTextFocus()
+		}
+		return m, loadWatchesCmd()
+	}
+	return m, cmd
+}
+
 func (m searchModel) fetchDetail(id int) tea.Cmd {
 	return func() tea.Msg {
 		d, err := m.gateway.Listing(m.ctx, id)
@@ -361,6 +494,9 @@ func (m *searchModel) resize(width, height int) {
 	if m.state == stateDetail {
 		m.detail.width, m.detail.height = width-2, height-2
 	}
+	if m.state == stateWatches {
+		m.watches.width, m.watches.height = width-2, height-2
+	}
 }
 
 // quittable reports whether q may quit while the Search tab is active.
@@ -372,6 +508,8 @@ func (m searchModel) quittable() bool {
 		return !m.picker.list.SettingFilter()
 	case stateAttributes:
 		return !m.attrs.list.SettingFilter() && m.attrs.step != attrStepNumber
+	case stateWatchSave:
+		return false
 	default:
 		return true
 	}
@@ -380,15 +518,19 @@ func (m searchModel) quittable() bool {
 func (m searchModel) hints() string {
 	switch m.state {
 	case stateForm:
-		return "↑/↓ move · ←/→ cycle · enter open · ctrl+s search · ? help"
+		return "↑/↓ move · ←/→ cycle · ctrl+s search · ctrl+w save watch · ctrl+o watches · ? help"
 	case statePicker:
 		return "/ filter · enter pick · esc back · ? help"
 	case stateAttributes:
 		return m.attrs.hints()
 	case stateResults:
-		return "↑/↓ move · enter detail · o open · f filters · n/p page · ? help"
+		return "↑/↓ move · enter detail · o open · f filters · ctrl+w save watch · w watches · ? help"
 	case stateDetail:
 		return "↑/↓ scroll · o open · esc back · r retry · ? help"
+	case stateWatchSave:
+		return "enter save · ↑/↓ move · esc cancel"
+	case stateWatches:
+		return m.watches.hints()
 	}
 	return ""
 }
@@ -399,6 +541,15 @@ func (m searchModel) status() string {
 	}
 	if m.loading {
 		return styleDim.Render("searching…")
+	}
+	if m.state == stateWatches && m.watches.running {
+		return styleDim.Render("checking watches…")
+	}
+	if m.state == stateForm && m.info != "" {
+		return styleAccent.Render(truncateWidth(m.info, 80))
+	}
+	if m.state == stateForm && m.unseenWatches > 0 {
+		return styleAccent.Render(fmt.Sprintf("%d unseen watch match(es)", m.unseenWatches))
 	}
 	if m.state == stateResults {
 		return m.results.pageInfo()
@@ -425,10 +576,11 @@ func (m searchModel) status() string {
 
 func (m searchModel) help() [][2]string {
 	return [][2]string{
-		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s or enter on Search button"},
-		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages"},
+		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s search · ctrl+w save watch · ctrl+o/w watches"},
+		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages · w watches"},
 		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · o open · r retry · esc back"},
 		{"attributes", "enter edit · / filter · d clear · c clear all · esc back; values: space toggle · enter apply"},
+		{"watches", "↑/↓ select · enter events/check · r check · R check all · c mark seen · d delete · esc back"},
 	}
 }
 
@@ -436,7 +588,7 @@ func (m searchModel) View(width, height int) string {
 	w := width - 2
 	switch m.state {
 	case stateForm:
-		return panel("Search", m.form.View(w), width, height, true)
+		return panel("Search", m.form.viewWithWatches(w, m.unseenWatches), width, height, true)
 	case statePicker:
 		return panel(m.picker.kind.title(), m.picker.View(), width, height, true)
 	case stateAttributes:
@@ -445,6 +597,10 @@ func (m searchModel) View(width, height int) string {
 		return panel("Results", m.results.View(m.loading), width, height, true)
 	case stateDetail:
 		return panel("Details", m.detail.View(), width, height, true)
+	case stateWatchSave:
+		return panel("Save Watch", m.watchSave.View(w), width, height, true)
+	case stateWatches:
+		return panel("Watches", m.watches.View(), width, height, true)
 	}
 	return ""
 }
@@ -469,6 +625,8 @@ const (
 	fieldSortOrder
 	fieldAttributes
 	fieldSubmit
+	fieldSaveWatch
+	fieldWatches
 	fieldCount
 )
 
@@ -539,7 +697,9 @@ func (f formModel) focusedIsPicker() bool {
 // attribute editor.
 func (f formModel) focusedIsAttributes() bool { return f.focus == fieldAttributes }
 
-func (f formModel) focusedIsSubmit() bool { return f.focus == fieldSubmit }
+func (f formModel) focusedIsSubmit() bool    { return f.focus == fieldSubmit }
+func (f formModel) focusedIsSaveWatch() bool { return f.focus == fieldSaveWatch }
+func (f formModel) focusedIsWatches() bool   { return f.focus == fieldWatches }
 
 // pickerForFocused returns the picker to open for the focused row, checking
 // prerequisites (e.g. a brand picker needs a category first).
@@ -651,6 +811,14 @@ func (f *formModel) cycleFocused(dir int) bool {
 		}
 		f.sortOrder = cycleStr([]string{domain.SortOrderAsc, domain.SortOrderDesc}, f.sortOrder, dir)
 		return true
+	case fieldSubmit, fieldSaveWatch, fieldWatches:
+		order := []formField{fieldSubmit, fieldSaveWatch, fieldWatches}
+		for i, item := range order {
+			if item == f.focus {
+				f.focus = order[(i+dir+len(order))%len(order)]
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -783,6 +951,10 @@ func (f formModel) Update(msg tea.Msg) (formModel, tea.Cmd) {
 }
 
 func (f formModel) View(width int) string {
+	return f.viewWithWatches(width, 0)
+}
+
+func (f formModel) viewWithWatches(width, unseenWatches int) string {
 	rows := []string{
 		f.inputRow("Keyword", &f.keyword, fieldKeyword, width),
 		f.priceRow(width),
@@ -804,7 +976,7 @@ func (f formModel) View(width int) string {
 			[]segOption{{"asc", domain.SortOrderAsc}, {"desc", domain.SortOrderDesc}},
 			f.sortOrder, width),
 		f.pickerRow("Attributes", f.attributesSummary(), fieldAttributes, width),
-		f.submitRow(width),
+		f.submitRow(width, unseenWatches),
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }
@@ -859,12 +1031,24 @@ func (f formModel) segmentedRow(label string, field formField, opts []segOption,
 	return lipgloss.JoinHorizontal(lipgloss.Left, f.rowLabel(label, field), " ", lipgloss.JoinHorizontal(lipgloss.Left, cells...))
 }
 
-func (f formModel) submitRow(width int) string {
-	var btn string
-	if f.focus == fieldSubmit {
-		btn = buttonFocus.Render("Search")
-	} else {
-		btn = buttonPlain.Render("Search")
+func (f formModel) submitRow(width, unseenWatches int) string {
+	renderBtn := func(label string, field formField) string {
+		if f.focus == field {
+			return buttonFocus.Render(label)
+		}
+		return buttonPlain.Render(label)
 	}
-	return lipgloss.Place(width, 1, lipgloss.Center, lipgloss.Center, btn)
+	watchesLabel := "Watches"
+	if unseenWatches > 0 {
+		watchesLabel = fmt.Sprintf("Watches (%d)", unseenWatches)
+	}
+	bar := lipgloss.JoinHorizontal(
+		lipgloss.Center,
+		renderBtn("Search", fieldSubmit),
+		"  ",
+		renderBtn("Save Watch", fieldSaveWatch),
+		"  ",
+		renderBtn(watchesLabel, fieldWatches),
+	)
+	return lipgloss.Place(width, 1, lipgloss.Center, lipgloss.Center, bar)
 }

@@ -34,9 +34,12 @@ var keys = struct {
 	pgUp     key.Binding
 	pgDown   key.Binding
 
-	save  key.Binding
-	start key.Binding
-	stop  key.Binding
+	save      key.Binding
+	saveWatch key.Binding
+	watches   key.Binding
+	runAll    key.Binding
+	start     key.Binding
+	stop      key.Binding
 }{
 	quit:      key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
 	forceQuit: key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "force quit")),
@@ -65,7 +68,10 @@ var keys = struct {
 	pgUp:     key.NewBinding(key.WithKeys("pgup", "ctrl+u"), key.WithHelp("pgup", "page up")),
 	pgDown:   key.NewBinding(key.WithKeys("pgdown", "ctrl+d"), key.WithHelp("pgdn", "page down")),
 
-	save:  key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "save")),
-	start: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "start/stop")),
-	stop:  key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "stop server")),
+	save:      key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "save")),
+	saveWatch: key.NewBinding(key.WithKeys("ctrl+w"), key.WithHelp("ctrl+w", "save watch")),
+	watches:   key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "watches")),
+	runAll:    key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "run all watches")),
+	start:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "start/stop")),
+	stop:      key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "stop server")),
 }

@@ -81,7 +81,7 @@ func newModel(ctx context.Context, gateway port.OlxGateway) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, m.account.loadStatusCmd(true))
+	return tea.Batch(m.spinner.Tick, m.account.loadStatusCmd(true), loadWatchesCmd())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -97,6 +97,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountMutationMsg:
 		var cmd tea.Cmd
 		m.account, cmd = m.account.Update(msg)
+		return m, cmd
+
+	case watchesLoadedMsg, watchSavedMsg, watchRunOneMsg, watchRunAllMsg, watchSeenMsg, watchRemovedMsg:
+		var cmd tea.Cmd
+		m.search, cmd = m.search.Update(msg)
 		return m, cmd
 
 	case tea.KeyMsg:

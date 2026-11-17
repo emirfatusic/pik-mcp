@@ -1,52 +1,53 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"sort"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alecthomas/kong"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // WatchCmd manages saved searches and emits new/price-changed/removed items.
 type WatchCmd struct {
 	Add  WatchAddCmd  `cmd:"" help:"Save a named search."`
-	Run  WatchRunCmd  `cmd:"" help:"Run a saved search and emit changes since the last run."`
+	Run  WatchRunCmd  `cmd:"" help:"Run saved search(es) and emit changes since the last run."`
 	List WatchListCmd `cmd:"" help:"List saved searches."`
 	Rm   WatchRmCmd   `cmd:"" aliases:"remove" help:"Remove a saved search."`
 }
 
 type WatchAddCmd struct {
 	OutputFlags `embed:""`
-	Name        string `arg:"" help:"Watch name."`
-	Search      string `name:"search" required:"" help:"Search flags, e.g. \"-c 18 --canton 3 --price-to 9780 --fuel benzin\"."`
-	Force       bool   `name:"force" help:"Overwrite an existing watch."`
+	Name        string  `arg:"" help:"Watch name."`
+	Search      string  `name:"search" required:"" help:"Search flags, e.g. \"-c 18 --canton 3 --price-to 9780 --fuel benzin\"."`
+	MinDiscount float64 `name:"min-discount" help:"Optional deal benchmark threshold (%) to flag new/price-dropped listings below market median."`
+	Force       bool    `name:"force" help:"Overwrite an existing watch."`
 }
 
 func (c *WatchAddCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
 	if _, err := parseSearchFlags(c.Search); err != nil {
 		return fmt.Errorf("invalid --search: %w", err)
 	}
-	file, err := loadWatches()
+	store, err := service.DefaultWatchStore()
 	if err != nil {
 		return err
 	}
-	if _, exists := file.Watches[c.Name]; exists && !c.Force {
-		return fmt.Errorf("watch %q already exists (use --force to replace it)", c.Name)
-	}
-	entry := &watchEntry{Name: c.Name, Search: c.Search, Listings: map[string]watchSnapshot{}}
-	file.Watches[c.Name] = entry
-	if err := saveWatches(file); err != nil {
+	entry, err := store.Add(service.WatchAddOptions{
+		Name:        c.Name,
+		Search:      c.Search,
+		MinDiscount: c.MinDiscount,
+		Force:       c.Force,
+	})
+	if err != nil {
 		return err
 	}
 	if inferFormat(c.OutputFlags) != "txt" {
@@ -58,114 +59,175 @@ func (c *WatchAddCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) e
 		if err := rejectTabular(t, "olx watch add"); err != nil {
 			return err
 		}
-		return writeJSONDoc(t.w, watchInfo(entry), t.format == "json")
+		return writeJSONDoc(t.w, entry.ToInfo(), t.format == "json")
 	}
-	fmt.Fprintf(out, "saved watch %s\n", c.Name)
+	fmt.Fprintf(out, "saved watch %s\n", entry.Name)
 	return nil
 }
 
-func watchInfo(e *watchEntry) map[string]any {
-	return map[string]any{
-		"schema_version": domain.SchemaVersion,
-		"name":           e.Name,
-		"search":         e.Search,
-		"last_run":       e.LastRun,
-		"listings":       len(e.Listings),
-	}
-}
-
 type WatchRunCmd struct {
-	OutputFlags `embed:""`
-	HTTPFlags   `embed:""`
-	Name        string `arg:"" help:"Watch name."`
-	Notify      bool   `name:"notify" help:"Print one plain line per event (suitable for cron/shell hooks)."`
-}
+	OutputFlags   `embed:""`
+	HTTPFlags     `embed:""`
+	Name          string        `arg:"" optional:"" help:"Watch name (omit when using --all)."`
+	All           bool          `name:"all" help:"Evaluate all saved watches in one paced pass (sharing HTTP cache and rate limiter)."`
+	Interval      time.Duration `name:"interval" help:"Poll continuously on this interval (e.g. 15m) until SIGINT/SIGTERM."`
+	MinDiscount   *float64      `name:"min-discount" help:"Override deal benchmark threshold (%) for this run."`
+	Notify        bool          `name:"notify" help:"Print one plain line per event (suitable for cron/shell hooks)."`
+	Webhook       []string      `name:"webhook" help:"POST new and price_drop events to webhook URL (supports JSON, ntfy, Discord, Telegram; repeatable)."`
+	WebhookFormat string        `name:"webhook-format" default:"auto" enum:"auto,json,ntfy,discord,telegram" help:"Webhook payload template: auto, json, ntfy, discord, or telegram."`
+	Exec          string        `name:"exec" help:"Execute shell command per new/price_drop event (receives OLX_* env vars and JSON on stdin)."`
+	Desktop       bool          `name:"desktop" aliases:"notify-desktop" help:"Send desktop notification via notify-send on new/price_drop events."`
 
-type watchEvent struct {
-	SchemaVersion int     `json:"schema_version"`
-	Type          string  `json:"type"` // new, price_changed, removed
-	Name          string  `json:"watch"`
-	ID            int     `json:"id"`
-	Title         string  `json:"title,omitempty"`
-	URL           string  `json:"url,omitempty"`
-	Price         float64 `json:"price,omitempty"`
-	OldPrice      float64 `json:"old_price,omitempty"`
-	Available     bool    `json:"available"`
-	At            string  `json:"at"`
+	// sinkOverrides allows tests to inject mock HTTP/exec/desktop sinks.
+	sinkOverrides *service.AlertSinkConfig
 }
 
 func (c *WatchRunCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
-	file, err := loadWatches()
+	name := strings.TrimSpace(c.Name)
+	if !c.All && name == "" {
+		return fmt.Errorf("watch name is required (or pass --all to run all saved watches)")
+	}
+	if c.All && name != "" {
+		return fmt.Errorf("cannot specify both a watch name and --all")
+	}
+	if c.Interval < 0 {
+		return fmt.Errorf("--interval must be positive")
+	}
+	if c.MinDiscount != nil && (*c.MinDiscount < 0 || *c.MinDiscount >= 100) {
+		return fmt.Errorf("--min-discount must be between 0 and 99")
+	}
+
+	store, err := service.DefaultWatchStore()
 	if err != nil {
 		return err
 	}
-	entry, ok := file.Watches[c.Name]
-	if !ok {
-		return fmt.Errorf("watch %q not found (see 'olx watch list')", c.Name)
+
+	httpOpts := c.HTTPFlags.options()
+	if c.Interval > 0 && !httpOpts.NoCache && !httpOpts.Offline && httpOpts.CacheTTL >= c.Interval {
+		// Ensure subsequent polling ticks fetch fresh search pages rather than
+		// hitting the default 15m cache, while still sharing cache within a pass.
+		ttl := c.Interval / 2
+		if ttl < time.Second {
+			ttl = time.Second
+		}
+		httpOpts.CacheTTL = ttl
+	}
+	port.Configure(gateway, httpOpts)
+
+	runCtx := ctx
+	var stopSignal context.CancelFunc
+	if c.Interval > 0 {
+		runCtx, stopSignal = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stopSignal()
 	}
 
-	cmd, err := parseSearchFlags(entry.Search)
-	if err != nil {
-		return fmt.Errorf("watch %q has invalid search: %w", c.Name, err)
+	sinkCfg := service.AlertSinkConfig{
+		Webhooks:      c.Webhook,
+		WebhookFormat: c.WebhookFormat,
+		ExecCmd:       c.Exec,
+		Desktop:       c.Desktop,
 	}
-	// Watch runs always fetch all pages and produce a JSON document in memory.
-	cmd.OutputFlags = OutputFlags{JSON: true}
-	cmd.HTTPFlags = c.HTTPFlags
-	cmd.All = true
-	cmd.Dedupe = true
-	cmd.ShowDuplicates = false
+	if c.sinkOverrides != nil {
+		if c.sinkOverrides.HTTPClient != nil {
+			sinkCfg.HTTPClient = c.sinkOverrides.HTTPClient
+		}
+		if c.sinkOverrides.ExecRunner != nil {
+			sinkCfg.ExecRunner = c.sinkOverrides.ExecRunner
+		}
+		if c.sinkOverrides.DesktopNotifier != nil {
+			sinkCfg.DesktopNotifier = c.sinkOverrides.DesktopNotifier
+		}
+	}
 
-	var buf bytes.Buffer
-	if err := cmd.Run(ctx, gateway, &buf); err != nil {
+	runOpts := service.WatchRunOptions{
+		MinDiscount:  c.MinDiscount,
+		SearchRunner: c.cliSearchRunner(),
+	}
+
+	runPass := func() error {
+		if c.All {
+			res, err := service.RunAllWatches(runCtx, gateway, store, runOpts)
+			if err != nil {
+				return err
+			}
+			for _, werr := range res.Errors {
+				fmt.Fprintf(os.Stderr, "watch %s error: %s\n", werr.Watch, werr.Error)
+			}
+			if err := c.renderAll(out, res); err != nil {
+				return err
+			}
+			for _, wres := range res.Watches {
+				for _, serr := range service.DispatchWatchAlerts(runCtx, wres.Watch, wres.Events, sinkCfg) {
+					fmt.Fprintf(os.Stderr, "alert warning (%s): %v\n", wres.Watch, serr)
+				}
+			}
+			return nil
+		}
+
+		res, err := service.RunWatch(runCtx, gateway, store, name, runOpts)
+		if err != nil {
+			return err
+		}
+		if err := c.renderSingle(out, res); err != nil {
+			return err
+		}
+		for _, serr := range service.DispatchWatchAlerts(runCtx, res.Watch, res.Events, sinkCfg) {
+			fmt.Fprintf(os.Stderr, "alert warning (%s): %v\n", res.Watch, serr)
+		}
+		return nil
+	}
+
+	if c.Interval <= 0 {
+		return runPass()
+	}
+
+	if err := runPass(); err != nil && runCtx.Err() == nil {
 		return err
 	}
-	var doc domain.SearchDocument
-	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
-		return fmt.Errorf("watch %q: decoding search output: %w", c.Name, err)
-	}
-
-	current := map[string]watchSnapshot{}
-	for _, item := range doc.Items {
-		current[fmt.Sprint(item.ID)] = watchSnapshot{
-			ID: item.ID, Title: item.Title, Price: item.Price.Amount,
-			URL: item.URL, Available: item.Available,
+	ticker := time.NewTicker(c.Interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-runCtx.Done():
+			return nil
+		case <-ticker.C:
+			if err := runPass(); err != nil {
+				if runCtx.Err() != nil {
+					return nil
+				}
+				fmt.Fprintf(os.Stderr, "watch pass error: %v\n", err)
+			}
 		}
 	}
+}
 
-	now := time.Now().UTC().Format(time.RFC3339)
-	var events []watchEvent
-	for key, snap := range current {
-		prev, seen := entry.Listings[key]
-		switch {
-		case !seen:
-			events = append(events, watchEvent{SchemaVersion: domain.SchemaVersion, Type: "new", Name: c.Name,
-				ID: snap.ID, Title: snap.Title, URL: snap.URL, Price: snap.Price, Available: snap.Available, At: now})
-		case prev.Price != snap.Price:
-			events = append(events, watchEvent{SchemaVersion: domain.SchemaVersion, Type: "price_changed", Name: c.Name,
-				ID: snap.ID, Title: snap.Title, URL: snap.URL, Price: snap.Price, OldPrice: prev.Price, Available: snap.Available, At: now})
+func (c *WatchRunCmd) cliSearchRunner() service.WatchSearchFunc {
+	return func(ctx context.Context, gateway port.OlxGateway, entry *domain.WatchEntry) ([]domain.Ad, error) {
+		cmd, err := parseSearchFlags(entry.Search)
+		if err != nil {
+			return nil, fmt.Errorf("watch %q has invalid search: %w", entry.Name, err)
 		}
+		var ads []domain.Ad
+		cmd.OutputFlags = OutputFlags{JSON: true, Quiet: c.Quiet}
+		cmd.HTTPFlags = c.HTTPFlags
+		cmd.All = true
+		cmd.Dedupe = true
+		cmd.ShowDuplicates = false
+		cmd.skipConfigure = true
+		cmd.collectedAds = &ads
+		if err := cmd.Run(ctx, gateway, io.Discard); err != nil {
+			return nil, err
+		}
+		return ads, nil
 	}
-	for key, prev := range entry.Listings {
-		if _, still := current[key]; still {
-			continue
-		}
-		events = append(events, watchEvent{SchemaVersion: domain.SchemaVersion, Type: "removed", Name: c.Name,
-			ID: prev.ID, Title: prev.Title, URL: prev.URL, Price: prev.Price, Available: prev.Available, At: now})
-	}
-	sort.Slice(events, func(i, j int) bool {
-		if events[i].Type != events[j].Type {
-			return events[i].Type < events[j].Type
-		}
-		return events[i].ID < events[j].ID
-	})
+}
 
-	entry.Listings = current
-	entry.LastRun = now
-	if err := saveWatches(file); err != nil {
-		return err
-	}
+func (c *WatchRunCmd) isStructuredOutput() bool {
+	return c.JSON || c.JSONL || c.Format == "json" || c.Format == "jsonl" || c.Out != ""
+}
 
-	if c.JSON || c.JSONL || c.Format == "json" || c.Format == "jsonl" || c.Out != "" {
+func (c *WatchRunCmd) renderSingle(out io.Writer, res domain.WatchRunResult) error {
+	if c.isStructuredOutput() {
 		target, err := openOutput(c.OutputFlags, out)
 		if err != nil {
 			return err
@@ -174,51 +236,92 @@ func (c *WatchRunCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.W
 		if err := rejectTabular(target, "olx watch run"); err != nil {
 			return err
 		}
-		if len(events) == 0 {
-			if target.format == "jsonl" {
-				return nil
-			}
-			return writeJSONDoc(target.w, map[string]any{"schema_version": domain.SchemaVersion, "watch": c.Name, "events": []watchEvent{}}, true)
+		if len(res.Events) == 0 && target.format == "jsonl" {
+			return nil
 		}
-		switch target.format {
-		case "jsonl":
-			for _, e := range events {
+		if target.format == "jsonl" {
+			for _, e := range res.Events {
 				if err := writeJSONDoc(target.w, e, false); err != nil {
 					return err
 				}
 			}
-		default:
-			return writeJSONDoc(target.w, map[string]any{"schema_version": domain.SchemaVersion, "watch": c.Name, "events": events}, true)
+			return nil
 		}
-		return nil
+		return writeJSONDoc(target.w, res, true)
 	}
 
+	c.renderHumanEvents(out, res.Events)
+	if len(res.Events) == 0 {
+		fmt.Fprintf(out, "%s: no changes\n", res.Watch)
+	}
+	return nil
+}
+
+func (c *WatchRunCmd) renderAll(out io.Writer, res domain.WatchRunAllResult) error {
+	if c.isStructuredOutput() {
+		target, err := openOutput(c.OutputFlags, out)
+		if err != nil {
+			return err
+		}
+		defer target.close()
+		if err := rejectTabular(target, "olx watch run"); err != nil {
+			return err
+		}
+		if target.format == "jsonl" {
+			for _, e := range res.Events {
+				if err := writeJSONDoc(target.w, e, false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		return writeJSONDoc(target.w, res, true)
+	}
+
+	if len(res.Watches) == 0 && len(res.Errors) == 0 {
+		fmt.Fprintln(out, "no saved watches")
+		return nil
+	}
+	for _, w := range res.Watches {
+		if len(w.Events) == 0 {
+			fmt.Fprintf(out, "%s: no changes\n", w.Watch)
+			continue
+		}
+		if !c.Notify {
+			fmt.Fprintf(out, "== %s (%d events) ==\n", w.Watch, len(w.Events))
+		}
+		c.renderHumanEvents(out, w.Events)
+	}
+	return nil
+}
+
+func (c *WatchRunCmd) renderHumanEvents(out io.Writer, events []domain.WatchEvent) {
 	for _, e := range events {
 		if c.Notify {
 			fmt.Fprintln(out, notifyLine(e))
 			continue
 		}
+		dealSuffix := ""
+		if e.IsDeal && e.Deal != nil {
+			dealSuffix = fmt.Sprintf("  [DEAL -%.0f%% vs median %.0f %s]", e.Deal.DiscountPct, e.Deal.BenchmarkPrice, e.Deal.Unit)
+		}
 		switch e.Type {
-		case "new":
-			fmt.Fprintf(out, "NEW       %d  %s  %s\n", e.ID, domain.FormatMoney(e.Price, domain.CurrencyKM), e.Title)
-		case "price_changed":
-			fmt.Fprintf(out, "PRICE     %d  %s → %s  %s\n", e.ID,
-				domain.FormatMoney(e.OldPrice, domain.CurrencyKM), domain.FormatMoney(e.Price, domain.CurrencyKM), e.Title)
-		case "removed":
+		case domain.WatchEventNew:
+			fmt.Fprintf(out, "NEW       %d  %s  %s%s\n", e.ID, domain.FormatMoney(e.Price, domain.CurrencyKM), e.Title, dealSuffix)
+		case domain.WatchEventPriceChanged:
+			fmt.Fprintf(out, "PRICE     %d  %s → %s  %s%s\n", e.ID,
+				domain.FormatMoney(e.OldPrice, domain.CurrencyKM), domain.FormatMoney(e.Price, domain.CurrencyKM), e.Title, dealSuffix)
+		case domain.WatchEventRemoved:
 			fmt.Fprintf(out, "REMOVED   %d  %s\n", e.ID, e.Title)
 		}
 	}
-	if len(events) == 0 {
-		fmt.Fprintf(out, "%s: no changes\n", c.Name)
-	}
-	return nil
 }
 
-func notifyLine(e watchEvent) string {
+func notifyLine(e domain.WatchEvent) string {
 	switch e.Type {
-	case "new":
+	case domain.WatchEventNew:
 		return fmt.Sprintf("NEW %d %.0f %s", e.ID, e.Price, e.URL)
-	case "price_changed":
+	case domain.WatchEventPriceChanged:
 		return fmt.Sprintf("PRICE %d %.0f %.0f %s", e.ID, e.OldPrice, e.Price, e.URL)
 	default:
 		return fmt.Sprintf("REMOVED %d %s", e.ID, e.URL)
@@ -230,7 +333,11 @@ type WatchListCmd struct {
 }
 
 func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
-	file, err := loadWatches()
+	store, err := service.DefaultWatchStore()
+	if err != nil {
+		return err
+	}
+	infos, err := store.List()
 	if err != nil {
 		return err
 	}
@@ -242,24 +349,21 @@ func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) 
 	if err := rejectTabular(t, "olx watch list"); err != nil {
 		return err
 	}
-	names := make([]string, 0, len(file.Watches))
-	for name := range file.Watches {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	if len(t.fields) == 0 && !t.human {
-		list := make([]map[string]any, 0, len(names))
-		for _, name := range names {
-			list = append(list, watchInfo(file.Watches[name]))
-		}
 		if t.format == "jsonl" {
-			return writeJSONLines(t.w, list)
+			return writeJSONLines(t.w, infos)
 		}
-		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "watches": list}, true)
+		return writeJSONDoc(t.w, map[string]any{"schema_version": domain.SchemaVersion, "watches": infos}, true)
 	}
-	for _, name := range names {
-		e := file.Watches[name]
-		fmt.Fprintf(t.w, "%-24s %d listings  last run %s\n    %s\n", e.Name, len(e.Listings), orNever(e.LastRun), e.Search)
+	for _, info := range infos {
+		extra := ""
+		if info.MinDiscount > 0 {
+			extra += fmt.Sprintf("  deal>=%.0f%%", info.MinDiscount)
+		}
+		if info.UnseenCount > 0 {
+			extra += fmt.Sprintf("  %d unseen", info.UnseenCount)
+		}
+		fmt.Fprintf(t.w, "%-24s %d listings  last run %s%s\n    %s\n", info.Name, info.Listings, orNever(info.LastRun), extra, info.Search)
 	}
 	return nil
 }
@@ -270,15 +374,11 @@ type WatchRmCmd struct {
 }
 
 func (c *WatchRmCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
-	file, err := loadWatches()
+	store, err := service.DefaultWatchStore()
 	if err != nil {
 		return err
 	}
-	if _, ok := file.Watches[c.Name]; !ok {
-		return fmt.Errorf("watch %q not found", c.Name)
-	}
-	delete(file.Watches, c.Name)
-	if err := saveWatches(file); err != nil {
+	if err := store.Remove(c.Name); err != nil {
 		return err
 	}
 	if inferFormat(c.OutputFlags) != "txt" {
@@ -299,93 +399,8 @@ func (c *WatchRmCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) er
 	return nil
 }
 
-type watchFile struct {
-	Watches map[string]*watchEntry `json:"watches"`
-}
-
-type watchEntry struct {
-	Name     string                   `json:"name"`
-	Search   string                   `json:"search"`
-	LastRun  string                   `json:"last_run,omitempty"`
-	Listings map[string]watchSnapshot `json:"listings"`
-}
-
-type watchSnapshot struct {
-	ID        int     `json:"id"`
-	Title     string  `json:"title"`
-	Price     float64 `json:"price"`
-	URL       string  `json:"url"`
-	Available bool    `json:"available"`
-}
-
-func watchPath() (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("watch config dir: %w", err)
-	}
-	return filepath.Join(base, "olx-ba", "watches.json"), nil
-}
-
-func loadWatches() (*watchFile, error) {
-	path, err := watchPath()
-	if err != nil {
-		return nil, err
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &watchFile{Watches: map[string]*watchEntry{}}, nil
-		}
-		return nil, fmt.Errorf("reading %s: %w", path, err)
-	}
-	var f watchFile
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
-	}
-	if f.Watches == nil {
-		f.Watches = map[string]*watchEntry{}
-	}
-	for _, e := range f.Watches {
-		if e.Listings == nil {
-			e.Listings = map[string]watchSnapshot{}
-		}
-	}
-	return &f, nil
-}
-
-func saveWatches(f *watchFile) error {
-	path, err := watchPath()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("creating config dir: %w", err)
-	}
-	raw, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".watches-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(name, path); err != nil {
-		return err
-	}
-	return nil
-}
-
 func parseSearchFlags(s string) (*SearchCmd, error) {
-	args, err := splitArgs(s)
+	args, err := service.SplitShellArgs(s)
 	if err != nil {
 		return nil, err
 	}
@@ -398,48 +413,6 @@ func parseSearchFlags(s string) (*SearchCmd, error) {
 		return nil, err
 	}
 	return &cmd, nil
-}
-
-// splitArgs is a small shell-like splitter that honours single/double quotes.
-func splitArgs(s string) ([]string, error) {
-	var (
-		out   []string
-		cur   strings.Builder
-		quote rune
-		esc   bool
-	)
-	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, cur.String())
-			cur.Reset()
-		}
-	}
-	for _, r := range s {
-		switch {
-		case esc:
-			cur.WriteRune(r)
-			esc = false
-		case r == '\\' && quote != '\'':
-			esc = true
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-		case r == ' ' || r == '\t' || r == '\n':
-			flush()
-		default:
-			cur.WriteRune(r)
-		}
-	}
-	if quote != 0 {
-		return nil, fmt.Errorf("unterminated quote")
-	}
-	flush()
-	return out, nil
 }
 
 func orNever(s string) string {

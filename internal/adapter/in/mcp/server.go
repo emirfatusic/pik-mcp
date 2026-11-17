@@ -696,6 +696,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
 		"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
 		"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n" +
+		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking), watch_run (by name or all=true), and watch_remove.\n" +
 		"- Authenticated account inspection: get_me (profile + OLX credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
 	if opts.EnableWrites {
 		instructions += "- Seller write flows (--enable-writes active): create_listing (starts in DRAFT) -> upload_listing_images -> publish_listing; lifecycle actions (finish_listing, hide_listing, unhide_listing, refresh_listing, delete_listing); discounts (set_discount where price is the NEW final price in KM for 3/7/30 days, finish_discount); sponsorship (always run get_sponsor_price first, then sponsor_listing with confirm=true).\n" +
@@ -1035,6 +1036,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		return nil, doc, nil
 	})
 
+	registerWatchTools(server, gateway)
 	registerAccountReadTools(server, gateway)
 	if opts.EnableWrites {
 		registerSellerWriteTools(server, gateway)

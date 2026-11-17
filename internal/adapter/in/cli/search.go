@@ -99,6 +99,9 @@ type SearchCmd struct {
 	IDsOnly  bool `name:"ids-only" help:"Print only matching listing IDs, one per line."`
 	Open     bool `name:"open" help:"Open the first result in the default browser."`
 	CopyLink bool `name:"copy-link" help:"Copy the first result link to the clipboard."`
+
+	skipConfigure bool
+	collectedAds  *[]domain.Ad
 }
 
 func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -108,7 +111,9 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if c.FastCount {
 		c.Count = true
 	}
-	port.Configure(gateway, c.HTTPFlags.options())
+	if !c.skipConfigure {
+		port.Configure(gateway, c.HTTPFlags.options())
+	}
 	res := newResolver(ctx, gateway)
 	plan, err := c.buildPlan(ctx, gateway, res)
 	if err != nil {
@@ -200,6 +205,10 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	rawFetched := len(ads)
 	if len(ads) == 0 {
+		if c.collectedAds != nil {
+			*c.collectedAds = nil
+			return nil
+		}
 		stats.Fetched = 0
 		if c.Count {
 			if c.Stats {
@@ -289,6 +298,10 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	if c.Limit > 0 && len(ads) > c.Limit {
 		ads = ads[:c.Limit]
+	}
+	if c.collectedAds != nil {
+		*c.collectedAds = ads
+		return nil
 	}
 	if c.IDsOnly {
 		if c.Stats {

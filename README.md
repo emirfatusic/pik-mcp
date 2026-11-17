@@ -55,10 +55,11 @@ pik search -c 18 --canton 3 --price-to 9780 --explain
 pik search -c 23 --city Tuzla --has-price --strict-city --exclude-noise --dedupe-cross-seller --sort-by price_per_m2 --fields id,price,area_m2,price_per_m2,title
 pik deals -c 23 --city Tuzla --strict-city --attr kvadrata>=55 --per-unit m2 --min-discount 20
 
-# Saved searches: new, price-changed, and removed listings.
-pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin"
+# Saved searches: new, price-changed, and removed listings (with optional deal benchmarking & alert sinks).
+pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin" --min-discount 15
 pik watch run tuzla-cars --json
-pik watch run tuzla-cars --notify
+pik watch run --all --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
+pik watch run tuzla-cars --exec 'echo "$OLX_EVENT_KIND: $OLX_LISTING_TITLE ($OLX_LISTING_PRICE KM)"'
 pik watch list
 ```
 
@@ -113,7 +114,7 @@ olx
 
 Three tabs, switched with `tab` / `shift+tab` (`?` opens context-sensitive help):
 
-- **Search** — filter form (keyword, price range, category/brand/model, canton/city, condition, listing type, sort) with live picker lists (`/` to filter, `enter` to pick), an interactive category-attribute editor with enum values, boolean equipment and numeric ranges, a scrollable results list, and a scrollable hydrated detail view (`enter` opens, `esc` goes back, `r` retries a failed load). `ctrl+s` searches from anywhere in the form; `o` opens an ad in the browser.
+- **Search** — filter form (keyword, price range, category/brand/model, canton/city, condition, listing type, sort) with live picker lists (`/` to filter, `enter` to pick), an interactive category-attribute editor with enum values, boolean equipment and numeric ranges, a scrollable results list, a scrollable hydrated detail view (`enter` opens, `esc` goes back, `r` retries a failed load), and **Watches** (`ctrl+w` saves the current search form as a named watch; `ctrl+o` / `w` opens the Watch overlay showing unseen matches & price drops, live checks with `r`/`R`, mark seen with `c`, and delete with `d`). `ctrl+s` searches from anywhere in the form; `o` opens an ad in the browser.
 - **Account** — sign in/out (`auth.json` with `0600` permissions; raw passwords are never saved), view live `/me` profile, OLX credit balance, and posting/refresh quotas, and browse your own listings across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden` (`↓` into listings, `1`–`5` or `←`/`→` switch state, `n`/`p` paginate, `enter` opens detail, `o` opens in browser, `b` bump/refresh, `v` hide/unhide, `a` publish inactive, `x` finish/mark sold, `d` delete with confirmation).
 - **MCP** — configure the MCP server (transport, listen address, static token, OAuth, cloudflared tunnel, and `Writes` / `--enable-writes`), persist settings with `ctrl+s`, and start/stop the server from inside the TUI while its logs stream to a console. Settings are saved to `~/.config/olx-ba/tui.json`.
 
@@ -127,9 +128,10 @@ Serve over stdio (default):
 pik mcp
 ```
 
-Read/discovery/account tools (21 tools enabled by default):
+Default tools (25 tools enabled by default):
 - **Search & analytics:** `search_listings`, `get_listing`, `find_deals`, `find_similar`
 - **Discovery & taxonomy:** `list_categories`, `suggest_category`, `find_category`, `get_category`, `list_attributes`, `list_locations`, `list_countries`, `list_cities`, `get_city`, `list_brands`, `list_models`, `list_user_listings`
+- **Saved watches:** `watch_list`, `watch_add`, `watch_run`, `watch_remove`
 - **Account reads (authenticated):** `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price`
 
 Seller write/mutation tools (14 additional tools) are **disabled by default** and require explicit opt-in via `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1`:

@@ -528,10 +528,52 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		req.OnProgress(fmt.Sprintf("benchmarking %d candidates against market prices...", len(candidates)))
 	}
 
-	// Cache category attribute sets for year-scoped vehicle benchmarking.
 	attrSets := map[int]domain.AttributeSet{}
 	if catFilters.HaveSet && singleCat != nil {
 		attrSets[*singleCat] = catFilters.AttrSet
+	}
+	matched := benchmarkPriceCandidates(ctx, gateway, candidates, details, req, availMode, attrSets)
+
+	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
+	needPostVerify := details == nil && (req.StrictCity || req.Details || req.ExcludeForeign || req.VerifyDetails)
+	if needPostVerify && len(matched) > 0 {
+		matched = verifyMatchedDeals(ctx, gateway, matched, buckets, req, baseFilters)
+	}
+
+	deals := make([]domain.DealItem, len(matched))
+	for i, m := range matched {
+		deals[i] = *m.deal
+	}
+	if len(buckets) > 0 {
+		deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
+	} else if req.Limit > 0 && len(deals) > req.Limit {
+		deals = deals[:req.Limit]
+	}
+	if !req.Details {
+		stripDealDetails(deals)
+	}
+	return deals, nil
+}
+
+type dealBenchResult struct {
+	ad   domain.Ad
+	deal *domain.DealItem
+}
+
+func benchmarkPriceCandidates(
+	ctx context.Context,
+	gateway port.OlxGateway,
+	candidates []domain.Ad,
+	details map[int]*domain.ListingDetail,
+	req DealsRequest,
+	availMode domain.AvailabilityMode,
+	attrSets map[int]domain.AttributeSet,
+) []dealBenchResult {
+	if len(candidates) == 0 {
+		return nil
+	}
+	if attrSets == nil {
+		attrSets = map[int]domain.AttributeSet{}
 	}
 	var attrMu sync.Mutex
 	getAttrSet := func(catID int) (domain.AttributeSet, bool) {
@@ -608,6 +650,9 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	sem := make(chan struct{}, conc)
 	var wg sync.WaitGroup
 	for i, ad := range candidates {
+		if ad.Price <= 0 {
+			continue
+		}
 		i, ad := i, ad
 		wg.Add(1)
 		go func() {
@@ -725,31 +770,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	sort.SliceStable(matched, func(i, j int) bool {
 		return matched[i].deal.VsMarketPct > matched[j].deal.VsMarketPct
 	})
-
-	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
-	needPostVerify := details == nil && (req.StrictCity || req.Details || req.ExcludeForeign || req.VerifyDetails)
-	if needPostVerify && len(matched) > 0 {
-		matched = verifyMatchedDeals(ctx, gateway, matched, buckets, req, baseFilters)
-	}
-
-	deals := make([]domain.DealItem, len(matched))
-	for i, m := range matched {
-		deals[i] = *m.deal
-	}
-	if len(buckets) > 0 {
-		deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
-	} else if req.Limit > 0 && len(deals) > req.Limit {
-		deals = deals[:req.Limit]
-	}
-	if !req.Details {
-		stripDealDetails(deals)
-	}
-	return deals, nil
-}
-
-type dealBenchResult struct {
-	ad   domain.Ad
-	deal *domain.DealItem
+	return matched
 }
 
 func stripDealDetails(deals []domain.DealItem) {

@@ -1,0 +1,305 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
+)
+
+type watchListArgs struct {
+	Name string `json:"name,omitempty" jsonschema:"optional watch name to inspect (including its unseen events)"`
+}
+
+type watchListOutput struct {
+	SchemaVersion int                 `json:"schema_version"`
+	Watches       []domain.WatchInfo  `json:"watches"`
+	UnseenEvents  []domain.WatchEvent `json:"unseen_events,omitempty"`
+}
+
+type watchAddArgs struct {
+	Name              string   `json:"name" jsonschema:"unique watch name"`
+	Search            string   `json:"search,omitempty" jsonschema:"optional CLI-style search flags, e.g. '-c 18 --canton 3 --price-to 9780 --fuel benzin'"`
+	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'golf 7'"`
+	CategoryID        int      `json:"category_id,omitempty" jsonschema:"single category ID from list_categories"`
+	CategoryIDs       []int    `json:"category_ids,omitempty" jsonschema:"multiple category IDs from list_categories"`
+	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
+	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
+	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
+	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
+	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
+	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	Attributes        string   `json:"attributes,omitempty" jsonschema:"validated attribute filters, semicolon-separated CODE:VALUE"`
+	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters as separate CODE:VALUE strings"`
+	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
+	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
+	Fuel              string   `json:"fuel,omitempty" jsonschema:"fuel: benzin, dizel, plin, hibrid, elektro"`
+	Transmission      string   `json:"transmission,omitempty" jsonschema:"manual or automatic"`
+	MinYear           int      `json:"min_year,omitempty" jsonschema:"minimum year"`
+	MaxYear           int      `json:"max_year,omitempty" jsonschema:"maximum year"`
+	MinKM             int      `json:"min_km,omitempty" jsonschema:"minimum mileage"`
+	MaxKM             int      `json:"max_km,omitempty" jsonschema:"maximum mileage"`
+	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price"`
+	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
+	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
+	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate vehicles ('stranac')"`
+	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"collapse cross-seller/agency duplicates"`
+	IncludeSold       bool     `json:"include_sold,omitempty" jsonschema:"include sold/reserved listings"`
+	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"max result pages to scan per run (default 10, max 50)"`
+	MinDiscount       float64  `json:"min_discount,omitempty" jsonschema:"optional deal benchmark threshold (%) to flag new/price-dropped listings beating market median"`
+	Force             bool     `json:"force,omitempty" jsonschema:"overwrite an existing watch with the same name"`
+}
+
+type watchRunArgs struct {
+	Name        string   `json:"name,omitempty" jsonschema:"saved watch name to run (omit when all=true)"`
+	All         bool     `json:"all,omitempty" jsonschema:"evaluate all saved watches in one paced pass"`
+	MinDiscount *float64 `json:"min_discount,omitempty" jsonschema:"optional deal benchmark threshold (%) override for this run"`
+}
+
+type watchRemoveArgs struct {
+	Name string `json:"name" jsonschema:"saved watch name to remove"`
+}
+
+type watchRemoveOutput struct {
+	SchemaVersion int    `json:"schema_version"`
+	Removed       string `json:"removed"`
+}
+
+func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
+	catIDs := append([]int{}, a.CategoryIDs...)
+	if a.CategoryID > 0 {
+		found := false
+		for _, id := range catIDs {
+			if id == a.CategoryID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			catIDs = append(catIDs, a.CategoryID)
+		}
+	}
+	var brandIDs, modelIDs, cantonIDs, cityIDs []int
+	if a.BrandID > 0 {
+		brandIDs = []int{a.BrandID}
+	}
+	if a.ModelID > 0 {
+		modelIDs = []int{a.ModelID}
+	}
+	if a.CantonID > 0 {
+		cantonIDs = []int{a.CantonID}
+	}
+	if a.CityID > 0 {
+		cityIDs = []int{a.CityID}
+	}
+	var priceFrom, priceTo, minYear, maxYear, minKM, maxKM *int
+	if a.PriceFrom > 0 {
+		v := a.PriceFrom
+		priceFrom = &v
+	}
+	if a.PriceTo > 0 {
+		v := a.PriceTo
+		priceTo = &v
+	}
+	if a.MinYear > 0 {
+		v := a.MinYear
+		minYear = &v
+	}
+	if a.MaxYear > 0 {
+		v := a.MaxYear
+		maxYear = &v
+	}
+	if a.MinKM > 0 {
+		v := a.MinKM
+		minKM = &v
+	}
+	if a.MaxKM > 0 {
+		v := a.MaxKM
+		maxKM = &v
+	}
+	attrs := append([]string{}, a.Attrs...)
+	if strings.TrimSpace(a.Attributes) != "" {
+		attrs = append(attrs, a.Attributes)
+	}
+	q := domain.WatchQuery{
+		Keyword:           strings.TrimSpace(a.Keyword),
+		CategoryIDs:       catIDs,
+		BrandIDs:          brandIDs,
+		ModelIDs:          modelIDs,
+		PriceFrom:         priceFrom,
+		PriceTo:           priceTo,
+		CantonIDs:         cantonIDs,
+		CityIDs:           cityIDs,
+		AttrSpecs:         attrs,
+		State:             strings.TrimSpace(a.State),
+		ListingType:       strings.TrimSpace(a.ListingType),
+		Fuel:              strings.TrimSpace(a.Fuel),
+		Transmission:      strings.TrimSpace(a.Transmission),
+		MinYear:           minYear,
+		MaxYear:           maxYear,
+		MinKM:             minKM,
+		MaxKM:             maxKM,
+		HasPrice:          a.HasPrice,
+		StrictCity:        a.StrictCity,
+		ExcludeNoise:      a.ExcludeNoise,
+		ExcludeForeign:    a.ExcludeForeign,
+		DedupeCrossSeller: a.DedupeCrossSeller,
+		IncludeSold:       a.IncludeSold,
+		MaxPages:          a.MaxPages,
+	}
+	if !q.HasAny() {
+		return nil
+	}
+	return &q
+}
+
+func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "watch_list",
+		Title:       "List saved watches",
+		Description: "List saved OLX.ba search watches with listing counts, last run timestamps, deal thresholds, and unseen event counts. Pass name to also inspect unseen matches/price drops.",
+		Annotations: &mcpsdk.ToolAnnotations{
+			Title:           "List saved watches",
+			ReadOnlyHint:    true,
+			DestructiveHint: boolPtr(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   boolPtr(false),
+		},
+	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in watchListArgs) (*mcpsdk.CallToolResult, watchListOutput, error) {
+		store, err := service.DefaultWatchStore()
+		if err != nil {
+			return nil, watchListOutput{}, formatToolError(err)
+		}
+		if name := strings.TrimSpace(in.Name); name != "" {
+			entry, err := store.Get(name)
+			if err != nil {
+				return nil, watchListOutput{}, formatToolError(err)
+			}
+			return nil, watchListOutput{
+				SchemaVersion: domain.SchemaVersion,
+				Watches:       []domain.WatchInfo{entry.ToInfo()},
+				UnseenEvents:  entry.UnseenEvents,
+			}, nil
+		}
+		list, err := store.List()
+		if err != nil {
+			return nil, watchListOutput{}, formatToolError(err)
+		}
+		return nil, watchListOutput{
+			SchemaVersion: domain.SchemaVersion,
+			Watches:       list,
+		}, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "watch_add",
+		Title:       "Save a search watch",
+		Description: "Save a named OLX.ba search watch to track new listings, price changes, and removed ads over time. Accepts structured filters (keyword, category_id, price_to, fuel, etc.) or CLI-style search flags, plus optional min_discount (%) to flag below-market deals.",
+		Annotations: &mcpsdk.ToolAnnotations{
+			Title:           "Save a search watch",
+			ReadOnlyHint:    false,
+			DestructiveHint: boolPtr(false),
+			IdempotentHint:  false,
+			OpenWorldHint:   boolPtr(false),
+		},
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in watchAddArgs) (*mcpsdk.CallToolResult, domain.WatchInfo, error) {
+		store, err := service.DefaultWatchStore()
+		if err != nil {
+			return nil, domain.WatchInfo{}, formatToolError(err)
+		}
+		q := in.toWatchQuery()
+		searchStr := strings.TrimSpace(in.Search)
+		if searchStr != "" && q == nil {
+			parsed, err := service.ParseWatchSearchString(ctx, gateway, searchStr)
+			if err != nil {
+				return nil, domain.WatchInfo{}, formatToolError(fmt.Errorf("invalid search: %w", err))
+			}
+			q = &parsed
+		}
+		entry, err := store.Add(service.WatchAddOptions{
+			Name:        in.Name,
+			Search:      searchStr,
+			Query:       q,
+			MinDiscount: in.MinDiscount,
+			Force:       in.Force,
+		})
+		if err != nil {
+			return nil, domain.WatchInfo{}, formatToolError(err)
+		}
+		return nil, entry.ToInfo(), nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "watch_run",
+		Title:       "Run saved watch(es)",
+		Description: "Run one saved watch by name or all saved watches (all=true) against OLX.ba, diff against the previous snapshot, optionally flag deals beating the market median by min_discount %, and persist the updated state.",
+		Annotations: &mcpsdk.ToolAnnotations{
+			Title:           "Run saved watch(es)",
+			ReadOnlyHint:    false,
+			DestructiveHint: boolPtr(false),
+			IdempotentHint:  false,
+			OpenWorldHint:   boolPtr(true),
+		},
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in watchRunArgs) (*mcpsdk.CallToolResult, any, error) {
+		name := strings.TrimSpace(in.Name)
+		if !in.All && name == "" {
+			return nil, nil, fmt.Errorf("name is required (or pass all=true to run all saved watches)")
+		}
+		if in.All && name != "" {
+			return nil, nil, fmt.Errorf("cannot specify both name and all=true")
+		}
+		store, err := service.DefaultWatchStore()
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		opts := service.WatchRunOptions{
+			MinDiscount: in.MinDiscount,
+		}
+		if in.All {
+			res, err := service.RunAllWatches(ctx, gateway, store, opts)
+			if err != nil {
+				return nil, nil, formatToolError(err)
+			}
+			return nil, res, nil
+		}
+		res, err := service.RunWatch(ctx, gateway, store, name, opts)
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, res, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "watch_remove",
+		Title:       "Remove a saved watch",
+		Description: "Permanently remove a saved watch and its snapshot history by name.",
+		Annotations: &mcpsdk.ToolAnnotations{
+			Title:           "Remove a saved watch",
+			ReadOnlyHint:    false,
+			DestructiveHint: boolPtr(true),
+			IdempotentHint:  true,
+			OpenWorldHint:   boolPtr(false),
+		},
+	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in watchRemoveArgs) (*mcpsdk.CallToolResult, watchRemoveOutput, error) {
+		name := strings.TrimSpace(in.Name)
+		if name == "" {
+			return nil, watchRemoveOutput{}, fmt.Errorf("name is required")
+		}
+		store, err := service.DefaultWatchStore()
+		if err != nil {
+			return nil, watchRemoveOutput{}, formatToolError(err)
+		}
+		if err := store.Remove(name); err != nil {
+			return nil, watchRemoveOutput{}, formatToolError(err)
+		}
+		return nil, watchRemoveOutput{
+			SchemaVersion: domain.SchemaVersion,
+			Removed:       name,
+		}, nil
+	})
+}
