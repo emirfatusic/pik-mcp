@@ -5,7 +5,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -81,6 +83,7 @@ type dealsArgs struct {
 	PerBucket         int      `json:"per_bucket,omitempty" jsonschema:"maximum deals per budget bucket (default 3)"`
 	Details           bool     `json:"details,omitempty" jsonschema:"include hydrated detail objects on returned deals"`
 	VerifyDetails     *bool    `json:"verify_details,omitempty" jsonschema:"verify top deal details (city, customs, description traps) after benchmarking (default true)"`
+	ExactModel        bool     `json:"exact_model,omitempty" jsonschema:"hydrate candidates upfront to benchmark by exact OLX model ID instead of title keywords (when available)"`
 }
 
 type similarArgs struct {
@@ -481,6 +484,7 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		DedupeCrossSeller: in.DedupeCrossSeller,
 		Details:           in.Details,
 		VerifyDetails:     verifyDetails,
+		ExactModel:        in.ExactModel,
 		PerUnit:           in.PerUnit,
 	})
 	if err != nil {
@@ -538,146 +542,196 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 	})
 }
 
+func boolPtr(v bool) *bool { return &v }
+
+func readOnlyAnnotations(title string) *mcpsdk.ToolAnnotations {
+	return &mcpsdk.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    true,
+		DestructiveHint: boolPtr(false),
+		IdempotentHint:  true,
+		OpenWorldHint:   boolPtr(true),
+	}
+}
+
+// formatToolError attaches actionable context for common OLX API failures
+// so MCP clients and models know how to recover.
+func formatToolError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, port.ErrBlocked) || errors.Is(err, port.ErrNotFound) {
+		return fmt.Errorf("%w\n\n(OLX returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
+	}
+	if errors.Is(err, port.ErrRateLimited) {
+		return fmt.Errorf("%w\n\n(OLX rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return fmt.Errorf("%w\n\n(OLX did not respond before the request timeout; try again or narrow the query.)", err)
+	}
+	return err
+}
+
 // NewServer builds an MCP server exposing the gateway as tools.
 func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "pik-mcp",
 		Version: "0.1.0",
-	}, nil)
-
-	readOnly := &mcpsdk.ToolAnnotations{ReadOnlyHint: true}
+	}, &mcpsdk.ServerOptions{
+		Instructions: "Read-only tools for searching and analyzing OLX.ba marketplace listings.\n\n" +
+			"Typical flows:\n" +
+			"- Discover IDs: list_categories -> list_brands / list_models / list_attributes, and list_locations -> list_cities.\n" +
+			"- Search: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), then get_listing for full detail.\n" +
+			"- Market analysis: find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings.\n\n" +
+			"Defaults & conventions:\n" +
+			"- All prices are in KM (BAM); SearchDocument and DetailDoc also include amount_eur (1 EUR = 1.95583 KM).\n" +
+			"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
+			"- Real-estate categories treat active listings where OLX sets available=false and status='active' as active.\n" +
+			"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed.",
+	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name: "search_listings",
+		Name:  "search_listings",
+		Title: "Search OLX listings",
 		Description: `Search OLX.ba listings and return the same schema-v1 SearchDocument as 'olx search --json'. ` +
 			`Filter IDs come from list_categories, list_locations, list_cities, list_brands and list_models. ` +
 			`Attribute filters use validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
 			`Set all_pages=true to fetch up to max_pages (default 10, hard cap 50); dedupe defaults on. ` +
 			`Every row carries year, fuel, km, power, price, city and available.`,
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("Search OLX listings"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, domain.SearchDocument, error) {
 		doc, err := runMCPSearch(ctx, gateway, in)
 		if err != nil {
-			return nil, domain.SearchDocument{}, err
+			return nil, domain.SearchDocument{}, formatToolError(err)
 		}
 		return nil, doc, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing",
+		Title:       "Get listing detail",
 		Description: "Return the full detail of one listing: all attributes with tri-state equipment values, description, price history, seller, images and city. Same schema as 'olx show --json'.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("Get listing detail"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, domain.DetailDoc, error) {
 		if in.ID <= 0 {
 			return nil, domain.DetailDoc{}, fmt.Errorf("id must be a positive listing ID")
 		}
 		d, err := gateway.Listing(ctx, in.ID)
 		if err != nil {
-			return nil, domain.DetailDoc{}, err
+			return nil, domain.DetailDoc{}, formatToolError(err)
 		}
 		return nil, *domain.NewDetailDoc(d), nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_attributes",
+		Title:       "List category attributes",
 		Description: "List the validated filter attributes of a category: code, human name, type, allowed values or range. Use code:value with search_listings.attributes.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("List category attributes"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in categoryArgs) (*mcpsdk.CallToolResult, []domain.AttributeDescriptor, error) {
 		if in.CategoryID <= 0 {
 			return nil, nil, fmt.Errorf("category_id must be a positive category ID from list_categories")
 		}
 		attrs, err := gateway.CategoryAttributes(ctx, in.CategoryID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, formatToolError(err)
 		}
 		return nil, domain.AttributeSetFor(in.CategoryID, attrs).Descriptors, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_categories",
+		Title:       "List OLX categories",
 		Description: "List the OLX.ba category tree with IDs, for use as category_id in search_listings.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("List OLX categories"),
 		// Out is `any` for the recursive types (Category, Model): schema
 		// inference panics on cycles, so the output schema is omitted instead.
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, any, error) {
 		cats, err := gateway.Categories(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, formatToolError(err)
 		}
 		return nil, cats, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_locations",
+		Title:       "List countries and cantons",
 		Description: "List countries and their cantons with IDs, for use as canton_id in search_listings.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("List countries and cantons"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, []domain.Country, error) {
 		countries, err := gateway.Locations(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, formatToolError(err)
 		}
 		return nil, countries, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_cities",
+		Title:       "List canton cities",
 		Description: "List the cities of a canton with IDs, for use as city_id in search_listings.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("List canton cities"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in cantonArgs) (*mcpsdk.CallToolResult, []domain.City, error) {
 		cities, err := gateway.Cities(ctx, in.CantonID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, formatToolError(err)
 		}
 		return nil, cities, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name: "list_brands",
+		Name:  "list_brands",
+		Title: "List category brands",
 		Description: "List the brands of a category with IDs, for use as brand_id in search_listings. " +
 			"Meta tells whether brand/model selection is required for the category.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("List category brands"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in categoryArgs) (*mcpsdk.CallToolResult, brandsOutput, error) {
 		brands, meta, err := gateway.Brands(ctx, in.CategoryID)
 		if err != nil {
-			return nil, brandsOutput{}, err
+			return nil, brandsOutput{}, formatToolError(err)
 		}
 		return nil, brandsOutput{Brands: brands, Meta: meta}, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_models",
+		Title:       "List brand models",
 		Description: "List the models of a brand within a category with IDs, for use as model_id in search_listings.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("List brand models"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in modelArgs) (*mcpsdk.CallToolResult, any, error) {
 		models, err := gateway.Models(ctx, in.CategoryID, in.BrandID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, formatToolError(err)
 		}
 		return nil, models, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
-		Name: "find_deals",
+		Name:  "find_deals",
+		Title: "Find below-market deals",
 		Description: "Find listings priced significantly below the OLX market median. " +
 			"For real-estate categories (auto or per_unit='m2'), benchmarks KM/m2 grouped by category and condition (stanje).",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("Find below-market deals"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in dealsArgs) (*mcpsdk.CallToolResult, domain.DealsDocument, error) {
 		doc, err := runMCPDeals(ctx, gateway, in)
 		if err != nil {
-			return nil, domain.DealsDocument{}, err
+			return nil, domain.DealsDocument{}, formatToolError(err)
 		}
 		return nil, doc, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "find_similar",
+		Title:       "Find similar listings",
 		Description: "Find comparable listings matching a reference listing ID/URL or query description, with similarity scores and price stats.",
-		Annotations: readOnly,
+		Annotations: readOnlyAnnotations("Find similar listings"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in similarArgs) (*mcpsdk.CallToolResult, service.SimilarDocument, error) {
 		doc, err := runMCPSimilar(ctx, gateway, in)
 		if err != nil {
-			return nil, service.SimilarDocument{}, err
+			return nil, service.SimilarDocument{}, formatToolError(err)
 		}
 		return nil, doc, nil
 	})

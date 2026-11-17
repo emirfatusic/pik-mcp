@@ -2,10 +2,34 @@ package port
 
 import (
 	"context"
+	"errors"
 	"io"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+)
+
+// DefaultOLXBaseURL is the production OLX.ba JSON API base URL.
+const DefaultOLXBaseURL = "https://api.olx.ba"
+
+// Sentinel errors returned by OlxGateway implementations.
+var (
+	// ErrRateLimited is returned when the OLX API returns 429 (Too Many Requests).
+	ErrRateLimited = errors.New("rate limited by OLX API")
+
+	// ErrBlocked is returned when the OLX API returns 403 (Forbidden/Banned).
+	ErrBlocked = errors.New("blocked by OLX API")
+
+	// ErrNotFound is returned when the OLX API returns 404.
+	ErrNotFound = errors.New("resource not found on OLX API")
+
+	// ErrServerError is returned when the OLX API returns 5xx.
+	ErrServerError = errors.New("OLX API server error")
+
+	// ErrCacheMiss is returned in --offline mode when the URL is not cached.
+	ErrCacheMiss = errors.New("no cached response")
 )
 
 // OlxGateway is an outbound (driven) port: how the core queries OLX.ba.
@@ -28,9 +52,10 @@ type OlxGateway interface {
 	Models(ctx context.Context, categoryID, brandID int) ([]domain.Model, error)
 }
 
-// HTTPOptions configure pacing, retries and the response cache of an adapter
-// that supports them.
+// HTTPOptions configure base URL, pacing, retries and the response cache of an
+// adapter that supports them.
 type HTTPOptions struct {
+	BaseURL     string
 	Timeout     time.Duration
 	RPS         float64
 	Concurrency int
@@ -43,11 +68,20 @@ type HTTPOptions struct {
 	MaxRetries  int
 }
 
+// DefaultBaseURL returns OLX_BASE_URL when set, otherwise DefaultOLXBaseURL.
+func DefaultBaseURL() string {
+	if v := strings.TrimSpace(os.Getenv("OLX_BASE_URL")); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return DefaultOLXBaseURL
+}
+
 // DefaultHTTPOptions returns the polite defaults from the feature request:
 // about two requests per second, two in flight, a 15 minute cache and five
 // retries with backoff.
 func DefaultHTTPOptions() HTTPOptions {
 	return HTTPOptions{
+		BaseURL:     DefaultBaseURL(),
 		Timeout:     20 * time.Second,
 		RPS:         2,
 		Concurrency: 2,

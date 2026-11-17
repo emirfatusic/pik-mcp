@@ -1,21 +1,22 @@
 package olx
 
-import "errors"
+import "github.com/mustafaGlobal/pik-mcp/internal/core/port"
 
-// Sentinel errors for OLX API responses.
+// Sentinel errors for OLX API responses, aliased from port so inbound adapters
+// can inspect them without coupling to this package.
 var (
 	// ErrRateLimited is returned when the OLX API returns 429 (Too Many Requests).
-	ErrRateLimited = errors.New("rate limited by OLX API")
+	ErrRateLimited = port.ErrRateLimited
 
 	// ErrBlocked is returned when the OLX API returns 403 (Forbidden/Banned).
-	ErrBlocked = errors.New("blocked by OLX API")
+	ErrBlocked = port.ErrBlocked
 
 	// ErrNotFound is returned when the OLX API returns 404.
-	ErrNotFound = errors.New("resource not found on OLX API")
+	ErrNotFound = port.ErrNotFound
 
 	// ErrServerError is returned when the OLX API returns 5xx.
-	ErrServerError = errors.New("OLX API server error")
+	ErrServerError = port.ErrServerError
 
 	// ErrCacheMiss is returned in --offline mode when the URL is not cached.
-	ErrCacheMiss = errors.New("no cached response")
+	ErrCacheMiss = port.ErrCacheMiss
 )

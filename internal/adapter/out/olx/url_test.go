@@ -146,3 +146,19 @@ func TestBuildSearchURL(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildSearchURLWithBase(t *testing.T) {
+	got := buildSearchURLWithBase("http://127.0.0.1:8080/", domain.SearchQuery{Keyword: "golf"})
+	if !strings.HasPrefix(got, "http://127.0.0.1:8080/search?") {
+		t.Fatalf("unexpected URL prefix: %q", got)
+	}
+	if !strings.Contains(got, "q=golf") {
+		t.Fatalf("expected keyword query param in %q", got)
+	}
+
+	t.Setenv("OLX_BASE_URL", "https://staging.example.test/")
+	envGot := buildSearchURL(domain.SearchQuery{Keyword: "audi"})
+	if !strings.HasPrefix(envGot, "https://staging.example.test/search?") {
+		t.Fatalf("expected OLX_BASE_URL prefix, got %q", envGot)
+	}
+}

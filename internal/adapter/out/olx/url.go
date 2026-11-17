@@ -7,9 +7,16 @@ import (
 	"strings"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// buildSearchURL maps a domain search query to the OLX.ba search API URL.
+// buildSearchURL maps a domain search query to the default OLX.ba search API URL.
+func buildSearchURL(q domain.SearchQuery) string {
+	return buildSearchURLWithBase(port.DefaultBaseURL(), q)
+}
+
+// buildSearchURLWithBase maps a domain search query to the OLX.ba search API URL
+// rooted at base.
 //
 // Verified against the live API (2026-08): `order_by`/`order_direction` are
 // ignored, so sorting uses sort_by/sort_order; `brand_id`/`model_id`/
@@ -19,7 +26,11 @@ import (
 //
 // Attribute filters use the site's own encoding: the hex form of
 // "id(value):id(value)", e.g. 7(Benzin):2(2008-2013).
-func buildSearchURL(q domain.SearchQuery) string {
+func buildSearchURLWithBase(base string, q domain.SearchQuery) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		base = port.DefaultOLXBaseURL
+	}
 	perPage := q.PerPage
 	if perPage <= 0 {
 		perPage = domain.DefaultPerPage
@@ -83,7 +94,7 @@ func buildSearchURL(q domain.SearchQuery) string {
 		v.Set("page", strconv.Itoa(q.Page))
 	}
 
-	return baseURL + "/search?" + v.Encode()
+	return base + "/search?" + v.Encode()
 }
 
 func appendIDs(ids []int, single *int) []int {
