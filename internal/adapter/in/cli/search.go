@@ -259,6 +259,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 
 	var dedupe domain.DedupeResult
 	if c.Dedupe || c.DedupeCrossSeller {
+		beforeDedupe := len(ads)
 		dedupe = domain.DedupeWithOptions(ads, c.ShowDuplicates, domain.DedupeOptions{
 			CrossSeller: c.DedupeCrossSeller,
 		})
@@ -267,6 +268,9 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 			plan.reports = append(plan.reports, domain.FilterReport{
 				Name: "dedupe", Value: fmt.Sprintf("%d groups", dedupe.Groups), Source: domain.FilterClient, Applied: true,
 			})
+		}
+		if removed := beforeDedupe - len(ads); removed > 0 && !c.Quiet {
+			fmt.Fprintf(os.Stderr, "deduped %d -> %d ads (%d duplicates removed)\n", beforeDedupe, len(ads), removed)
 		}
 	}
 

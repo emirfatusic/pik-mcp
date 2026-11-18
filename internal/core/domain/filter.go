@@ -632,6 +632,16 @@ var vehicleDetailNoiseTerms = []string{
 	"stranac", "strane tablice", "neocarinjen", "nije ocarinjen", "bez papira",
 }
 
+// generalDetailNoiseTerms catches broken/parts-only descriptions on hydrated
+// non-vehicle listings (e.g. electronics/laptops) while avoiding terms that
+// collide with common seller boilerplate (e.g. "ne radimo zamjene").
+var generalDetailNoiseTerms = []string{
+	"za dijelove", "u dijelovima", "u dijelove", "za djelove", "u djelovima", "u djelove",
+	"samo za dijelove", "neispravn", "pokvaren",
+	"ne pali", "ne moze da se upali", "nisam uspio da ga upalim", "ne mogu da ga upalim",
+	"pukao ekran", "slomljen ekran", "napukao ekran", "razbijen ekran",
+}
+
 // IsNoiseTitle reports whether a listing title matches common replica, broken,
 // foreign-plate, or parts-only noise terms (ignoring negated phrases like "nije udaren").
 func IsNoiseTitle(title string) bool {
@@ -679,7 +689,13 @@ func hasDetailNoise(catID int, d *ListingDetail) bool {
 	if catID == 0 {
 		catID = d.CategoryID
 	}
+	normDesc := NormaliseText(d.DescriptionText())
 	if catID != 18 && catID != 20 && catID != 1040 {
+		for _, term := range generalDetailNoiseTerms {
+			if containsUnnegated(normDesc, NormaliseText(term)) {
+				return true
+			}
+		}
 		return false
 	}
 	attrs := d.TriStateAttributes()
@@ -689,7 +705,6 @@ func hasDetailNoise(catID int, d *ListingDetail) bool {
 	if b, ok := attrs["strane-tablice"].(bool); ok && b {
 		return true
 	}
-	normDesc := NormaliseText(d.DescriptionText())
 	for _, term := range vehicleDetailNoiseTerms {
 		if containsUnnegated(normDesc, NormaliseText(term)) {
 			return true

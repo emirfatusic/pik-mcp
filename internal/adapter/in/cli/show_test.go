@@ -139,3 +139,60 @@ func TestShowCmdCompactAndPhotoCount(t *testing.T) {
 		t.Errorf("expected valid empty JSON array [] when 0 listings succeed, got %q", emptyOut.String())
 	}
 }
+
+func TestShowCmdNormalizesBoolStringsAndEnvelopeResume(t *testing.T) {
+	gw := &fakeGateway{
+		attrs: []domain.CategoryAttribute{
+			{ID: 274, Name: "bluetooth", DisplayName: "Bluetooth", InputType: "checkbox", Type: "bool"},
+			{ID: 5201, Name: "broj-usb-portova", DisplayName: "Broj USB portova", InputType: "select", Options: []string{"1", "2"}},
+		},
+		listing: map[int]domain.ListingDetail{
+			1: {
+				ID: 1, CategoryID: 39, Title: "One", Price: 500, Available: true,
+				Attributes: []domain.Attribute{
+					{ID: 274, Code: "bluetooth", Type: "string", Value: "1"},
+					{ID: 5201, Code: "broj-usb-portova", Type: "string", Value: "1"},
+				},
+			},
+			2: {ID: 2, CategoryID: 39, Title: "Two", Price: 600, Available: true},
+		},
+	}
+
+	outPath := filepath.Join(t.TempDir(), "env.json")
+	if err := (&ShowCmd{
+		IDs:         []string{"1"},
+		Envelope:    true,
+		OutputFlags: OutputFlags{JSON: true, Out: outPath},
+	}).Run(context.Background(), gw, &bytes.Buffer{}); err != nil {
+		t.Fatalf("first envelope Run: %v", err)
+	}
+	if err := (&ShowCmd{
+		IDs:         []string{"1", "2"},
+		Envelope:    true,
+		Resume:      true,
+		OutputFlags: OutputFlags{JSON: true, Out: outPath},
+	}).Run(context.Background(), gw, &bytes.Buffer{}); err != nil {
+		t.Fatalf("resume envelope Run: %v", err)
+	}
+
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal envelope: %v\n%s", err, raw)
+	}
+	items, ok := env["items"].([]any)
+	if !ok || len(items) != 2 {
+		t.Fatalf("expected 2 resumed envelope items, got %#v", env["items"])
+	}
+	first := items[0].(map[string]any)
+	attrs := first["attributes"].(map[string]any)
+	if attrs["bluetooth"] != true {
+		t.Errorf("expected normalized bluetooth=true, got %#v", attrs["bluetooth"])
+	}
+	if attrs["broj-usb-portova"] != "1" {
+		t.Errorf("expected enum broj-usb-portova=\"1\", got %#v", attrs["broj-usb-portova"])
+	}
+}

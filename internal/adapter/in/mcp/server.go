@@ -800,6 +800,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
+		service.NormalizeListingAttributeTypes(ctx, gateway, &d)
 		shaped, err := domain.CompactDetailDoc(domain.NewDetailDoc(d), domain.SplitFieldsSlice(in.Fields), in.Full)
 		if err != nil {
 			return nil, nil, formatToolError(err)

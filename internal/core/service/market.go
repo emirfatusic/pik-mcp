@@ -217,7 +217,46 @@ func HydrateDetails(
 		}()
 	}
 	wg.Wait()
+	if len(out) > 0 {
+		batch := make([]*domain.ListingDetail, 0, len(out))
+		for _, d := range out {
+			batch = append(batch, d)
+		}
+		NormalizeListingAttributeTypes(ctx, gateway, batch...)
+	}
 	return out
+}
+
+// NormalizeListingAttributeTypes enriches hydrated listing details with their
+// category's attribute descriptors so boolean ("1"/"0") and numeric attributes
+// normalize consistently. Category lookups are best-effort and deduplicated per
+// category ID.
+func NormalizeListingAttributeTypes(ctx context.Context, gateway port.OlxGateway, details ...*domain.ListingDetail) {
+	NormalizeListingAttributeTypesWithCache(ctx, gateway, make(map[int]domain.AttributeSet), details...)
+}
+
+// NormalizeListingAttributeTypesWithCache works like NormalizeListingAttributeTypes
+// while reusing a caller-supplied category-attribute cache across streaming calls.
+func NormalizeListingAttributeTypesWithCache(ctx context.Context, gateway port.OlxGateway, cache map[int]domain.AttributeSet, details ...*domain.ListingDetail) {
+	if gateway == nil || len(details) == 0 {
+		return
+	}
+	if cache == nil {
+		cache = make(map[int]domain.AttributeSet)
+	}
+	for _, d := range details {
+		if d == nil || d.CategoryID <= 0 || len(d.Attributes) == 0 {
+			continue
+		}
+		set, ok := cache[d.CategoryID]
+		if !ok {
+			if raw, err := gateway.CategoryAttributes(ctx, d.CategoryID); err == nil && len(raw) > 0 {
+				set = domain.AttributeSetFor(d.CategoryID, raw)
+			}
+			cache[d.CategoryID] = set
+		}
+		d.ApplyAttributeSet(set)
+	}
 }
 
 // DealsRequest configures below-market deal discovery across CLI and MCP.

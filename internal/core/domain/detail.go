@@ -115,6 +115,39 @@ func (d ListingDetail) MainCity() *City {
 	return &d.Cities[0]
 }
 
+// ApplyAttributeSet enriches attribute types using the category's descriptor set.
+// OLX listing detail responses often report "type": "string" even for checkbox
+// booleans (emitted as "1"/"0" or "true"/"false") and numeric fields; applying
+// the category descriptor set lets TriStateAttributes normalize them uniformly.
+func (d *ListingDetail) ApplyAttributeSet(set AttributeSet) {
+	if d == nil || len(d.Attributes) == 0 || len(set.Descriptors) == 0 {
+		return
+	}
+	for i := range d.Attributes {
+		a := &d.Attributes[i]
+		var desc AttributeDescriptor
+		var ok bool
+		if a.Code != "" {
+			desc, ok = set.Find(a.Code)
+		}
+		if !ok && a.ID > 0 {
+			desc, ok = set.Find(strconv.Itoa(a.ID))
+		}
+		if !ok && a.Name != "" {
+			desc, ok = set.Find(a.Name)
+		}
+		if !ok {
+			continue
+		}
+		switch {
+		case desc.Type == "bool" || desc.InputType == "checkbox":
+			a.Type = "bool"
+		case desc.Type == "number":
+			a.Type = "number"
+		}
+	}
+}
+
 // TriStateAttributes maps attr_code to true/false/null for booleans and to
 // numbers/strings for everything else.
 //
@@ -134,6 +167,7 @@ func (d ListingDetail) TriStateAttributes() map[string]any {
 }
 
 func triStateValue(a Attribute) any {
+	isBool := a.Type == "bool" || a.Type == "checkbox"
 	switch v := a.Value.(type) {
 	case bool:
 		if v {
@@ -146,10 +180,16 @@ func triStateValue(a Attribute) any {
 		switch ls {
 		case "true":
 			return true
-		case "false":
+		case "false", "":
 			return nil
-		case "":
-			return nil
+		case "1", "da":
+			if isBool {
+				return true
+			}
+		case "0", "ne":
+			if isBool {
+				return nil
+			}
 		}
 		if a.Type == "number" {
 			if f, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", "."), 64); err == nil {
@@ -158,7 +198,25 @@ func triStateValue(a Attribute) any {
 		}
 		return s
 	case float64:
+		if isBool {
+			if v == 1 {
+				return true
+			}
+			if v == 0 {
+				return nil
+			}
+		}
 		return v
+	case int:
+		if isBool {
+			if v == 1 {
+				return true
+			}
+			if v == 0 {
+				return nil
+			}
+		}
+		return float64(v)
 	case nil:
 		return nil
 	default:

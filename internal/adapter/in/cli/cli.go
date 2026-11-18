@@ -27,7 +27,7 @@ type CLI struct {
 	Profile string `name:"profile" env:"OLX_PROFILE" help:"Authentication profile name (default uses auth.json; named profiles use profiles/<name>.json)."`
 
 	Search     SearchCmd     `cmd:"" help:"Search listings."`
-	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings."`
+	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings (use --envelope for uniform JSON)."`
 	Similar    SimilarCmd    `cmd:"" help:"Find and rank listings similar to a listing ID or URL."`
 	Deals      DealsCmd      `cmd:"" help:"Find listings priced below the OLX market median."`
 	Attributes AttributesCmd `cmd:"" help:"List validated filter attributes of a category."`

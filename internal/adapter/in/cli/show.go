@@ -16,6 +16,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // ShowCmd prints the full detail of one or more listings. Aliases: listing, get.
@@ -119,7 +120,6 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Write
 			d, err := gateway.Listing(ctx, id)
 			r := result{idx: i, err: err}
 			if err == nil {
-				r.doc = domain.NewDetailDoc(d)
 				r.raw = d
 			}
 			n := done.Add(1)
@@ -134,15 +134,19 @@ func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Write
 		close(results)
 	}()
 
+	attrCache := make(map[int]domain.AttributeSet)
 	ordered := make([]result, len(ids))
 	var failures int
 	for r := range results {
-		ordered[r.idx] = r
 		if r.err != nil {
+			ordered[r.idx] = r
 			failures++
 			fmt.Fprintf(os.Stderr, "\nwarning: listing %d: %v\n", ids[r.idx], r.err)
 			continue
 		}
+		service.NormalizeListingAttributeTypesWithCache(ctx, gateway, attrCache, &r.raw)
+		r.doc = domain.NewDetailDoc(r.raw)
+		ordered[r.idx] = r
 		if stream {
 			doc := r.doc
 			if near != nil {
@@ -246,6 +250,13 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 					return err
 				}
 				arr = append(arr, m)
+			}
+			if c.Resume && len(existing) > 0 {
+				merged, err := mergeEnvelopeJSON(existing, arr)
+				if err != nil {
+					return err
+				}
+				arr = merged
 			}
 			return target.writeJSON(map[string]any{
 				"schema_version": domain.SchemaVersion,
@@ -405,6 +416,29 @@ func mergeDetailJSON(existing []byte, docs []*domain.DetailDoc, fields []string)
 		add = append(add, m)
 	}
 	switch v := prev.(type) {
+	case []any:
+		return append(v, add...), nil
+	case map[string]any:
+		if items, ok := v["items"].([]any); ok {
+			return append(items, add...), nil
+		}
+		return append([]any{v}, add...), nil
+	default:
+		return append([]any{v}, add...), nil
+	}
+}
+
+func mergeEnvelopeJSON(existing []byte, add []any) ([]any, error) {
+	var prev any
+	if err := json.Unmarshal(existing, &prev); err != nil {
+		return nil, fmt.Errorf("resume: existing output is not valid JSON: %w", err)
+	}
+	switch v := prev.(type) {
+	case map[string]any:
+		if items, ok := v["items"].([]any); ok {
+			return append(items, add...), nil
+		}
+		return append([]any{v}, add...), nil
 	case []any:
 		return append(v, add...), nil
 	default:

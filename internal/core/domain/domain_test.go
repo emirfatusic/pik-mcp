@@ -772,3 +772,52 @@ func TestExactNumberAttrFuelHPAndModelHydration(t *testing.T) {
 		t.Fatalf("expected fallback PowerKW 110 from konjskih-snaga 150, got %v", item.PowerKW)
 	}
 }
+
+func TestTriStateAttributesBoolNumericAndApplyAttributeSet(t *testing.T) {
+	set := AttributeSetFor(39, []CategoryAttribute{
+		{ID: 274, Name: "bluetooth", DisplayName: "Bluetooth", InputType: "checkbox", Type: "bool"},
+		{ID: 2465, Name: "ssd", DisplayName: "SSD", InputType: "checkbox", Type: "bool"},
+		{ID: 5201, Name: "broj-usb-portova", DisplayName: "Broj USB portova", InputType: "select", Options: []string{"1", "2", "3"}},
+		{ID: 4784, Name: "ssd-kapacitet-gb", DisplayName: "SSD kapacitet (GB)", InputType: "text-range", Type: "number"},
+	})
+	d := ListingDetail{
+		CategoryID: 39,
+		Attributes: []Attribute{
+			{ID: 274, Code: "bluetooth", Type: "string", Value: "1"},
+			{ID: 2465, Code: "ssd", Type: "string", Value: "0"},
+			{ID: 5201, Code: "broj-usb-portova", Type: "string", Value: "1"},
+			{ID: 4784, Code: "ssd-kapacitet-gb", Type: "string", Value: "512"},
+		},
+	}
+	d.ApplyAttributeSet(set)
+	got := d.TriStateAttributes()
+	if got["bluetooth"] != true {
+		t.Errorf("bluetooth = %#v, want true", got["bluetooth"])
+	}
+	if got["ssd"] != nil {
+		t.Errorf("ssd = %#v, want nil", got["ssd"])
+	}
+	if got["broj-usb-portova"] != "1" {
+		t.Errorf("broj-usb-portova = %#v, want \"1\"", got["broj-usb-portova"])
+	}
+	if got["ssd-kapacitet-gb"] != float64(512) {
+		t.Errorf("ssd-kapacitet-gb = %#v, want 512", got["ssd-kapacitet-gb"])
+	}
+}
+
+func TestExcludeNoiseDetailGeneralCategory(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, CategoryID: 39, Title: "Lenovo Legion 5 PRO", Price: 500, Available: true, Status: "active"},
+		{ID: 2, CategoryID: 39, Title: "Dell Latitude 5430", Price: 750, Available: true, Status: "active"},
+		{ID: 3, CategoryID: 39, Title: "HP EliteBook 845 G8", Price: 620, Available: true, Status: "active"},
+	}
+	details := map[int]*ListingDetail{
+		1: {ID: 1, CategoryID: 39, Available: true, Additional: Additional{Description: "Nisam uspio da ga upalim nakon gasenja."}},
+		2: {ID: 2, CategoryID: 39, Available: true, Additional: Additional{Description: "Potpuno ispravan. Ne radimo zamjene ni otkup."}},
+		3: {ID: 3, CategoryID: 39, Available: true, Additional: Additional{Description: "Pukao ekran u uglu, prodaje se za dijelove."}},
+	}
+	fres := ApplyFilters(ads, details, ListingFilters{ExcludeNoise: true})
+	if len(fres.Ads) != 1 || fres.Ads[0].ID != 2 {
+		t.Fatalf("expected only ID 2 (clean listing with 'Ne radimo zamjene'), got %+v", fres.Ads)
+	}
+}
