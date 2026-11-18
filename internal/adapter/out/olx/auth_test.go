@@ -16,6 +16,7 @@ import (
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"unicode/utf8"
 )
 
 func newTestClient(baseURL string) *Client {
@@ -544,5 +545,25 @@ func TestAuthProfilesIsolationAndListing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cfgDir, "auth.json")); err != nil {
 		t.Fatalf("expected auth.json preserved after shop logout, err=%v", err)
+	}
+}
+
+func TestExtractErrorSnippetTruncatesOnRuneBoundary(t *testing.T) {
+	// 511 ASCII bytes followed by a 2-byte rune straddles the 512-byte limit.
+	msg := strings.Repeat("a", 511) + "čćž"
+	body, err := json.Marshal(map[string]string{"message": msg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []string{extractErrorSnippet(body), extractErrorSnippet([]byte(msg))} {
+		if !utf8.ValidString(got) {
+			t.Fatalf("snippet is not valid UTF-8: %q", got[len(got)-8:])
+		}
+		if want := strings.Repeat("a", 511) + "…"; got != want {
+			t.Fatalf("snippet = %q…, want 511 a's and an ellipsis", got[:16])
+		}
+	}
+	if got := truncateUTF8("čevapi", 64); got != "čevapi" {
+		t.Fatalf("short string changed: %q", got)
 	}
 }

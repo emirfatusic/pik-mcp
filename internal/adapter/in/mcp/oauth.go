@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,11 @@ const (
 	oauthAccessTokenExp  = 24 * time.Hour
 	oauthRefreshTokenExp = 30 * 24 * time.Hour
 	oauthCodeExp         = 10 * time.Minute
+
+	// maxRegisteredClients caps dynamic client registrations so an
+	// unauthenticated caller cannot grow clients.json without bound.
+	maxRegisteredClients = 256
+	maxRedirectURIs      = 16
 )
 
 // oauthServer is an embedded OAuth 2.0 authorization server (authorization
@@ -75,6 +81,13 @@ func newOAuthServerWithOptions(issuer, gateToken, dataDir string, enableWrites b
 		return nil, fmt.Errorf("client store: %w", err)
 	}
 	mgr.MapClientStorage(clients)
+	// The library's default validator only checks that the redirect host ends
+	// with the host of the client's first registered URI (so "evilexample.com"
+	// passes for "example.com" and any path is accepted). Redirect URIs are
+	// instead matched exactly against the registered list in authorize(); the
+	// token endpoint is protected because each code is bound to the redirect
+	// URI it was issued for.
+	mgr.SetValidateURIHandler(func(string, string) error { return nil })
 
 	srv := oauthserver.NewServer(oauthserver.NewConfig(), mgr)
 	// Public clients authenticate either with HTTP Basic (empty secret) or by
@@ -144,6 +157,10 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 
 	mux.HandleFunc("/.well-known/oauth-authorization-server", o.handleDiscovery)
 	mux.HandleFunc("/oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
+		if err := o.checkRedirectURI(r); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err := o.srv.HandleAuthorizeRequest(w, r); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		}
@@ -155,6 +172,32 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 	})
 	mux.HandleFunc("/oauth/register", o.handleRegister)
 	return mux
+}
+
+// checkRedirectURI rejects authorize requests whose redirect_uri is not one of
+// the client's registered redirect URIs (exact string match, RFC 6749 §3.1.2.3).
+// An empty redirect_uri is left to the library, which falls back to the
+// client's first registered URI.
+func (o *oauthServer) checkRedirectURI(r *http.Request) error {
+	redirect := r.FormValue("redirect_uri")
+	if redirect == "" {
+		return nil
+	}
+	ci, err := o.clients.GetByID(r.Context(), r.FormValue("client_id"))
+	if err != nil || ci == nil {
+		// Unknown clients are rejected by the authorization server itself.
+		return nil
+	}
+	rc, ok := ci.(*registeredClient)
+	if !ok {
+		return oauth2errors.ErrInvalidRedirectURI
+	}
+	for _, registered := range rc.RedirectURIs {
+		if redirect == registered {
+			return nil
+		}
+	}
+	return oauth2errors.ErrInvalidRedirectURI
 }
 
 // verifier validates an OAuth bearer token against the authorization server.
@@ -367,7 +410,21 @@ func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "redirect_uris is required", http.StatusBadRequest)
 		return
 	}
+	if len(dcr.RedirectURIs) > maxRedirectURIs {
+		http.Error(w, fmt.Sprintf("at most %d redirect_uris are allowed", maxRedirectURIs), http.StatusBadRequest)
+		return
+	}
+	for _, raw := range dcr.RedirectURIs {
+		if err := validateRedirectURI(raw); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	client, err := o.clients.Create(dcr.ClientName, dcr.RedirectURIs)
+	if errors.Is(err, errTooManyClients) {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -383,6 +440,21 @@ func (o *oauthServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_method": "none",
 	})
 }
+
+// validateRedirectURI enforces RFC 6749 §3.1.2: an absolute URI without a
+// fragment.
+func validateRedirectURI(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || (u.Host == "" && u.Opaque == "" && u.Path == "") {
+		return fmt.Errorf("invalid redirect_uri %q: must be an absolute URI", raw)
+	}
+	if u.Fragment != "" || strings.Contains(raw, "#") {
+		return fmt.Errorf("invalid redirect_uri %q: must not contain a fragment", raw)
+	}
+	return nil
+}
+
+var errTooManyClients = errors.New("too many registered OAuth clients")
 
 func constEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
@@ -441,6 +513,9 @@ func (s *fileClientStore) Create(name string, redirectURIs []string) (*registere
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.byID) >= maxRegisteredClients {
+		return nil, errTooManyClients
+	}
 	s.byID[c.ID] = c
 	if err := s.saveLocked(); err != nil {
 		delete(s.byID, c.ID)

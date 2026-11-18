@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 type watchMockGateway struct {
@@ -290,4 +291,74 @@ func TestDispatchWatchAlertsWebhooksExecAndDesktop(t *testing.T) {
 	if err := json.Unmarshal([]byte(reqs[4].body), &tgPayload); err != nil || tgPayload["chat_id"] != "777" || tgPayload["text"] == "" {
 		t.Errorf("telegram payload = %s, err=%v", reqs[4].body, err)
 	}
+}
+
+func TestRunWatchDoesNotResurrectOrClobberConcurrentChanges(t *testing.T) {
+	ads := []domain.Ad{{ID: 1, Title: "Golf", Price: 1000}}
+
+	t.Run("removed during run", func(t *testing.T) {
+		store := NewWatchStore(filepath.Join(t.TempDir(), "watches.json"))
+		if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "golf"}); err != nil {
+			t.Fatal(err)
+		}
+		runner := func(context.Context, port.OlxGateway, *domain.WatchEntry) ([]domain.Ad, error) {
+			if err := store.Remove("golf"); err != nil {
+				t.Fatalf("Remove: %v", err)
+			}
+			return ads, nil
+		}
+		if _, err := RunWatch(context.Background(), &watchMockGateway{}, store, "golf", WatchRunOptions{SearchRunner: runner}); err != nil {
+			t.Fatalf("RunWatch: %v", err)
+		}
+		list, err := store.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 0 {
+			t.Fatalf("removed watch was resurrected: %+v", list)
+		}
+	})
+
+	t.Run("replaced during run", func(t *testing.T) {
+		store := NewWatchStore(filepath.Join(t.TempDir(), "watches.json"))
+		if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "golf"}); err != nil {
+			t.Fatal(err)
+		}
+		runner := func(context.Context, port.OlxGateway, *domain.WatchEntry) ([]domain.Ad, error) {
+			if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "passat", Force: true}); err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			return ads, nil
+		}
+		if _, err := RunWatch(context.Background(), &watchMockGateway{}, store, "golf", WatchRunOptions{SearchRunner: runner}); err != nil {
+			t.Fatalf("RunWatch: %v", err)
+		}
+		e, err := store.Get("golf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Search != "passat" || len(e.Listings) != 0 || len(e.UnseenEvents) != 0 || e.LastRun != "" {
+			t.Fatalf("replaced watch was overwritten with stale results: %+v", e)
+		}
+	})
+
+	t.Run("unchanged watch is persisted", func(t *testing.T) {
+		store := NewWatchStore(filepath.Join(t.TempDir(), "watches.json"))
+		if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "golf"}); err != nil {
+			t.Fatal(err)
+		}
+		runner := func(context.Context, port.OlxGateway, *domain.WatchEntry) ([]domain.Ad, error) {
+			return ads, nil
+		}
+		if _, err := RunWatch(context.Background(), &watchMockGateway{}, store, "golf", WatchRunOptions{SearchRunner: runner}); err != nil {
+			t.Fatalf("RunWatch: %v", err)
+		}
+		e, err := store.Get("golf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(e.Listings) != 1 || e.LastRun == "" || len(e.UnseenEvents) != 1 {
+			t.Fatalf("expected snapshot persisted, got %+v", e)
+		}
+	})
 }

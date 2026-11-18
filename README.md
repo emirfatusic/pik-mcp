@@ -180,4 +180,4 @@ pik mcp --http :8080 --tunnel --token my-secret
 
 `--tunnel` prints an ephemeral `*.trycloudflare.com` URL and, unless you pass `--token`, generates a random one. Configure the MCP client with the token as `Authorization: Bearer <token>` (or the `X-MCP-Token` header).
 
-A token is only enforced when `--http` is used. Without `--oauth`/`--token`, the endpoint is unauthenticated — do not expose it publicly.
+A token is only enforced when `--http` is used. When `--http` listens on a non-loopback address (for example `:8080` or `0.0.0.0:8080`, which accept connections from other machines) and no `--token` is given, a random token is generated and printed, just as with `--tunnel`. To run unauthenticated for a local client, bind to loopback explicitly, e.g. `pik mcp --http 127.0.0.1:8080`.

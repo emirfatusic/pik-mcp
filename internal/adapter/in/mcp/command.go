@@ -55,11 +55,12 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		return server.Run(ctx, &mcpsdk.StdioTransport{})
 	}
 
-	// A public tunnel or OAuth consent gate without a token lets anyone
-	// approve access. Auto-generate one when the user asked for either but
-	// did not set --token.
+	// A public tunnel, an OAuth consent gate, or a listener reachable from
+	// other hosts (e.g. ":8080" binds every interface) without a token lets
+	// anyone use the server and the logged-in OLX account. Auto-generate one
+	// when the user did not set --token.
 	token := c.Token
-	if (c.Tunnel || c.OAuth) && token == "" {
+	if (c.Tunnel || c.OAuth || !isLoopbackListenAddr(c.HTTP)) && token == "" {
 		var err error
 		token, err = randomToken()
 		if err != nil {
@@ -181,6 +182,21 @@ func randomToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// isLoopbackListenAddr reports whether addr only accepts connections from the
+// local machine ("localhost:8080", "127.0.0.1:8080", "[::1]:8080"). An empty
+// host (":8080") or a wildcard/LAN address is reachable from other hosts.
+func isLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // localTarget turns a listen address like ":8080" into the loopback URL a

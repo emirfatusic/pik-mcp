@@ -119,3 +119,22 @@ func TestRandomToken(t *testing.T) {
 		t.Error("two tokens are identical")
 	}
 }
+
+func TestIsLoopbackListenAddr(t *testing.T) {
+	cases := map[string]bool{
+		"127.0.0.1:8080": true,
+		"localhost:8080": true,
+		"[::1]:8080":     true,
+		":8080":          false,
+		"0.0.0.0:8080":   false,
+		"[::]:8080":      false,
+		"192.168.1.5:80": false,
+		"example.com:80": false,
+		"bad":            false,
+	}
+	for addr, want := range cases {
+		if got := isLoopbackListenAddr(addr); got != want {
+			t.Errorf("isLoopbackListenAddr(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

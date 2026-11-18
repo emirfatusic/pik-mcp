@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sync/singleflight"
 
@@ -795,17 +796,24 @@ func extractErrorSnippet(body []byte) string {
 			msg = strings.TrimSpace(obj.Error)
 		}
 		if msg != "" {
-			if len(msg) > maxLen {
-				return msg[:maxLen] + "…"
-			}
-			return msg
+			return truncateUTF8(msg, maxLen)
 		}
 	}
-	s := strings.Join(strings.Fields(string(trimmed)), " ")
-	if len(s) > maxLen {
-		return s[:maxLen] + "…"
+	return truncateUTF8(strings.Join(strings.Fields(string(trimmed)), " "), maxLen)
+}
+
+// truncateUTF8 shortens s to at most maxBytes bytes (plus an ellipsis) without
+// splitting a multi-byte rune such as "č" or "ž", which would otherwise leave
+// invalid UTF-8 in error messages and JSON output.
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
 	}
-	return s
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func readBoundedSnippet(r io.Reader) string {

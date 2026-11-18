@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -422,15 +423,17 @@ func runWatchEntry(ctx context.Context, gateway port.OlxGateway, store *WatchSto
 		store.mu.Unlock()
 		return domain.WatchRunResult{}, loadErr
 	}
-	persisted, ok := file.Watches[entry.Name]
-	if !ok {
-		persisted = entry
-		file.Watches[entry.Name] = persisted
+	// The watch may have been removed (watch_remove / `pik watch rm`) or
+	// replaced with a different search while this run was in flight. Do not
+	// resurrect a removed watch or overwrite a replaced watch's snapshot with
+	// results computed for the old search.
+	var saveErr error
+	if persisted, ok := file.Watches[entry.Name]; ok && sameWatchSearch(persisted, entry) {
+		persisted.Listings = nextSnap
+		persisted.LastRun = now.Format(time.RFC3339)
+		persisted.UnseenEvents = mergeUnseenEvents(persisted.UnseenEvents, events)
+		saveErr = store.saveUnlocked(file)
 	}
-	persisted.Listings = nextSnap
-	persisted.LastRun = now.Format(time.RFC3339)
-	persisted.UnseenEvents = mergeUnseenEvents(persisted.UnseenEvents, events)
-	saveErr := store.saveUnlocked(file)
 	store.mu.Unlock()
 	if saveErr != nil {
 		return domain.WatchRunResult{}, saveErr
@@ -447,6 +450,20 @@ func runWatchEntry(ctx context.Context, gateway port.OlxGateway, store *WatchSto
 		RemovedCount:  removedCount,
 		DealCount:     dealCount,
 	}, nil
+}
+
+// sameWatchSearch reports whether two entries for the same name describe the
+// same search, i.e. the stored watch was not replaced during a run.
+func sameWatchSearch(a, b *domain.WatchEntry) bool {
+	if a.Search != b.Search || (a.Query == nil) != (b.Query == nil) {
+		return false
+	}
+	if a.Query == nil {
+		return true
+	}
+	ja, errA := json.Marshal(a.Query)
+	jb, errB := json.Marshal(b.Query)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
 }
 
 func executeEntrySearch(ctx context.Context, gateway port.OlxGateway, entry *domain.WatchEntry, customRunner WatchSearchFunc) ([]domain.Ad, domain.WatchQuery, error) {

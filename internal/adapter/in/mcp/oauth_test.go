@@ -270,3 +270,65 @@ func TestOAuthClientStorePersistence(t *testing.T) {
 		t.Fatal("reloaded client not public")
 	}
 }
+
+func TestOAuthAuthorizeRequiresExactRegisteredRedirectURI(t *testing.T) {
+	ts, _ := newOAuthTestServer(t)
+	clientID := registerClient(t, ts) // registered: http://127.0.0.1:9/cb
+	_, challenge := pkcePair()
+
+	for _, redirect := range []string{
+		"http://127.0.0.1:9/evil",       // same host, different path
+		"http://evil127.0.0.1:9/cb",     // host suffix match
+		"https://attacker.example/cb#x", // unrelated host
+	} {
+		form := url.Values{
+			"client_id":             {clientID},
+			"redirect_uri":          {redirect},
+			"response_type":         {"code"},
+			"state":                 {"s"},
+			"code_challenge":        {challenge},
+			"code_challenge_method": {"S256"},
+			"gate_token":            {"gate-token"},
+		}
+		resp, err := noRedirectClient().PostForm(ts.URL+"/oauth/authorize", form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("redirect_uri %q: status %d, want 400 (Location %q)", redirect, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+}
+
+func TestOAuthRegisterValidatesRedirectURIs(t *testing.T) {
+	ts, _ := newOAuthTestServer(t)
+	for _, body := range []string{
+		`{"redirect_uris":["/relative/cb"]}`,
+		`{"redirect_uris":["https://example.com/cb#frag"]}`,
+	} {
+		resp, err := http.Post(ts.URL+"/oauth/register", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("register %s: status %d, want 400", body, resp.StatusCode)
+		}
+	}
+}
+
+func TestOAuthClientStoreCapsRegistrations(t *testing.T) {
+	s, err := newFileClientStore(t.TempDir() + "/clients.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxRegisteredClients; i++ {
+		if _, err := s.Create("c", []string{"http://127.0.0.1/cb"}); err != nil {
+			t.Fatalf("Create #%d: %v", i, err)
+		}
+	}
+	if _, err := s.Create("c", []string{"http://127.0.0.1/cb"}); err != errTooManyClients {
+		t.Fatalf("expected errTooManyClients, got %v", err)
+	}
+}
