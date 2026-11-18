@@ -276,11 +276,16 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 			return m, nil
 		}
 		m.err = ""
-		m.info = "logged out (local auth.json cleared)"
+		if p := m.activeProfile(); p != "" && p != "default" {
+			m.info = fmt.Sprintf("logged out (profile %q cleared)", p)
+		} else {
+			m.info = "logged out (local auth.json cleared)"
+		}
 		m.inv.reset()
 		m.status = domain.AuthStatus{
 			Authenticated: false,
 			Source:        domain.AuthSourceNone,
+			ActiveProfile: m.status.ActiveProfile,
 			ConfigPath:    m.status.ConfigPath,
 		}
 		m.syncFocusForState()
@@ -813,14 +818,30 @@ func (m accountModel) displayUsername() string {
 	return "account"
 }
 
+func (m accountModel) activeProfile() string {
+	return strings.TrimSpace(m.status.ActiveProfile)
+}
+
 func (m accountModel) headerBadge() string {
 	if m.status.Authenticated {
-		return styleAccent.Render("● @" + m.displayUsername())
+		label := "● @" + m.displayUsername()
+		if p := m.activeProfile(); p != "" {
+			label += " [" + p + "]"
+		}
+		return styleAccent.Render(label)
 	}
 	if m.status.Source != "" && m.status.Source != domain.AuthSourceNone && m.status.Error != "" {
-		return styleWarn.Render("● auth error")
+		label := "● auth error"
+		if p := m.activeProfile(); p != "" && p != "default" {
+			label += " [" + p + "]"
+		}
+		return styleWarn.Render(label)
 	}
-	return styleDim.Render("○ guest")
+	label := "○ guest"
+	if p := m.activeProfile(); p != "" && p != "default" {
+		label += " [" + p + "]"
+	}
+	return styleDim.Render(label)
 }
 
 func (m accountModel) hints() string {
@@ -958,6 +979,9 @@ func (m accountModel) statusView(width int) string {
 	}
 	rows = append(rows, stateBadge, "")
 
+	if p := m.activeProfile(); p != "" {
+		rows = append(rows, kvRow("Profile", p, width))
+	}
 	src := string(m.status.Source)
 	if src == "" {
 		src = string(domain.AuthSourceNone)
@@ -1035,13 +1059,17 @@ func (m accountModel) loginFormView(width int) string {
 		loginBtn = buttonFocus.Render("Login")
 	}
 
+	tokenHint := "Token is stored in auth.json (0600). Raw passwords are never saved."
+	if p := m.activeProfile(); p != "" && p != "default" {
+		tokenHint = fmt.Sprintf("Token is stored in profiles/%s.json (0600). Raw passwords are never saved.", p)
+	}
 	rows := []string{
 		lipgloss.JoinHorizontal(lipgloss.Left, m.accLabel("Username", accFieldUsername), " ", m.username.View()),
 		lipgloss.JoinHorizontal(lipgloss.Left, m.accLabel("Password", accFieldPassword), " ", m.password.View()),
 		"",
 		loginBtn,
 		"",
-		styleDim.Render(truncateWidth("Token is stored in auth.json (0600). Raw passwords are never saved.", width)),
+		styleDim.Render(truncateWidth(tokenHint, width)),
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }

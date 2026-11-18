@@ -40,8 +40,9 @@ func envTruthy(v string) bool {
 }
 
 func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
+	enableWrites := c.EnableWrites || envTruthy(os.Getenv("OLX_MCP_ENABLE_WRITES"))
 	server := NewServerWithOptions(gateway, ServerOptions{
-		EnableWrites: c.EnableWrites || envTruthy(os.Getenv("OLX_MCP_ENABLE_WRITES")),
+		EnableWrites: enableWrites,
 	})
 
 	if c.HTTP == "" {
@@ -109,7 +110,7 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		if err != nil {
 			return err
 		}
-		oa, err := newOAuthServer(issuer, token, dataDir)
+		oa, err := newOAuthServerWithOptions(issuer, token, dataDir, enableWrites)
 		if err != nil {
 			return fmt.Errorf("oauth: %w", err)
 		}

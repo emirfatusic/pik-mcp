@@ -61,6 +61,10 @@ pik watch run tuzla-cars --json
 pik watch run --all --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
 pik watch run tuzla-cars --exec 'echo "$OLX_EVENT_KIND: $OLX_LISTING_TITLE ($OLX_LISTING_PRICE KM)"'
 pik watch list
+# Shell completions (bash, zsh, fish; dynamic flags, --state, --sort-by, --format, --profile, and watch names).
+source <(pik completion bash)
+source <(pik completion zsh)
+pik completion fish | source
 ```
 
 Search defaults to available listings; `--include-sold` includes sold and reserved rows with a SOLD flag, and `--only-sold` keeps only those. Attribute codes and values are validated: an unknown code or value exits non-zero and lists the accepted options instead of being ignored. Derived filters include `--min-year/--max-year`, `--min-km/--max-km`, `--min-power/--max-power`, `--fuel`, `--transmission`, `--seller-type`, `--min-photos`, `--desc-contains/--desc-excludes`, `--exclude-title`, `--require`, `--has-price`, `--strict-city`, and `--dedupe-cross-seller`. Real-estate searches treat active listings where OLX sets `available: false` and `status: "active"` as active, and derive `area_m2` and `price_per_m2` for filtering, sorting (`--sort-by price_per_m2`), and `pik deals --per-unit m2` benchmarking.
@@ -71,13 +75,15 @@ HTTP access is paced (2 req/s, concurrency 2, hard cap 4), retries 429 with back
 
 ### Authentication & seller management (optional)
 
-Public search, analytics, and taxonomy commands work unauthenticated. Seller account and write commands authenticate lazily via `OLX_TOKEN`, `~/.config/olx-ba/auth.json` (`0600`, written by `pik login`), or `OLX_USERNAME` + `OLX_PASSWORD`.
+Public search, analytics, and taxonomy commands work unauthenticated. Seller account and write commands authenticate lazily via `OLX_TOKEN`, `~/.config/olx-ba/auth.json` (`0600`, written by `pik login`; named profiles `--profile <name>` / `OLX_PROFILE=<name>` stored in `~/.config/olx-ba/profiles/<name>.json` with `0600` permissions), or `OLX_USERNAME` + `OLX_PASSWORD`.
 
 ```bash
-# Interactive sign-in (never accepts --password on the CLI), status check, and sign-out.
+# Interactive sign-in (never accepts --password on the CLI), status check, profiles, and sign-out.
 pik login
+pik login --profile shop
 pik auth status
-pik logout
+pik auth profiles
+pik logout --profile shop
 
 # Profile, OLX credit balance, inventory across states, and quotas.
 pik me
@@ -158,7 +164,7 @@ pik mcp --http :8080
 pik mcp --http :8080 --tunnel --oauth
 ```
 
-The printed token gates the consent page: whoever approves must enter it once in the browser. A new token is generated on every run unless you pass `--token`. Clients and tokens persist in the XDG config dir (`~/.config/olx-ba/`), so re-authorizing is only needed when the URL changes.
+The printed token gates the consent page: whoever approves must enter it once in the browser and choose either `read` (read-only) or `read write` (includes seller write/mutation tools when `--enable-writes` is active). A new token is generated on every run unless you pass `--token`. Clients and tokens persist in the XDG config dir (`~/.config/olx-ba/`), so re-authorizing is only needed when the URL changes. Every write, destructive, or paid MCP tool call (including scope denials, unconfirmed blocks, and `sponsor_listing` dry-run totals) is appended to `~/.config/olx-ba/audit.jsonl` (`0600`).
 
 The tunnel URL is ephemeral — it changes on every restart, and each new URL requires re-authorizing connected clients. For a stable URL use a named Cloudflare tunnel on your own domain.
 

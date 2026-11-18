@@ -77,7 +77,11 @@ func (c *LoginCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 	if c.JSON {
 		return writeJSONLine(out, status)
 	}
-	fmt.Fprintf(out, "Logged in as %s\n", status.Username)
+	if status.ActiveProfile != "" && status.ActiveProfile != "default" {
+		fmt.Fprintf(out, "Logged in as %s (profile: %s)\n", status.Username, status.ActiveProfile)
+	} else {
+		fmt.Fprintf(out, "Logged in as %s\n", status.Username)
+	}
 	if status.ConfigPath != "" {
 		fmt.Fprintf(out, "Token saved to %s (mode 0600)\n", status.ConfigPath)
 	}
@@ -94,23 +98,81 @@ func (c *LogoutCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if !ok {
 		return fmt.Errorf("gateway does not support authentication")
 	}
+	var activeProfile string
+	if st, err := ag.AuthStatus(ctx, false); err == nil {
+		activeProfile = st.ActiveProfile
+	}
 	if err := ag.Logout(ctx); err != nil {
 		return err
 	}
 	if c.JSON {
-		return writeJSONLine(out, map[string]any{
+		payload := map[string]any{
 			"logged_out": true,
 			"note":       "Local token cleared. Revoke server-side sessions in OLX.ba account settings if needed.",
-		})
+		}
+		if activeProfile != "" {
+			payload["profile"] = activeProfile
+		}
+		return writeJSONLine(out, payload)
 	}
-	fmt.Fprintln(out, "Logged out (local auth.json cleared).")
+	if activeProfile != "" && activeProfile != "default" {
+		fmt.Fprintf(out, "Logged out (profile %q cleared).\n", activeProfile)
+	} else {
+		fmt.Fprintln(out, "Logged out (local auth.json cleared).")
+	}
 	fmt.Fprintln(out, "Note: OLX server-side token revocation must be done in your OLX account settings.")
 	return nil
 }
 
 // AuthCmd groups authentication inspection subcommands.
 type AuthCmd struct {
-	Status AuthStatusCmd `cmd:"" help:"Show active credential source and verify live against GET /me."`
+	Status   AuthStatusCmd   `cmd:"" help:"Show active credential source and verify live against GET /me."`
+	Profiles AuthProfilesCmd `cmd:"" aliases:"list" help:"List configured authentication profiles."`
+}
+
+// AuthProfilesCmd lists saved authentication profiles and highlights the active one.
+type AuthProfilesCmd struct {
+	JSON bool `name:"json" help:"Emit JSON output."`
+}
+
+func (c *AuthProfilesCmd) Run(_ context.Context, gateway port.OlxGateway, out io.Writer) error {
+	pg, ok := port.AsProfileGateway(gateway)
+	if !ok {
+		return fmt.Errorf("gateway does not support listing profiles")
+	}
+	profiles, err := pg.ListProfiles()
+	if err != nil {
+		return err
+	}
+	if c.JSON {
+		if profiles == nil {
+			profiles = []domain.AuthProfileInfo{}
+		}
+		return writeJSONLine(out, map[string]any{
+			"profiles": profiles,
+		})
+	}
+	if len(profiles) == 0 {
+		fmt.Fprintln(out, "No saved authentication profiles.")
+		fmt.Fprintln(out, "Run `pik login` or `pik login --profile <name>` to sign in.")
+		return nil
+	}
+	for _, p := range profiles {
+		marker := " "
+		if p.Active {
+			marker = "*"
+		}
+		user := p.Username
+		if user == "" {
+			user = "(unknown)"
+		}
+		saved := ""
+		if p.SavedAt != nil && !p.SavedAt.IsZero() {
+			saved = "  saved=" + p.SavedAt.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(out, "%s %-16s @%-20s%s  %s\n", marker, p.Name, user, saved, p.ConfigPath)
+	}
+	return nil
 }
 
 // AuthStatusCmd prints the active credential source, config path, saved
@@ -137,7 +199,11 @@ func (c *AuthStatusCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 	}
 
 	if status.Source == domain.AuthSourceNone {
-		fmt.Fprintln(out, "Not logged in (source: none)")
+		if status.ActiveProfile != "" {
+			fmt.Fprintf(out, "Not logged in (profile: %s, source: none)\n", status.ActiveProfile)
+		} else {
+			fmt.Fprintln(out, "Not logged in (source: none)")
+		}
 		if status.ConfigPath != "" {
 			fmt.Fprintf(out, "Config path: %s\n", status.ConfigPath)
 		}
@@ -150,6 +216,9 @@ func (c *AuthStatusCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		stateLabel = "unverified / rejected"
 	}
 	fmt.Fprintf(out, "Status:      %s\n", stateLabel)
+	if status.ActiveProfile != "" {
+		fmt.Fprintf(out, "Profile:     %s\n", status.ActiveProfile)
+	}
 	fmt.Fprintf(out, "Source:      %s\n", status.Source)
 	if status.Username != "" {
 		fmt.Fprintf(out, "Username:    %s\n", status.Username)

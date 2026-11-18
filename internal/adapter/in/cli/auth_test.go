@@ -147,10 +147,104 @@ func TestCLIAuthCommands(t *testing.T) {
 }
 
 func TestDefaultToSearchPreservesAuthCommands(t *testing.T) {
-	for _, cmd := range []string{"login", "logout", "auth"} {
+	for _, cmd := range []string{"login", "logout", "auth", "completion"} {
 		got := defaultToSearch([]string{"olx", cmd})
 		if len(got) != 2 || got[1] != cmd {
 			t.Errorf("defaultToSearch(%q) rewrote command to %v", cmd, got)
 		}
+	}
+}
+
+func TestCLIProfilesFlagAndEnv(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("OLX_PROFILE", "")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login":
+			var req map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tok-" + req["username"],
+				"user":  map[string]any{"id": 9, "username": req["username"]},
+			})
+		case "/me":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			uname := strings.TrimPrefix(tok, "tok-")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{"id": 9, "username": uname},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("OLX_BASE_URL", srv.URL)
+
+	gw := olx.NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		NoCache:     true,
+		RPS:         100,
+		Concurrency: 2,
+		MaxRetries:  0,
+	})
+
+	origStdin, origStderr, origTerm, origPass := authStdin, authStderr, isTermFn, readPassFn
+	defer func() {
+		authStdin, authStderr, isTermFn, readPassFn = origStdin, origStderr, origTerm, origPass
+	}()
+	isTermFn = func() bool { return true }
+	var promptBuf bytes.Buffer
+	authStderr = &promptBuf
+	readPassFn = func() ([]byte, error) { return []byte("pw"), nil }
+
+	// Login to named profile `shop` via trailing `--profile shop`.
+	authStdin = strings.NewReader("shopuser\n")
+	var out bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "login", "--profile", "shop"}, gw, &out); code != 0 {
+		t.Fatalf("login --profile shop exited %d: %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "profile: shop") {
+		t.Fatalf("expected profile name in login output, got %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "profiles", "shop.json")); err != nil {
+		t.Fatalf("expected profiles/shop.json: %v", err)
+	}
+
+	// Check `pik --profile shop auth status`.
+	out.Reset()
+	if code := Run(context.Background(), []string{"olx", "--profile", "shop", "auth", "status"}, gw, &out); code != 0 {
+		t.Fatalf("auth status exited %d: %s", code, out.String())
+	}
+	for _, want := range []string{"Profile:     shop", "shopuser"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("auth status output missing %q:\n%s", want, out.String())
+		}
+	}
+
+	// Check `pik auth profiles --json` with OLX_PROFILE=shop.
+	t.Setenv("OLX_PROFILE", "shop")
+	out.Reset()
+	if code := Run(context.Background(), []string{"olx", "auth", "profiles", "--json"}, gw, &out); code != 0 {
+		t.Fatalf("auth profiles exited %d: %s", code, out.String())
+	}
+	var profResp struct {
+		Profiles []domain.AuthProfileInfo `json:"profiles"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &profResp); err != nil {
+		t.Fatalf("decode profiles JSON: %v", err)
+	}
+	if len(profResp.Profiles) != 1 || profResp.Profiles[0].Name != "shop" || !profResp.Profiles[0].Active {
+		t.Fatalf("unexpected profiles: %+v", profResp.Profiles)
+	}
+
+	// Logout shop profile leaves no profile file.
+	out.Reset()
+	if code := Run(context.Background(), []string{"olx", "logout", "--profile", "shop"}, gw, &out); code != 0 {
+		t.Fatalf("logout --profile shop exited %d: %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), `profile "shop"`) {
+		t.Fatalf("expected profile name in logout output, got %q", out.String())
 	}
 }

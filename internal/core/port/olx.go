@@ -152,6 +152,32 @@ func AsAuthGateway(gateway OlxGateway) (OlxAuthGateway, bool) {
 	return ag, ok
 }
 
+// ProfileConfigurable is implemented by gateways that support switching the
+// active authentication profile (e.g. via --profile or OLX_PROFILE).
+type ProfileConfigurable interface {
+	SetProfile(profile string) error
+}
+
+// ConfigureProfile selects profile on gateway when supported.
+func ConfigureProfile(gateway OlxGateway, profile string) error {
+	if pc, ok := gateway.(ProfileConfigurable); ok {
+		return pc.SetProfile(profile)
+	}
+	return nil
+}
+
+// OlxProfileGateway is an optional outbound port for listing configured
+// authentication profiles on disk.
+type OlxProfileGateway interface {
+	ListProfiles() ([]domain.AuthProfileInfo, error)
+}
+
+// AsProfileGateway returns gateway as OlxProfileGateway when supported.
+func AsProfileGateway(gateway OlxGateway) (OlxProfileGateway, bool) {
+	pg, ok := gateway.(OlxProfileGateway)
+	return pg, ok
+}
+
 // OlxAccountGateway is an optional outbound port covering authenticated account
 // inventory, posting/refresh quotas, and sponsorship dry-run pricing.
 type OlxAccountGateway interface {
@@ -252,6 +278,7 @@ type HTTPOptions struct {
 	Verbose     bool
 	Log         io.Writer
 	MaxRetries  int
+	Profile     string
 }
 
 // DefaultBaseURL returns OLX_BASE_URL when set, otherwise DefaultOLXBaseURL.

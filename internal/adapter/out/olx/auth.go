@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,34 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-const defaultDeviceName = "pik-mcp"
+const (
+	defaultDeviceName  = "pik-mcp"
+	DefaultProfileName = "default"
+)
+
+// ValidateProfileName normalizes and validates an auth profile name.
+// Empty or "default" maps to DefaultProfileName; named profiles must be
+// safe path-segment identifiers.
+func ValidateProfileName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == DefaultProfileName {
+		return DefaultProfileName, nil
+	}
+	if len(trimmed) > 64 || strings.Contains(trimmed, "..") {
+		return "", fmt.Errorf("invalid profile name %q: must be 1-64 chars without '..'", name)
+	}
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		isAlphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if i == 0 && !isAlphaNum {
+			return "", fmt.Errorf("invalid profile name %q: must start with an alphanumeric character", name)
+		}
+		if !isAlphaNum && ch != '-' && ch != '_' && ch != '.' {
+			return "", fmt.Errorf("invalid profile name %q: allowed characters are letters, digits, '.', '_', '-'", name)
+		}
+	}
+	return trimmed, nil
+}
 
 type storedAuth struct {
 	Token    string    `json:"token"`
@@ -53,30 +81,172 @@ func (r resolvedCreds) applyHeaders(req *http.Request) {
 }
 
 type authState struct {
-	mu          sync.RWMutex
-	memToken    string
-	memSource   domain.AuthSource
-	memUsername string
-	memSavedAt  *time.Time
-	sf          singleflight.Group
+	mu              sync.RWMutex
+	profileExplicit bool
+	profile         string
+	memToken        string
+	memSource       domain.AuthSource
+	memUsername     string
+	memSavedAt      *time.Time
+	sf              singleflight.Group
 }
 
 func newAuthState() *authState {
 	return &authState{memSource: domain.AuthSourceNone}
 }
 
-func authFilePath() (string, error) {
+func (s *authState) activeProfileName() (string, error) {
+	s.mu.RLock()
+	explicit := s.profileExplicit
+	profile := s.profile
+	s.mu.RUnlock()
+	if explicit {
+		return ValidateProfileName(profile)
+	}
+	return ValidateProfileName(os.Getenv("OLX_PROFILE"))
+}
+
+func configDir() (string, error) {
 	if dir := strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")); dir != "" {
-		return filepath.Join(dir, "auth.json"), nil
+		return dir, nil
 	}
 	if dir := strings.TrimSpace(os.Getenv("OLX_MCP_CONFIG_DIR")); dir != "" {
-		return filepath.Join(dir, "auth.json"), nil
+		return dir, nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve config directory: %w", err)
 	}
-	return filepath.Join(base, "olx-ba", "auth.json"), nil
+	return filepath.Join(base, "olx-ba"), nil
+}
+
+func authFilePathForProfile(profile string) (path string, resolved string, err error) {
+	resolved, err = ValidateProfileName(profile)
+	if err != nil {
+		return "", "", err
+	}
+	dir, err := configDir()
+	if err != nil {
+		return "", resolved, err
+	}
+	if resolved == DefaultProfileName {
+		return filepath.Join(dir, "auth.json"), resolved, nil
+	}
+	return filepath.Join(dir, "profiles", resolved+".json"), resolved, nil
+}
+
+func (c *Client) authFilePath() (path string, profile string, err error) {
+	profile, err = c.auth.activeProfileName()
+	if err != nil {
+		return "", "", err
+	}
+	return authFilePathForProfile(profile)
+}
+
+// SetProfile implements port.ProfileConfigurable. Passing an empty string clears
+// any explicit profile override and falls back to OLX_PROFILE / "default".
+func (c *Client) SetProfile(profile string) error {
+	trimmed := strings.TrimSpace(profile)
+	var normalized string
+	if trimmed != "" {
+		var err error
+		normalized, err = ValidateProfileName(trimmed)
+		if err != nil {
+			return err
+		}
+	}
+
+	c.auth.mu.Lock()
+	defer c.auth.mu.Unlock()
+	prev := c.auth.profile
+	if !c.auth.profileExplicit {
+		if envProf, err := ValidateProfileName(os.Getenv("OLX_PROFILE")); err == nil {
+			prev = envProf
+		} else {
+			prev = DefaultProfileName
+		}
+	}
+	var next string
+	if trimmed == "" {
+		c.auth.profileExplicit = false
+		c.auth.profile = ""
+		if envProf, err := ValidateProfileName(os.Getenv("OLX_PROFILE")); err == nil {
+			next = envProf
+		} else {
+			next = DefaultProfileName
+		}
+	} else {
+		c.auth.profileExplicit = true
+		c.auth.profile = normalized
+		next = normalized
+	}
+	if prev != next {
+		c.auth.memToken = ""
+		c.auth.memSource = domain.AuthSourceNone
+		c.auth.memUsername = ""
+		c.auth.memSavedAt = nil
+	}
+	return nil
+}
+
+// ListProfiles implements port.OlxProfileGateway.
+func (c *Client) ListProfiles() ([]domain.AuthProfileInfo, error) {
+	dir, err := configDir()
+	if err != nil {
+		return nil, err
+	}
+	active, err := c.auth.activeProfileName()
+	if err != nil {
+		active = DefaultProfileName
+	}
+
+	var out []domain.AuthProfileInfo
+	defaultPath := filepath.Join(dir, "auth.json")
+	if a, ok, err := readAuthFile(defaultPath); err == nil && ok {
+		saved := a.SavedAt
+		out = append(out, domain.AuthProfileInfo{
+			Name:       DefaultProfileName,
+			Active:     active == DefaultProfileName,
+			Username:   a.Username,
+			ConfigPath: defaultPath,
+			SavedAt:    &saved,
+		})
+	}
+
+	profDir := filepath.Join(dir, "profiles")
+	entries, err := os.ReadDir(profDir)
+	if err == nil {
+		var names []string
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			name := strings.TrimSuffix(entry.Name(), ".json")
+			if _, vErr := ValidateProfileName(name); vErr != nil || name == DefaultProfileName {
+				continue
+			}
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			p := filepath.Join(profDir, name+".json")
+			a, ok, rErr := readAuthFile(p)
+			if rErr != nil || !ok {
+				continue
+			}
+			saved := a.SavedAt
+			out = append(out, domain.AuthProfileInfo{
+				Name:       name,
+				Active:     active == name,
+				Username:   a.Username,
+				ConfigPath: p,
+				SavedAt:    &saved,
+			})
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read profiles directory %s: %w", profDir, err)
+	}
+	return out, nil
 }
 
 func readAuthFile(path string) (storedAuth, bool, error) {
@@ -200,7 +370,7 @@ func (c *Client) Login(ctx context.Context, username, password, deviceName strin
 	}
 
 	now := time.Now().UTC()
-	path, err := authFilePath()
+	path, activeProfile, err := c.authFilePath()
 	if err != nil {
 		return domain.AuthStatus{}, err
 	}
@@ -216,6 +386,7 @@ func (c *Client) Login(ctx context.Context, username, password, deviceName strin
 	return domain.AuthStatus{
 		Authenticated: true,
 		Source:        domain.AuthSourceMemory,
+		ActiveProfile: activeProfile,
 		Username:      resolvedUser,
 		ConfigPath:    path,
 		SavedAt:       &now,
@@ -227,7 +398,7 @@ func (c *Client) Login(ctx context.Context, username, password, deviceName strin
 func (c *Client) Logout(ctx context.Context) error {
 	_ = ctx
 	c.auth.clear()
-	path, err := authFilePath()
+	path, _, err := c.authFilePath()
 	if err != nil {
 		return err
 	}
@@ -236,10 +407,18 @@ func (c *Client) Logout(ctx context.Context) error {
 
 // AuthStatus implements port.OlxAuthGateway.
 func (c *Client) AuthStatus(ctx context.Context, verify bool) (domain.AuthStatus, error) {
-	path, pathErr := authFilePath()
+	activeProfile, profErr := c.auth.activeProfileName()
+	if profErr != nil {
+		return domain.AuthStatus{
+			Source: domain.AuthSourceNone,
+			Error:  profErr.Error(),
+		}, profErr
+	}
+	path, _, pathErr := authFilePathForProfile(activeProfile)
 	status := domain.AuthStatus{
-		Source:     domain.AuthSourceNone,
-		ConfigPath: path,
+		Source:        domain.AuthSourceNone,
+		ActiveProfile: activeProfile,
+		ConfigPath:    path,
 	}
 
 	creds, err := c.inspectCreds(path, pathErr)
@@ -361,7 +540,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 		return resolvedCreds{source: domain.AuthSourceEnvToken, bearer: tok}, nil
 	}
 
-	path, pathErr := authFilePath()
+	path, activeProfile, pathErr := c.authFilePath()
 	if pathErr == nil && path != "" {
 		a, ok, err := readAuthFile(path)
 		if err != nil {
@@ -377,7 +556,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 				savedAt:  &saved,
 			}, nil
 		}
-		// auth.json was removed externally (e.g. `pik logout` in another terminal).
+		// auth.json / profile file was removed externally (e.g. `pik logout` in another terminal).
 		if memSrc == domain.AuthSourceFile {
 			c.auth.clear()
 		}
@@ -385,7 +564,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 
 	if allowEnvLogin {
 		if u, p := strings.TrimSpace(os.Getenv("OLX_USERNAME")), os.Getenv("OLX_PASSWORD"); u != "" && p != "" {
-			return c.singleFlightEnvLogin(ctx, u, p)
+			return c.singleFlightEnvLogin(ctx, u, p, activeProfile)
 		}
 	}
 
@@ -395,7 +574,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 
 	if allowElicit {
 		if elicit, ok := port.ElicitorFromContext(ctx); ok {
-			return c.singleFlightElicitLogin(ctx, elicit)
+			return c.singleFlightElicitLogin(ctx, elicit, activeProfile)
 		}
 	}
 
@@ -406,8 +585,8 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 	}
 }
 
-func (c *Client) singleFlightEnvLogin(ctx context.Context, username, password string) (resolvedCreds, error) {
-	v, err, _ := c.auth.sf.Do("login:env", func() (any, error) {
+func (c *Client) singleFlightEnvLogin(ctx context.Context, username, password, profile string) (resolvedCreds, error) {
+	v, err, _ := c.auth.sf.Do("login:env:"+profile, func() (any, error) {
 		// Another caller may have completed env login right before we entered.
 		if tok, src, uname, saved := c.auth.snapshot(); tok != "" && src == domain.AuthSourceEnvCreds {
 			return resolvedCreds{source: src, bearer: tok, username: uname, savedAt: saved}, nil
@@ -434,8 +613,8 @@ func (c *Client) singleFlightEnvLogin(ctx context.Context, username, password st
 	return v.(resolvedCreds), nil
 }
 
-func (c *Client) singleFlightElicitLogin(ctx context.Context, elicit port.ElicitorFunc) (resolvedCreds, error) {
-	v, err, _ := c.auth.sf.Do("login:elicit", func() (any, error) {
+func (c *Client) singleFlightElicitLogin(ctx context.Context, elicit port.ElicitorFunc, profile string) (resolvedCreds, error) {
+	v, err, _ := c.auth.sf.Do("login:elicit:"+profile, func() (any, error) {
 		// Re-check disk/memory in case a parallel caller or another terminal logged in.
 		if tok, src, uname, saved := c.auth.snapshot(); tok != "" && (src == domain.AuthSourceMemory || src == domain.AuthSourceEnvCreds) {
 			return resolvedCreds{source: src, bearer: tok, username: uname, savedAt: saved}, nil
@@ -453,7 +632,7 @@ func (c *Client) singleFlightElicitLogin(ctx context.Context, elicit port.Elicit
 			resolvedUser = res.User.Username
 		}
 		now := time.Now().UTC()
-		path, pathErr := authFilePath()
+		path, _, pathErr := c.authFilePath()
 		if pathErr == nil && path != "" {
 			if err := writeAuthFile(path, storedAuth{
 				Token:    res.Token,
@@ -490,25 +669,25 @@ func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit
 		return resolvedCreds{source: memSrc, bearer: memTok, username: memUser, savedAt: memSaved}, true, nil
 	}
 
-	// 2. Re-read auth.json if running from auth.json or runtime login (not env override).
-	if sent.source == domain.AuthSourceFile || sent.source == domain.AuthSourceMemory {
-		if path, err := authFilePath(); err == nil && path != "" {
-			if a, ok, err := readAuthFile(path); err == nil && ok && a.Token != sent.bearer {
-				saved := a.SavedAt
-				c.auth.setMemory(a.Token, domain.AuthSourceFile, a.Username, &saved)
-				return resolvedCreds{
-					source:   domain.AuthSourceFile,
-					bearer:   a.Token,
-					username: a.Username,
-					savedAt:  &saved,
-				}, true, nil
-			}
+	path, activeProfile, pathErr := c.authFilePath()
+
+	// 2. Re-read auth.json / profile file if running from disk or runtime login (not env override).
+	if (sent.source == domain.AuthSourceFile || sent.source == domain.AuthSourceMemory) && pathErr == nil && path != "" {
+		if a, ok, err := readAuthFile(path); err == nil && ok && a.Token != sent.bearer {
+			saved := a.SavedAt
+			c.auth.setMemory(a.Token, domain.AuthSourceFile, a.Username, &saved)
+			return resolvedCreds{
+				source:   domain.AuthSourceFile,
+				bearer:   a.Token,
+				username: a.Username,
+				savedAt:  &saved,
+			}, true, nil
 		}
 	}
 
 	// 3. Re-authenticate via single-flight env credentials or MCP elicitation.
 	if u, p := strings.TrimSpace(os.Getenv("OLX_USERNAME")), os.Getenv("OLX_PASSWORD"); u != "" && p != "" && sent.source != domain.AuthSourceEnvToken {
-		v, err, _ := c.auth.sf.Do("renew:env", func() (any, error) {
+		v, err, _ := c.auth.sf.Do("renew:env:"+activeProfile, func() (any, error) {
 			if curTok, curSrc, curUser, curSaved := c.auth.snapshot(); curTok != "" && curTok != sent.bearer {
 				return resolvedCreds{source: curSrc, bearer: curTok, username: curUser, savedAt: curSaved}, nil
 			}
@@ -531,7 +710,7 @@ func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit
 
 	if allowElicit && sent.source != domain.AuthSourceEnvToken && sent.source != domain.AuthSourceLegacy {
 		if elicit, ok := port.ElicitorFromContext(ctx); ok {
-			v, err, _ := c.auth.sf.Do("renew:elicit", func() (any, error) {
+			v, err, _ := c.auth.sf.Do("renew:elicit:"+activeProfile, func() (any, error) {
 				if curTok, curSrc, curUser, curSaved := c.auth.snapshot(); curTok != "" && curTok != sent.bearer {
 					return resolvedCreds{source: curSrc, bearer: curTok, username: curUser, savedAt: curSaved}, nil
 				}
@@ -548,8 +727,8 @@ func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit
 					resolvedUser = res.User.Username
 				}
 				now := time.Now().UTC()
-				if path, pathErr := authFilePath(); pathErr == nil && path != "" {
-					if err := writeAuthFile(path, storedAuth{
+				if p, _, pErr := c.authFilePath(); pErr == nil && p != "" {
+					if err := writeAuthFile(p, storedAuth{
 						Token:    res.Token,
 						Username: resolvedUser,
 						SavedAt:  now,

@@ -24,6 +24,8 @@ func (c *TuiCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 // CLI is the kong command tree (inbound adapter). Commands receive
 // core ports by injection — they never construct adapters themselves.
 type CLI struct {
+	Profile string `name:"profile" env:"OLX_PROFILE" help:"Authentication profile name (default uses auth.json; named profiles use profiles/<name>.json)."`
+
 	Search     SearchCmd     `cmd:"" help:"Search listings."`
 	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings."`
 	Similar    SimilarCmd    `cmd:"" help:"Find and rank listings similar to a listing ID or URL."`
@@ -43,6 +45,8 @@ type CLI struct {
 	Login      LoginCmd      `cmd:"" help:"Sign in to OLX.ba interactively and save token to auth.json."`
 	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved OLX.ba token."`
 	Auth       AuthCmd       `cmd:"" help:"Inspect OLX.ba authentication status."`
+	Completion CompletionCmd `cmd:"" help:"Generate shell completion scripts (bash, zsh, fish)."`
+	Complete   CompleteCmd   `cmd:"" name:"__complete" hidden:"" passthrough:"" help:"Internal dynamic shell completion helper."`
 	Mcp        mcp.McpCmd    `cmd:"" help:"Serve MCP (Model Context Protocol) over stdio for AI agents."`
 	Tui        TuiCmd        `cmd:"" help:"Interactive TUI — search listings and manage the MCP server."`
 }
@@ -55,6 +59,7 @@ var commands = map[string]bool{
 	"cities": true, "brands": true, "models": true, "seller": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
 	"login": true, "logout": true, "auth": true,
+	"completion": true, "__complete": true,
 	"mcp": true, "tui": true,
 }
 
@@ -73,6 +78,9 @@ func defaultToSearch(args []string) []string {
 // normalizeArgs keeps the documented spellings working with kong's bool
 // parser: --dedupe=off / --dedupe=on become --no-dedupe / --dedupe.
 func normalizeArgs(args []string) []string {
+	if len(args) > 1 && args[1] == "__complete" {
+		return args
+	}
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -94,10 +102,31 @@ func normalizeArgs(args []string) []string {
 	return out
 }
 
+func bareProfileArg(args []string) (string, bool) {
+	if len(args) == 3 && args[1] == "--profile" && !strings.HasPrefix(args[2], "-") {
+		return args[2], true
+	}
+	if len(args) == 2 && strings.HasPrefix(args[1], "--profile=") {
+		return strings.TrimPrefix(args[1], "--profile="), true
+	}
+	return "", false
+}
+
 // Run parses args and executes the matched command. Returns process exit code.
 func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Writer) int {
-	// `pik` with no arguments launches the interactive TUI.
+	// `pik` with no arguments (or only `--profile <name>`) launches the interactive TUI.
 	if len(args) == 1 {
+		if err := tui.Run(ctx, gateway); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if profile, ok := bareProfileArg(args); ok {
+		if err := port.ConfigureProfile(gateway, profile); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
 		if err := tui.Run(ctx, gateway); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			return 1
@@ -120,6 +149,12 @@ func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Wri
 	}
 	kctx, err := parser.Parse(normalizeArgs(defaultToSearch(args))[1:])
 	parser.FatalIfErrorf(err)
+	if cli.Profile != "" {
+		if err := port.ConfigureProfile(gateway, cli.Profile); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+	}
 	if err := kctx.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1

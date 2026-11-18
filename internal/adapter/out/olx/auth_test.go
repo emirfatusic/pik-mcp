@@ -433,3 +433,116 @@ func TestPOSTTimeoutDoesNotRetry(t *testing.T) {
 		t.Fatalf("POST timeout must NOT retry, got %d calls", postCalls.Load())
 	}
 }
+
+func TestAuthProfilesIsolationAndListing(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("OLX_PROFILE", "")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login":
+			var req map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tok-" + req["username"],
+				"user":  map[string]any{"id": 1, "username": req["username"]},
+			})
+		case "/me":
+			auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			uname := strings.TrimPrefix(auth, "tok-")
+			if uname == "" || uname == auth {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user": map[string]any{"id": 1, "username": uname},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		NoCache:     true,
+		RPS:         200,
+		Concurrency: 4,
+		MaxRetries:  0,
+	})
+
+	// Reject path-traversal or invalid profile names.
+	for _, bad := range []string{"../evil", "a/b", ".hidden", "bad name"} {
+		if err := c.SetProfile(bad); err == nil {
+			t.Fatalf("expected invalid profile %q to be rejected", bad)
+		}
+	}
+
+	// Default profile saves to auth.json (0600).
+	st, err := c.Login(context.Background(), "personal", "pw", "pik-mcp")
+	if err != nil {
+		t.Fatalf("default login: %v", err)
+	}
+	if st.ActiveProfile != DefaultProfileName {
+		t.Fatalf("expected ActiveProfile=%q, got %q", DefaultProfileName, st.ActiveProfile)
+	}
+	if info, err := os.Stat(filepath.Join(cfgDir, "auth.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("auth.json stat err=%v mode=%v", err, info)
+	}
+
+	// Named profile saves to profiles/shop.json (0600) and isolates memory state.
+	if err := c.SetProfile("shop"); err != nil {
+		t.Fatalf("SetProfile(shop): %v", err)
+	}
+	stBefore, err := c.AuthStatus(context.Background(), false)
+	if err != nil {
+		t.Fatalf("AuthStatus(shop) before login: %v", err)
+	}
+	if stBefore.Authenticated || stBefore.ActiveProfile != "shop" {
+		t.Fatalf("expected unauthenticated shop profile, got %+v", stBefore)
+	}
+	stShop, err := c.Login(context.Background(), "myshop", "pw", "pik-mcp")
+	if err != nil {
+		t.Fatalf("shop login: %v", err)
+	}
+	if stShop.ActiveProfile != "shop" {
+		t.Fatalf("expected ActiveProfile=shop, got %q", stShop.ActiveProfile)
+	}
+	shopPath := filepath.Join(cfgDir, "profiles", "shop.json")
+	if info, err := os.Stat(shopPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("shop.json stat err=%v mode=%v", err, info)
+	}
+
+	// Switching via OLX_PROFILE works when explicit override is cleared.
+	if err := c.SetProfile(""); err != nil {
+		t.Fatalf("SetProfile(\"\"): %v", err)
+	}
+	t.Setenv("OLX_PROFILE", "shop")
+	me, err := c.Me(context.Background())
+	if err != nil || me.Username != "myshop" {
+		t.Fatalf("Me with OLX_PROFILE=shop: me=%+v err=%v", me, err)
+	}
+
+	profiles, err := c.ListProfiles()
+	if err != nil {
+		t.Fatalf("ListProfiles: %v", err)
+	}
+	if len(profiles) != 2 {
+		t.Fatalf("expected 2 profiles, got %+v", profiles)
+	}
+	if profiles[0].Name != "default" || profiles[0].Active || profiles[1].Name != "shop" || !profiles[1].Active {
+		t.Fatalf("unexpected ListProfiles result: %+v", profiles)
+	}
+
+	// Logout on shop only removes profiles/shop.json and leaves auth.json intact.
+	if err := c.Logout(context.Background()); err != nil {
+		t.Fatalf("Logout(shop): %v", err)
+	}
+	if _, err := os.Stat(shopPath); !os.IsNotExist(err) {
+		t.Fatalf("expected shop.json deleted, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "auth.json")); err != nil {
+		t.Fatalf("expected auth.json preserved after shop logout, err=%v", err)
+	}
+}

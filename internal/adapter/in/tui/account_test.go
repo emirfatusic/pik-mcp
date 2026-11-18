@@ -654,3 +654,32 @@ func TestTUISellerPriceDiscountImagesAndMarketHint(t *testing.T) {
 		t.Fatalf("expected UpdateListing price 850, got %v", gw.lastPrice)
 	}
 }
+
+func TestTUIAccountDisplaysActiveProfileBadge(t *testing.T) {
+	gw := &accountOnlyStubGateway{
+		authStubGateway: authStubGateway{
+			status: domain.AuthStatus{
+				Authenticated: true,
+				Source:        domain.AuthSourceFile,
+				ActiveProfile: "shop",
+				Username:      "myshop",
+			},
+		},
+	}
+
+	m := newModel(context.Background(), gw)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = runNonTickCmds(updated.(Model), updated.(Model).Init())
+
+	v := m.View()
+	if !strings.Contains(v, "@myshop [shop]") {
+		t.Fatalf("expected header badge to include active profile [shop], got:\n%s", v)
+	}
+
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = updated.(Model)
+	accView := m.View()
+	if !strings.Contains(accView, "Profile") || !strings.Contains(accView, "shop") {
+		t.Fatalf("expected Account tab status to display Profile shop, got:\n%s", accView)
+	}
+}

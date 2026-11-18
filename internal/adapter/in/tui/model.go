@@ -97,6 +97,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg:
 		var cmd tea.Cmd
 		m.account, cmd = m.account.Update(msg)
+		m.mcp.profile = m.account.activeProfile()
 		return m, cmd
 
 	case watchesLoadedMsg, watchSavedMsg, watchRunOneMsg, watchRunAllMsg, watchSeenMsg, watchRemovedMsg, searchPriceHintMsg:

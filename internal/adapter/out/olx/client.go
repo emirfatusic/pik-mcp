@@ -38,9 +38,11 @@ type Client struct {
 var _ port.OlxGateway = (*Client)(nil)
 var _ port.OlxDiscoveryGateway = (*Client)(nil)
 var _ port.OlxAuthGateway = (*Client)(nil)
+var _ port.OlxProfileGateway = (*Client)(nil)
 var _ port.OlxAccountGateway = (*Client)(nil)
 var _ port.OlxWriteGateway = (*Client)(nil)
 var _ port.Configurable = (*Client)(nil)
+var _ port.ProfileConfigurable = (*Client)(nil)
 var _ port.URLExplainer = (*Client)(nil)
 
 // NewClient creates an OLX API client with the polite defaults: paced
@@ -82,7 +84,6 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.auth == nil {
 		c.auth = newAuthState()
 	}
@@ -91,6 +92,11 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 	c.limiter = rate.NewLimiter(rate.Limit(opts.RPS), max(1, int(opts.RPS)))
 	c.sem = make(chan struct{}, opts.Concurrency)
 	c.cache = newResponseCache(opts.CacheDir, opts.NoCache)
+	c.mu.Unlock()
+
+	if strings.TrimSpace(opts.Profile) != "" {
+		_ = c.SetProfile(opts.Profile)
+	}
 }
 
 func (c *Client) options() port.HTTPOptions {
@@ -142,7 +148,7 @@ func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, err
 	// Draft/inactive seller listings return 403/404 unauthenticated; retry with
 	// configured local credentials without caching or interactive elicitation.
 	if (errors.Is(err, ErrNotFound) || errors.Is(err, ErrBlocked)) && !c.options().Offline {
-		path, pathErr := authFilePath()
+		path, _, pathErr := c.authFilePath()
 		if creds, credErr := c.inspectCreds(path, pathErr); credErr == nil && !creds.isEmpty() {
 			if body, authErr := c.doAuthed(ctx, http.MethodGet, url, nil, true, false); authErr == nil {
 				if decErr := json.Unmarshal(body, &resp); decErr == nil {

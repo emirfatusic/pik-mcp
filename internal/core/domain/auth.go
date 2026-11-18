@@ -38,9 +38,19 @@ const (
 type AuthStatus struct {
 	Authenticated bool         `json:"authenticated"`
 	Source        AuthSource   `json:"source"`
+	ActiveProfile string       `json:"active_profile,omitempty"`
 	Username      string       `json:"username,omitempty"`
 	ConfigPath    string       `json:"config_path,omitempty"`
 	SavedAt       *time.Time   `json:"saved_at,omitempty"`
 	Profile       *UserProfile `json:"profile,omitempty"`
 	Error         string       `json:"error,omitempty"`
+}
+
+// AuthProfileInfo summarizes one stored authentication profile on disk.
+type AuthProfileInfo struct {
+	Name       string     `json:"name"`
+	Active     bool       `json:"active"`
+	Username   string     `json:"username,omitempty"`
+	ConfigPath string     `json:"config_path"`
+	SavedAt    *time.Time `json:"saved_at,omitempty"`
 }

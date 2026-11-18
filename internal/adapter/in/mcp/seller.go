@@ -315,6 +315,93 @@ func registerAccountReadTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	})
 }
 
+type writeAuditMeta struct {
+	listingID   int
+	dryRunTotal *float64
+	outcome     string
+}
+
+func runWriteTool[T any](
+	ctx context.Context,
+	gateway port.OlxGateway,
+	req *mcpsdk.CallToolRequest,
+	toolName string,
+	initialListingID int,
+	precheck func(*writeAuditMeta) error,
+	fn func(context.Context, *writeAuditMeta) (T, error),
+) (*mcpsdk.CallToolResult, T, error) {
+	var zero T
+	clientID := clientIDFromRequest(ctx, req)
+	meta := &writeAuditMeta{listingID: initialListingID}
+
+	if err := checkWriteScope(ctx, req, toolName); err != nil {
+		recordAudit(AuditEntry{
+			Tool:      toolName,
+			ListingID: meta.listingID,
+			ClientID:  clientID,
+			Outcome:   "denied_scope",
+			Error:     err.Error(),
+		})
+		return nil, zero, err
+	}
+
+	if precheck != nil {
+		if err := precheck(meta); err != nil {
+			outcome := meta.outcome
+			if outcome == "" {
+				outcome = "error"
+			}
+			recordAudit(AuditEntry{
+				Tool:        toolName,
+				ListingID:   meta.listingID,
+				ClientID:    clientID,
+				Outcome:     outcome,
+				DryRunTotal: meta.dryRunTotal,
+				Error:       err.Error(),
+			})
+			return nil, zero, err
+		}
+	}
+
+	elicitRes, res, err := runWithAuth(ctx, gateway, req, func(c context.Context) (T, error) {
+		return fn(c, meta)
+	})
+	if elicitRes != nil {
+		recordAudit(AuditEntry{
+			Tool:        toolName,
+			ListingID:   meta.listingID,
+			ClientID:    clientID,
+			Outcome:     "elicitation_required",
+			DryRunTotal: meta.dryRunTotal,
+		})
+		return elicitRes, zero, nil
+	}
+	if err != nil {
+		outcome := meta.outcome
+		if outcome == "" {
+			outcome = "error"
+		}
+		recordAudit(AuditEntry{
+			Tool:        toolName,
+			ListingID:   meta.listingID,
+			ClientID:    clientID,
+			Outcome:     outcome,
+			DryRunTotal: meta.dryRunTotal,
+			Error:       err.Error(),
+		})
+		return nil, zero, err
+	}
+
+	recordAudit(AuditEntry{
+		Tool:        toolName,
+		ListingID:   meta.listingID,
+		ClientID:    clientID,
+		Outcome:     "success",
+		DryRunTotal: meta.dryRunTotal,
+	})
+	return nil, res, nil
+}
+
 func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "create_listing",
@@ -322,16 +409,22 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Create a new OLX.ba listing in DRAFT status. Accepts validated category attributes via attributes=[{id, value}] or attrs=['CODE:VALUE']. Follow up with upload_listing_images and publish_listing (or update_listing).",
 		Annotations: writeOnceAnnotations("Create OLX draft listing"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support listing creation")
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "create_listing", 0, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support listing creation")
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			payload, err := in.toDomain(c, gateway)
 			if err != nil {
 				return domain.ListingMutationResult{}, err
 			}
-			return wg.CreateListing(c, payload)
+			res, err := wg.CreateListing(c, payload)
+			if err == nil && res.ID > 0 {
+				meta.listingID = res.ID
+			}
+			return res, err
 		})
 	})
 
@@ -342,11 +435,13 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			"IMPORTANT: On OLX.ba, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active (same as publish_listing).",
 		Annotations: writeIdempotentAnnotations("Update OLX listing"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support listing updates")
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "update_listing", in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support listing updates")
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			payload, err := in.toDomain(c, gateway)
 			if err != nil {
 				return domain.ListingMutationResult{}, err
@@ -396,17 +491,20 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Permanently and irreversibly delete an OLX.ba listing via DELETE /listings/:id. Requires confirm=true.",
 		Annotations: destructiveAnnotations("Delete listing permanently"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in confirmListingIDArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support listing deletion")
-		}
-		if in.ID <= 0 {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("id must be positive")
-		}
-		if !in.Confirm {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("delete_listing is irreversible; re-call with confirm=true to delete listing %d", in.ID)
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "delete_listing", in.ID, func(meta *writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support listing deletion")
+			}
+			if in.ID <= 0 {
+				return fmt.Errorf("id must be positive")
+			}
+			if !in.Confirm {
+				meta.outcome = "confirm_required"
+				return fmt.Errorf("delete_listing is irreversible; re-call with confirm=true to delete listing %d", in.ID)
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			return wg.DeleteListing(c, in.ID)
 		})
 	})
@@ -417,11 +515,13 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Upload one or more local image files or http(s):// image URLs to a listing (multipart images[], max 15 MB per image; jpeg/png/webp/avif/heic).",
 		Annotations: writeOnceAnnotations("Upload listing images"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in uploadImagesArgs) (*mcpsdk.CallToolResult, domain.ImageUploadResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ImageUploadResult{}, fmt.Errorf("gateway does not support image uploads")
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ImageUploadResult, error) {
+		return runWriteTool(ctx, gateway, req, "upload_listing_images", in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support image uploads")
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ImageUploadResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			return wg.UploadListingImages(c, in.ID, in.Sources)
 		})
 	})
@@ -432,17 +532,20 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Remove an image from a listing by image_id via POST /listings/:id/image-delete. Requires confirm=true.",
 		Annotations: destructiveAnnotations("Delete listing image"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in deleteImageArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support image deletion")
-		}
-		if in.ID <= 0 || strings.TrimSpace(in.ImageID) == "" {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("positive listing id and image_id are required")
-		}
-		if !in.Confirm {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("delete_listing_image is destructive; re-call with confirm=true to delete image %q from listing %d", in.ImageID, in.ID)
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "delete_listing_image", in.ID, func(meta *writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support image deletion")
+			}
+			if in.ID <= 0 || strings.TrimSpace(in.ImageID) == "" {
+				return fmt.Errorf("positive listing id and image_id are required")
+			}
+			if !in.Confirm {
+				meta.outcome = "confirm_required"
+				return fmt.Errorf("delete_listing_image is destructive; re-call with confirm=true to delete image %q from listing %d", in.ImageID, in.ID)
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			return wg.DeleteListingImage(c, in.ID, in.ImageID)
 		})
 	})
@@ -453,11 +556,13 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Promote image_id to the listing's cover image via POST /listings/:id/image-main.",
 		Annotations: writeIdempotentAnnotations("Set main cover image"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in mainImageArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support setting main image")
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "set_main_listing_image", in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support setting main image")
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			return wg.SetMainListingImage(c, in.ID, in.ImageID)
 		})
 	})
@@ -468,35 +573,38 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Sponsor a listing via POST /listings/:id/sponsore (SPENDS REAL OLX CREDITS). Always checks live price via get_sponsor_price first and requires confirm=true (and optional expected_total guard).",
 		Annotations: destructiveAnnotations("Sponsor listing (spends credits)"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in sponsorListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support sponsoring listings")
-		}
-		ag, hasAcct := port.AsAccountGateway(gateway)
-		if !hasAcct {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support mandatory sponsorship price check")
-		}
 		sReq := domain.SponsorPriceRequest{
 			Type:         in.Type,
 			Days:         in.Days,
 			RefreshEvery: in.RefreshEvery,
 			Locations:    in.Locations,
 		}
-		if err := sReq.Validate(); err != nil {
-			return nil, domain.ListingMutationResult{}, err
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "sponsor_listing", in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support sponsoring listings")
+			}
+			if _, hasAcct := port.AsAccountGateway(gateway); !hasAcct {
+				return fmt.Errorf("gateway does not support mandatory sponsorship price check")
+			}
+			return sReq.Validate()
+		}, func(c context.Context, meta *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
+			ag, _ := port.AsAccountGateway(gateway)
 			price, err := ag.SponsorPrice(c, in.ID, sReq)
 			if err != nil {
 				return domain.ListingMutationResult{}, fmt.Errorf("sponsorship price check failed: %w", err)
 			}
+			total := price.Total
+			meta.dryRunTotal = &total
 			if !in.Confirm {
+				meta.outcome = "confirm_required"
 				return domain.ListingMutationResult{}, fmt.Errorf(
 					"sponsor_listing spends %.2f KM of real OLX credits (search=%.2f, refresh=%.2f, locations=%.2f, extras=%.2f). Confirm with the user and re-call with confirm=true and expected_total=%.2f",
 					price.Total, price.Search, price.Refresh, price.Locations, price.Extras, price.Total,
 				)
 			}
 			if in.ExpectedTotal != nil && *in.ExpectedTotal != price.Total {
+				meta.outcome = "aborted"
 				return domain.ListingMutationResult{}, fmt.Errorf(
 					"sponsorship price %.2f KM does not match expected_total %.2f KM; aborting without spending credits",
 					price.Total, *in.ExpectedTotal,
@@ -519,12 +627,14 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		Description: "Set a discounted price in KM for 3, 7, or 30 days via POST /listings/:id/discount. Note: price is the new final discounted price in KM, not the discount delta.",
 		Annotations: writeIdempotentAnnotations("Set listing discount price"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in discountArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support discounts")
-		}
 		dReq := domain.DiscountRequest{Price: in.Price, Days: in.Days}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "set_discount", in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support discounts")
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			return wg.SetDiscount(c, in.ID, dReq)
 		})
 	})
@@ -550,11 +660,13 @@ func registerSimpleListingMutation(
 		Description: desc,
 		Annotations: ann,
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in listingIDArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
-		wg, ok := port.AsWriteGateway(gateway)
-		if !ok {
-			return nil, domain.ListingMutationResult{}, fmt.Errorf("gateway does not support %s", name)
-		}
-		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, name, in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support %s", name)
+			}
+			return nil
+		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
 			return fn(wg, c, in.ID)
 		})
 	})

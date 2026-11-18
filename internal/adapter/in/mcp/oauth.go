@@ -37,10 +37,11 @@ const (
 // endpoint. There is a single owner: the consent page is gated by the CLI
 // --token, and every grant gets the fixed user "owner".
 type oauthServer struct {
-	srv       *oauthserver.Server
-	issuer    string
-	gateToken string
-	clients   *fileClientStore
+	srv          *oauthserver.Server
+	issuer       string
+	gateToken    string
+	clients      *fileClientStore
+	enableWrites bool
 }
 
 // newOAuthServer wires the authorization server. issuer is the public base
@@ -48,6 +49,10 @@ type oauthServer struct {
 // locally); gateToken is the token required on the consent page; dataDir
 // persists clients and tokens across restarts.
 func newOAuthServer(issuer, gateToken, dataDir string) (*oauthServer, error) {
+	return newOAuthServerWithOptions(issuer, gateToken, dataDir, true)
+}
+
+func newOAuthServerWithOptions(issuer, gateToken, dataDir string, enableWrites bool) (*oauthServer, error) {
 	mgr := manage.NewDefaultManager()
 	mgr.SetAuthorizeCodeExp(oauthCodeExp)
 	mgr.SetAuthorizeCodeTokenCfg(&manage.Config{
@@ -91,9 +96,24 @@ func newOAuthServer(issuer, gateToken, dataDir string) (*oauthServer, error) {
 	}
 	srv.Config.ForcePKCE = true
 
-	o := &oauthServer{srv: srv, issuer: strings.TrimSuffix(issuer, "/"), gateToken: gateToken, clients: clients}
+	o := &oauthServer{
+		srv:          srv,
+		issuer:       strings.TrimSuffix(issuer, "/"),
+		gateToken:    gateToken,
+		clients:      clients,
+		enableWrites: enableWrites,
+	}
 	srv.SetUserAuthorizationHandler(func(w http.ResponseWriter, r *http.Request) (string, error) {
 		return o.consent(w, r)
+	})
+	srv.SetAuthorizeScopeHandler(func(_ http.ResponseWriter, r *http.Request) (string, error) {
+		return normalizeGrantedScope(r.FormValue("granted_scope"), r.FormValue("scope"))
+	})
+	srv.SetRefreshingScopeHandler(func(tgr *oauth2.TokenGenerateRequest, oldScope string) (bool, error) {
+		if strings.TrimSpace(tgr.Scope) == "" {
+			return true, nil
+		}
+		return isScopeSubset(tgr.Scope, oldScope), nil
 	})
 	return o, nil
 }
@@ -117,6 +137,7 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 			Resource:               o.issuer + "/",
 			AuthorizationServers:   []string{o.issuer},
 			ResourceName:           "OLX.ba MCP",
+			ScopesSupported:        []string{scopeRead, scopeWrite},
 			BearerMethodsSupported: []string{"header"},
 		}).ServeHTTP(w, r)
 	}))
@@ -148,6 +169,9 @@ func (o *oauthServer) verifier(ctx context.Context, token string, req *http.Requ
 		Scopes:     strings.Fields(ti.GetScope()),
 		Expiration: ti.GetAccessCreateAt().Add(ti.GetAccessExpiresIn()),
 		UserID:     ti.GetUserID(),
+		Extra: map[string]any{
+			"client_id": ti.GetClientID(),
+		},
 	}, nil
 }
 
@@ -164,6 +188,10 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 			o.consentPage(w, r, "invalid access token")
 			return "", nil
 		}
+		if _, err := normalizeGrantedScope(r.FormValue("granted_scope"), r.FormValue("scope")); err != nil {
+			o.consentPage(w, r, err.Error())
+			return "", nil
+		}
 		return "owner", nil
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -171,11 +199,65 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 	}
 }
 
+func splitScopeTokens(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ','
+	})
+}
+
+func normalizeGrantedScope(granted, requested string) (string, error) {
+	source := strings.TrimSpace(granted)
+	explicit := source != ""
+	if !explicit {
+		source = strings.TrimSpace(requested)
+	}
+	if source == "" {
+		return scopeRead, nil
+	}
+	hasWrite := false
+	hasRead := false
+	for _, tok := range splitScopeTokens(source) {
+		switch strings.ToLower(tok) {
+		case scopeRead:
+			hasRead = true
+		case scopeWrite:
+			hasWrite = true
+		default:
+			if explicit {
+				return "", fmt.Errorf("unsupported scope %q (allowed: read, read write)", tok)
+			}
+		}
+	}
+	if hasWrite {
+		return scopeRead + " " + scopeWrite, nil
+	}
+	if hasRead || !explicit {
+		return scopeRead, nil
+	}
+	return scopeRead, nil
+}
+
+func isScopeSubset(requested, granted string) bool {
+	allowed := map[string]bool{}
+	for _, tok := range splitScopeTokens(granted) {
+		allowed[strings.ToLower(tok)] = true
+	}
+	for _, tok := range splitScopeTokens(requested) {
+		if !allowed[strings.ToLower(tok)] {
+			return false
+		}
+	}
+	return true
+}
+
 type consentData struct {
-	ClientName  string
-	RedirectURI string
-	Error       string
-	Fields      map[string]string // hidden echo of the authorize params
+	ClientName     string
+	RedirectURI    string
+	RequestedScope string
+	DefaultGrant   string
+	EnableWrites   bool
+	Error          string
+	Fields         map[string]string // hidden echo of the authorize params
 }
 
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
@@ -187,8 +269,14 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 {{if .Error}}<p style="color: #b00"><strong>{{.Error}}</strong></p>{{end}}
 <p><strong>{{.ClientName}}</strong> is requesting access to your OLX.ba MCP server.</p>
 <p>Redirect URI: <code>{{.RedirectURI}}</code></p>
+{{if .RequestedScope}}<p>Requested scope: <code>{{.RequestedScope}}</code></p>{{end}}
 <form method="post" action="/oauth/authorize">
 {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+<fieldset style="margin: 1rem 0; padding: .75rem 1rem; border: 1px solid #ccc">
+<legend>Access scope</legend>
+<p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read"{{if eq .DefaultGrant "read"}} checked{{end}}> <strong><code>read</code></strong> — Search, analytics, watches, and read-only account inspection</label></p>
+<p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read write"{{if eq .DefaultGrant "read write"}} checked{{end}}> <strong><code>read write</code></strong> — Includes seller write mutations (create, edit, publish, delete, sponsor){{if not .EnableWrites}} <em>(server started without --enable-writes)</em>{{end}}</label></p>
+</fieldset>
 <p><label for="gate_token">Access token (printed by the server at startup):<br>
 <input type="password" id="gate_token" name="gate_token" autocomplete="off" required style="width: 100%; padding: .5rem"></label></p>
 <p><button type="submit" style="padding: .5rem 1.5rem">Allow access</button></p>
@@ -200,6 +288,13 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 	if c, err := o.clients.GetByID(r.Context(), r.FormValue("client_id")); err == nil && c != nil {
 		if rc, ok := c.(*registeredClient); ok && rc.Name != "" {
 			name = rc.Name
+		}
+	}
+	reqScope := strings.TrimSpace(r.FormValue("scope"))
+	defaultGrant := scopeRead
+	if granted, err := normalizeGrantedScope(r.FormValue("granted_scope"), reqScope); err == nil {
+		if granted == scopeRead+" "+scopeWrite && (r.FormValue("granted_scope") != "" || o.enableWrites) {
+			defaultGrant = granted
 		}
 	}
 	fields := map[string]string{
@@ -214,10 +309,13 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if err := consentTmpl.Execute(w, consentData{
-		ClientName:  name,
-		RedirectURI: r.FormValue("redirect_uri"),
-		Error:       errMsg,
-		Fields:      fields,
+		ClientName:     name,
+		RedirectURI:    r.FormValue("redirect_uri"),
+		RequestedScope: reqScope,
+		DefaultGrant:   defaultGrant,
+		EnableWrites:   o.enableWrites,
+		Error:          errMsg,
+		Fields:         fields,
 	}); err != nil {
 		// Body already started; nothing useful to do.
 		return
@@ -233,6 +331,7 @@ func (o *oauthServer) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"authorization_endpoint":                o.issuer + "/oauth/authorize",
 		"token_endpoint":                        o.issuer + "/oauth/token",
 		"registration_endpoint":                 o.issuer + "/oauth/register",
+		"scopes_supported":                      []string{scopeRead, scopeWrite},
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"token_endpoint_auth_methods_supported": []string{"none"},

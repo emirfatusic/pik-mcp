@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -45,6 +46,7 @@ type mcpModel struct {
 	proc    *mcpProcess
 	logs    []string
 	logSel  int // index of the last visible log line; -1 = follow bottom
+	profile string
 }
 
 // logLineMsg is one line of server output.
@@ -275,7 +277,11 @@ func (m mcpModel) start() (mcpModel, tea.Cmd) {
 		m.err = "save: " + err.Error()
 		return m, nil
 	}
-	p, err := startMCPProcess(m.cfg.args())
+	args := m.cfg.args()
+	if p := strings.TrimSpace(m.profile); p != "" && p != "default" {
+		args = append(args, "--profile", p)
+	}
+	p, err := startMCPProcess(args)
 	if err != nil {
 		m.err = "start: " + err.Error()
 		return m, nil
