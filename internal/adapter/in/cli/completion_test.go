@@ -134,12 +134,30 @@ func TestDynamicCompletions(t *testing.T) {
 		t.Errorf("--profile completions unexpected:\n%s", profiles)
 	}
 
-	// 7. Nested subcommand flag completion (`listings discount set --days`).
+	// 7. Nested subcommand flag completion (`listings discount set --days` & `--percent`, `listings sync`, `listings refresh --min-age`).
 	days := runComplete("bash", "listings", "discount", "set", "--days", "")
 	for _, want := range []string{"3", "7", "30"} {
 		if !strings.Contains(days, want) {
 			t.Errorf("discount --days missing %q:\n%s", want, days)
 		}
+	}
+	pcts := runComplete("bash", "listings", "discount", "set", "--percent", "")
+	if !strings.Contains(pcts, "10") || !strings.Contains(pcts, "20") {
+		t.Errorf("discount --percent unexpected:\n%s", pcts)
+	}
+	listingsSubs := runComplete("bash", "listings", "")
+	if !strings.Contains(listingsSubs, "sync") {
+		t.Errorf("listings subcommands missing sync:\n%s", listingsSubs)
+	}
+	refreshFlags := runComplete("bash", "listings", "refresh", "--")
+	for _, want := range []string{"--all", "--free-only", "--no-free-only", "--dry-run", "--report", "--min-age"} {
+		if !strings.Contains(refreshFlags, want) {
+			t.Errorf("listings refresh flags missing %q:\n%s", want, refreshFlags)
+		}
+	}
+	minAges := runComplete("bash", "listings", "refresh", "--min-age", "")
+	if !strings.Contains(minAges, "24h") || !strings.Contains(minAges, "7d") {
+		t.Errorf("listings refresh --min-age unexpected:\n%s", minAges)
 	}
 	_ = domain.SchemaVersion
 }

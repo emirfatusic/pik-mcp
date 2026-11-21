@@ -351,6 +351,12 @@ func flagValueCompletions(node *kong.Node, f *kong.Flag, gateway port.OlxGateway
 			}
 		case "refresh-every":
 			raw = valuesToItems("0", "3", "6", "8", "24")
+		case "min-age":
+			raw = valuesToItems("6h", "12h", "24h", "48h", "7d")
+		case "percent":
+			if strings.Contains(path, "discount") {
+				raw = valuesToItems("5", "10", "15", "20", "25", "30")
+			}
 		case "type":
 			if strings.Contains(path, "sponsor") {
 				raw = valuesToItems("0", "1", "2")
