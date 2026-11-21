@@ -30,6 +30,10 @@ func Run(ctx context.Context, gateway port.OlxGateway) error {
 
 type tabID int
 
+type switchTabMsg struct {
+	delta int
+}
+
 const (
 	tabSearch tabID = iota
 	tabAccount
@@ -93,8 +97,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mcp.resize(msg.Width, msg.Height-2)
 		return m, nil
 
+	case switchTabMsg:
+		m.tab = (m.tab + tabID(msg.delta) + tabCount) % tabCount
+		return m, nil
+
 	case accountStatusMsg, accountLoginMsg, accountLogoutMsg,
-		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg:
+		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg,
+		editorDetailLoadedMsg, editorCategoryDetailMsg, editorCategorySearchMsg,
+		editorCreateOrUpdateMsg, editorImageUploadedMsg, editorPublishedMsg:
 		var cmd tea.Cmd
 		m.account, cmd = m.account.Update(msg)
 		m.mcp.profile = m.account.activeProfile()
@@ -120,10 +130,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if key.Matches(msg, keys.tabNext) {
+			if m.tab == tabAccount && m.account.capturesTab() {
+				var cmd tea.Cmd
+				m.account, cmd = m.account.Update(msg)
+				return m, cmd
+			}
+			if m.tab == tabAccount && m.account.hasUnsavedEditorChanges() {
+				m.account.inv.editor.requestTabSwitch(1)
+				return m, nil
+			}
 			m.tab = (m.tab + 1) % tabCount
 			return m, nil
 		}
 		if key.Matches(msg, keys.tabPrev) {
+			if m.tab == tabAccount && m.account.hasUnsavedEditorChanges() {
+				m.account.inv.editor.requestTabSwitch(-1)
+				return m, nil
+			}
 			m.tab = (m.tab + tabCount - 1) % tabCount
 			return m, nil
 		}

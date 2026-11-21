@@ -67,7 +67,10 @@ func runNonTickCmds(m Model, cmd tea.Cmd) Model {
 		}
 		return m
 	case accountStatusMsg, accountLoginMsg, accountLogoutMsg,
-		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg:
+		accountInventoryMsg, accountQuotasMsg, accountDetailMsg, accountPriceHintMsg, accountMutationMsg,
+		editorDetailLoadedMsg, editorCategoryDetailMsg, editorCategorySearchMsg,
+		editorCreateOrUpdateMsg, editorImageUploadedMsg, editorPublishedMsg,
+		pickerFetchedMsg, attributesFetchedMsg, switchTabMsg:
 		next, nextCmd := m.Update(v)
 		return runNonTickCmds(next.(Model), nextCmd)
 	default:
@@ -336,13 +339,13 @@ func TestTUISellerInventoryStatesPaginationAndDetail(t *testing.T) {
 		t.Fatalf("expected accFieldInventory focus, got %v", m.account.focus)
 	}
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{']'}})
 	m = runNonTickCmds(updated.(Model), cmd)
 	if !strings.Contains(m.View(), "Passat B8") {
 		t.Fatalf("expected page 2 listing Passat B8:\n%s", m.View())
 	}
 
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'['}})
 	m = runNonTickCmds(updated.(Model), cmd)
 	if !strings.Contains(m.View(), "Golf 7 TDI") {
 		t.Fatalf("expected page 1 listing Golf 7 TDI:\n%s", m.View())

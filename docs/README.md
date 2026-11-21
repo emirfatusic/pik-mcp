@@ -61,8 +61,6 @@ The following OLX.ba website features are **not exposed** in the public API docu
 Because official API coverage is complete, future work focuses on **power-seller automation, TUI ergonomics, and distribution**.
 
 ### Priority 2 — Power-Seller & Bulk Workflows
-5. **[Full Listing Creation & Editing in TUI](./05-tui-full-listing-editor.md)**
-   - Multi-step create wizard (`n`) and full listing editor (`E`) in the TUI `Account` tab reusing pickers and attribute editors, plus image upload/delete inside the image modal.
 6. **[Quota-Aware Auto-Refresh Scheduler](./06-auto-refresh-scheduler.md)**
    - `pik listings auto-refresh` (`--once` / `--interval`) respecting `RefreshLimits`, `--reserve-free`, `--min-age`, and `--window` with a hard zero-paid-credits guarantee.
 

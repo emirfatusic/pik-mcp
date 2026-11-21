@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -47,6 +48,12 @@ type attributeModel struct {
 	current domain.AttributeDescriptor
 	values  map[string]bool
 	touched bool
+
+	// Write-mode fields (used by listingEditorModel to emit ListingAttributeInput).
+	writeMode          bool
+	writeVals          map[string]any
+	pendingDetailAttrs []domain.Attribute
+	dirty              bool
 }
 
 // attributesFetchedMsg delivers a category's attribute descriptors.
@@ -130,6 +137,22 @@ func newAttributeModel(ctx context.Context, gateway port.OlxGateway,
 	}
 }
 
+// newWriteAttributeModel constructs an attributeModel configured for listing
+// creation/editing: single-select enums/booleans, scalar numbers and strings,
+// required-field badges, and ListingAttributeInput output.
+func newWriteAttributeModel(ctx context.Context, gateway port.OlxGateway,
+	categoryID, width, height int, existing []domain.Attribute) attributeModel {
+
+	a := newAttributeModel(ctx, gateway, categoryID, width, height, nil)
+	a.writeMode = true
+	a.writeVals = map[string]any{}
+	a.input.CharLimit = 128
+	if len(existing) > 0 {
+		a.pendingDetailAttrs = append([]domain.Attribute(nil), existing...)
+	}
+	return a
+}
+
 func (a attributeModel) fetch() tea.Cmd {
 	return func() tea.Msg {
 		attrs, err := a.gateway.CategoryAttributes(a.ctx, a.categoryID)
@@ -156,6 +179,10 @@ func (a attributeModel) Update(msg tea.Msg) (attributeModel, tea.Cmd, bool) {
 		}
 		a.set = msg.set
 		a.err = ""
+		if a.writeMode && len(a.pendingDetailAttrs) > 0 {
+			a.applyDetailAttrs(a.pendingDetailAttrs)
+			a.pendingDetailAttrs = nil
+		}
 		a.showList()
 		return a, nil, false
 
@@ -240,13 +267,23 @@ func (a attributeModel) updateKey(msg tea.KeyMsg) (attributeModel, tea.Cmd, bool
 		return a, nil, false
 	case key.Matches(msg, keys.clear):
 		if it, ok := a.list.SelectedItem().(attributeItem); ok {
-			delete(a.filters, it.code)
+			if a.writeMode {
+				delete(a.writeVals, it.code)
+				a.dirty = true
+			} else {
+				delete(a.filters, it.code)
+			}
 			a.err = ""
 			a.rebuildList(it.code)
 		}
 		return a, nil, false
 	case key.Matches(msg, keys.clearAll):
-		a.filters = map[string]domain.AttributeFilter{}
+		if a.writeMode {
+			a.writeVals = map[string]any{}
+			a.dirty = true
+		} else {
+			a.filters = map[string]domain.AttributeFilter{}
+		}
 		a.err = ""
 		a.rebuildList("")
 		return a, nil, false
@@ -275,7 +312,17 @@ func (a *attributeModel) rebuildList(selectCode string) {
 		if title == "" {
 			title = d.Code
 		}
-		if filter, ok := a.filters[d.Code]; ok {
+		if a.writeMode {
+			reqTag := ""
+			if d.Required {
+				reqTag = " [required]"
+			}
+			if val, ok := a.writeVals[d.Code]; ok {
+				title = "✓ " + title + reqTag + "  " + formatWriteAttrValue(d, val)
+			} else if d.Required {
+				title = "* " + title + reqTag
+			}
+		} else if filter, ok := a.filters[d.Code]; ok {
 			title = "✓ " + title + "  " + formatAttributeFilter(filter)
 		}
 		items = append(items, attributeItem{code: d.Code, title: title, group: d.GroupName})
@@ -307,19 +354,32 @@ func (a *attributeModel) openAttribute(code string) {
 	switch {
 	case d.Type == "number":
 		a.step = attrStepNumber
-		a.input.Placeholder = "value or min-max"
-		if filter, ok := a.filters[d.Code]; ok {
-			a.input.SetValue(strings.Join(filter.Values, ","))
+		if a.writeMode {
+			a.input.Placeholder = "enter number"
+			if val, ok := a.writeVals[d.Code]; ok {
+				a.input.SetValue(formatWriteAttrRaw(val))
+			} else {
+				a.input.SetValue("")
+			}
 		} else {
-			a.input.SetValue("")
+			a.input.Placeholder = "value or min-max"
+			if filter, ok := a.filters[d.Code]; ok {
+				a.input.SetValue(strings.Join(filter.Values, ","))
+			} else {
+				a.input.SetValue("")
+			}
 		}
 		a.input.CursorEnd()
 		a.input.Focus() //nolint:errcheck // blink cmd is cosmetic
-	case d.Type == "bool" || len(d.Values) > 0:
+	case d.Type == "bool" || d.InputType == "checkbox" || len(d.Values) > 0:
 		a.step = attrStepValues
 		a.values = map[string]bool{}
 		a.touched = false
-		if filter, ok := a.filters[d.Code]; ok {
+		if a.writeMode {
+			if val, ok := a.writeVals[d.Code]; ok {
+				a.values[formatWriteAttrRaw(val)] = true
+			}
+		} else if filter, ok := a.filters[d.Code]; ok {
 			for _, v := range filter.Values {
 				a.values[v] = true
 			}
@@ -330,6 +390,16 @@ func (a *attributeModel) openAttribute(code string) {
 		items := a.valueItems()
 		a.list.SetItems(items) //nolint:errcheck // no error path
 		a.list.Select(a.initialValueIndex(items))
+	case a.writeMode:
+		a.step = attrStepNumber
+		a.input.Placeholder = "enter value"
+		if val, ok := a.writeVals[d.Code]; ok {
+			a.input.SetValue(formatWriteAttrRaw(val))
+		} else {
+			a.input.SetValue("")
+		}
+		a.input.CursorEnd()
+		a.input.Focus() //nolint:errcheck // blink cmd is cosmetic
 	default:
 		a.err = fmt.Sprintf("%s has no interactive choices", d.Code)
 	}
@@ -372,7 +442,7 @@ func (a *attributeModel) toggleValue() {
 	idx := a.list.Index()
 	if it.any {
 		a.values = map[string]bool{}
-	} else if a.current.Type == "bool" {
+	} else if a.current.Type == "bool" || a.current.InputType == "checkbox" || a.writeMode {
 		a.values = map[string]bool{it.value: true}
 	} else if a.values[it.value] {
 		delete(a.values, it.value)
@@ -391,6 +461,45 @@ func (a *attributeModel) toggleValue() {
 func (a *attributeModel) applyValues() {
 	it, ok := a.list.SelectedItem().(valueItem)
 	if !ok {
+		return
+	}
+	if a.writeMode {
+		if it.any {
+			delete(a.writeVals, a.current.Code)
+			a.dirty = true
+			a.showList()
+			return
+		}
+		chosen := ""
+		if a.current.Type == "bool" || a.current.InputType == "checkbox" {
+			chosen = it.value
+		} else {
+			for _, v := range a.current.Values {
+				if a.values[v] {
+					chosen = v
+					break
+				}
+			}
+			if chosen == "" && !a.touched {
+				chosen = it.value
+			}
+		}
+		if chosen == "" {
+			delete(a.writeVals, a.current.Code)
+			a.dirty = true
+			a.showList()
+			return
+		}
+		resolved, err := domain.ResolveWriteAttributes(a.set, []string{a.current.Code + ":" + chosen})
+		if err != nil {
+			a.err = err.Error()
+			return
+		}
+		if len(resolved) > 0 {
+			a.writeVals[a.current.Code] = resolved[0].Value
+			a.dirty = true
+		}
+		a.showList()
 		return
 	}
 	if it.any {
@@ -432,6 +541,25 @@ func (a *attributeModel) applyValues() {
 
 func (a *attributeModel) applyNumber() {
 	raw := strings.TrimSpace(a.input.Value())
+	if a.writeMode {
+		if raw == "" {
+			delete(a.writeVals, a.current.Code)
+			a.dirty = true
+			a.showList()
+			return
+		}
+		resolved, err := domain.ResolveWriteAttributes(a.set, []string{a.current.Code + ":" + raw})
+		if err != nil {
+			a.err = err.Error()
+			return
+		}
+		if len(resolved) > 0 {
+			a.writeVals[a.current.Code] = resolved[0].Value
+			a.dirty = true
+		}
+		a.showList()
+		return
+	}
 	if raw == "" {
 		delete(a.filters, a.current.Code)
 		a.showList()
@@ -507,6 +635,13 @@ func (a attributeModel) status() string {
 	if len(a.set.Descriptors) == 0 {
 		return "no attributes"
 	}
+	if a.writeMode {
+		miss := len(a.missingRequired())
+		if miss > 0 {
+			return fmt.Sprintf("%d set · %d required missing", len(a.writeVals), miss)
+		}
+		return fmt.Sprintf("%d set", len(a.writeVals))
+	}
 	return fmt.Sprintf("%d selected", len(a.filters))
 }
 
@@ -526,7 +661,16 @@ func (a attributeModel) View() string {
 	switch a.step {
 	case attrStepNumber:
 		hint := "Enter a value or a min-max range."
-		if a.current.Min != nil && a.current.Max != nil {
+		if a.writeMode {
+			if a.current.Type == "number" {
+				hint = "Enter a numeric value."
+				if a.current.Min != nil && a.current.Max != nil {
+					hint = fmt.Sprintf("Enter a number between %g and %g.", *a.current.Min, *a.current.Max)
+				}
+			} else {
+				hint = "Enter a text value for this attribute."
+			}
+		} else if a.current.Min != nil && a.current.Max != nil {
 			hint = fmt.Sprintf("Range %g-%g. Enter a value or min-max.", *a.current.Min, *a.current.Max)
 		}
 		if a.current.Unit != "" {
@@ -538,9 +682,11 @@ func (a attributeModel) View() string {
 			styleDim.Render(truncateWidth(hint, a.width)),
 			"",
 			a.input.View(),
-			"",
-			styleDim.Render("enter apply · esc cancel"),
 		}
+		if a.err != "" {
+			lines = append(lines, "", styleError.Render(truncateWidth(a.err, a.width)))
+		}
+		lines = append(lines, "", styleDim.Render("enter apply · esc cancel"))
 		return lipgloss.JoinVertical(lipgloss.Left, lines...)
 	default:
 		return a.list.View()
@@ -561,4 +707,122 @@ func formatAttributeFilter(filter domain.AttributeFilter) string {
 		value += " " + filter.Descriptor.Unit
 	}
 	return value
+}
+
+func (a attributeModel) inSubStep() bool {
+	return a.step != attrStepList || a.list.SettingFilter()
+}
+
+// writeAttributes converts write-mode selections into deterministic
+// ListingAttributeInput pairs suitable for POST/PUT /listings.
+func (a attributeModel) writeAttributes() []domain.ListingAttributeInput {
+	if !a.writeMode || len(a.writeVals) == 0 {
+		return nil
+	}
+	out := make([]domain.ListingAttributeInput, 0, len(a.writeVals))
+	for _, d := range a.set.Descriptors {
+		val, ok := a.writeVals[d.Code]
+		if !ok || d.ID <= 0 {
+			continue
+		}
+		out = append(out, domain.ListingAttributeInput{ID: d.ID, Value: val})
+	}
+	return out
+}
+
+// missingRequired returns all required category attributes that do not yet
+// have a write-mode value.
+func (a attributeModel) missingRequired() []domain.AttributeDescriptor {
+	if !a.writeMode {
+		return nil
+	}
+	var missing []domain.AttributeDescriptor
+	for _, d := range a.set.Descriptors {
+		if !d.Required {
+			continue
+		}
+		val, ok := a.writeVals[d.Code]
+		if !ok || val == nil {
+			missing = append(missing, d)
+			continue
+		}
+		if s, isStr := val.(string); isStr && strings.TrimSpace(s) == "" {
+			missing = append(missing, d)
+		}
+	}
+	return missing
+}
+
+func (a *attributeModel) applyDetailAttrs(attrs []domain.Attribute) {
+	if a.writeVals == nil {
+		a.writeVals = map[string]any{}
+	}
+	for _, attr := range attrs {
+		var d domain.AttributeDescriptor
+		var ok bool
+		if attr.Code != "" {
+			d, ok = a.set.Find(attr.Code)
+		}
+		if !ok && attr.ID > 0 {
+			d, ok = a.set.Find(strconv.Itoa(attr.ID))
+		}
+		if !ok && attr.Name != "" {
+			d, ok = a.set.Find(attr.Name)
+		}
+		if !ok || attr.Value == nil {
+			continue
+		}
+		if d.Type == "bool" || d.InputType == "checkbox" {
+			raw := strings.ToLower(strings.TrimSpace(fmt.Sprint(attr.Value)))
+			switch raw {
+			case "true", "1", "yes", "da":
+				a.writeVals[d.Code] = true
+			case "false", "0", "no", "ne":
+				if d.Required {
+					a.writeVals[d.Code] = false
+				}
+			}
+			continue
+		}
+		raw := strings.TrimSpace(fmt.Sprint(attr.Value))
+		if raw == "" {
+			continue
+		}
+		if resolved, err := domain.ResolveWriteAttributes(a.set, []string{d.Code + ":" + raw}); err == nil && len(resolved) > 0 {
+			a.writeVals[d.Code] = resolved[0].Value
+		} else {
+			a.writeVals[d.Code] = raw
+		}
+	}
+}
+
+func formatWriteAttrValue(d domain.AttributeDescriptor, val any) string {
+	if b, ok := val.(bool); ok {
+		if b {
+			return "da"
+		}
+		return "ne"
+	}
+	s := formatWriteAttrRaw(val)
+	if d.Unit != "" && s != "" {
+		return s + " " + d.Unit
+	}
+	return s
+}
+
+func formatWriteAttrRaw(val any) string {
+	if val == nil {
+		return ""
+	}
+	switch v := val.(type) {
+	case bool:
+		if v {
+			return "true"
+		}
+		return "false"
+	case float64:
+		return trimNumber(v)
+	default:
+		return fmt.Sprint(v)
+	}
 }

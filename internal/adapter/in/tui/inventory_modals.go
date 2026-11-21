@@ -3,7 +3,10 @@ package tui
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -204,13 +207,17 @@ func (d discountEditModal) View(width, height int) string {
 }
 
 type imagesEditModal struct {
-	ad         domain.Ad
-	images     []string
-	cursor     int
-	loading    bool
-	customMode bool
-	idInput    textinput.Model
-	err        string
+	ad            domain.Ad
+	images        []string
+	cursor        int
+	loading       bool
+	customMode    bool
+	idInput       textinput.Model
+	uploadMode    bool
+	uploadInput   textinput.Model
+	confirmDelete bool
+	deleteID      string
+	err           string
 }
 
 func newImagesEditModal(ad domain.Ad, detail *domain.ListingDetail) imagesEditModal {
@@ -230,11 +237,18 @@ func newImagesEditModal(ad domain.Ad, detail *domain.ListingDetail) imagesEditMo
 	in.Width = 32
 	styleInput(&in)
 
+	up := textinput.New()
+	up.Placeholder = "local image path or https:// URL (Tab autocompletes)"
+	up.CharLimit = 512
+	up.Width = 48
+	styleInput(&up)
+
 	return imagesEditModal{
-		ad:      ad,
-		images:  imgs,
-		loading: loading,
-		idInput: in,
+		ad:          ad,
+		images:      imgs,
+		loading:     loading,
+		idInput:     in,
+		uploadInput: up,
 	}
 }
 
@@ -322,13 +336,27 @@ func (m imagesEditModal) View(width, height int, hasWrite bool) string {
 	if m.customMode {
 		rows = append(rows, "", lipgloss.JoinHorizontal(lipgloss.Left, styleAccent.Render("Custom Image ID: "), m.idInput.View()))
 	}
+	if m.uploadMode {
+		m.uploadInput.Width = max(innerW-18, 20)
+		rows = append(rows, "", lipgloss.JoinHorizontal(lipgloss.Left, styleAccent.Render("Upload path/URL: "), m.uploadInput.View()))
+	}
+	if m.confirmDelete {
+		rows = append(rows, "", styleWarn.Bold(true).Render(truncateWidth(
+			fmt.Sprintf("Delete image %s from #%d? This cannot be undone. [y/N]", m.deleteID, m.ad.ID), innerW)))
+	}
 	if m.err != "" {
 		rows = append(rows, "", styleError.Render(truncateWidth(m.err, innerW)))
 	}
 
 	hint := "↑/↓ select · o open · esc close"
-	if hasWrite {
-		hint = "↑/↓ select · enter set main · o open · e custom ID · esc close"
+	if m.confirmDelete {
+		hint = "y/enter delete · n/esc cancel"
+	} else if m.uploadMode {
+		hint = "tab autocomplete path · enter upload · esc cancel"
+	} else if m.customMode {
+		hint = "enter set main · esc cancel"
+	} else if hasWrite {
+		hint = "↑/↓ select · m/enter set main · u upload · d delete · o open · e custom ID · esc close"
 	}
 	rows = append(rows, "", styleDim.Render(truncateWidth(hint, innerW)))
 	return panel("Listing Images", lipgloss.JoinVertical(lipgloss.Left, rows...), width, height, true)
@@ -545,6 +573,79 @@ func (m accountModel) updateDiscountModalKey(msg tea.KeyMsg) (accountModel, tea.
 
 func (m accountModel) updateImagesModalKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
 	im := &m.inv.imagesModal
+	if im.confirmDelete {
+		switch strings.ToLower(msg.String()) {
+		case "y", "enter":
+			id := im.ad.ID
+			imgID := im.deleteID
+			im.confirmDelete = false
+			im.deleteID = ""
+			m.inv.modal = invModalNone
+			m.inv.mutating = true
+			m.inv.err = ""
+			m.inv.info = fmt.Sprintf("deleting image %s on #%d…", imgID, id)
+			return m, func() tea.Msg {
+				res, err := m.writeGw.DeleteListingImage(m.ctx, id, imgID)
+				if err != nil {
+					return accountMutationMsg{action: "image_delete", id: id, err: err.Error()}
+				}
+				return accountMutationMsg{action: "image_delete", id: id, res: res}
+			}
+		default:
+			im.confirmDelete = false
+			im.deleteID = ""
+			im.err = ""
+			return m, nil
+		}
+	}
+	if im.uploadMode {
+		switch {
+		case key.Matches(msg, keys.back):
+			im.uploadMode = false
+			im.uploadInput.Blur()
+			im.err = ""
+			return m, nil
+		case msg.Type == tea.KeyTab:
+			if completed, ok := autocompleteLocalPath(im.uploadInput.Value()); ok {
+				im.uploadInput.SetValue(completed)
+				im.uploadInput.CursorEnd()
+			}
+			return m, nil
+		case key.Matches(msg, keys.enter):
+			src, err := validateImageSource(im.uploadInput.Value())
+			if err != nil {
+				im.err = err.Error()
+				return m, nil
+			}
+			id := im.ad.ID
+			im.uploadMode = false
+			im.uploadInput.Blur()
+			im.uploadInput.SetValue("")
+			m.inv.modal = invModalNone
+			m.inv.mutating = true
+			m.inv.err = ""
+			m.inv.info = fmt.Sprintf("uploading image to #%d…", id)
+			return m, func() tea.Msg {
+				res, err := m.writeGw.UploadListingImages(m.ctx, id, []string{src})
+				if err != nil {
+					return accountMutationMsg{action: "image_upload", id: id, err: err.Error()}
+				}
+				msgText := strings.TrimSpace(res.Message)
+				if msgText == "" {
+					msgText = fmt.Sprintf("uploaded %d image(s) to #%d", max(res.Uploaded, 1), id)
+				}
+				return accountMutationMsg{
+					action: "image_upload",
+					id:     id,
+					res:    domain.ListingMutationResult{ID: id, Message: msgText},
+				}
+			}
+		}
+		var cmd tea.Cmd
+		im.uploadInput, cmd = im.uploadInput.Update(msg)
+		im.err = ""
+		return m, cmd
+	}
 	if im.customMode {
 		switch {
 		case key.Matches(msg, keys.back):
@@ -582,13 +683,29 @@ func (m accountModel) updateImagesModalKey(msg tea.KeyMsg) (accountModel, tea.Cm
 			}
 		}
 		return m, nil
+	case msg.String() == "u" && m.hasWrite:
+		im.uploadMode = true
+		im.uploadInput.SetValue("")
+		im.uploadInput.Focus() //nolint:errcheck
+		im.err = ""
+		return m, nil
+	case msg.String() == "d" && m.hasWrite:
+		imgID := im.selectedImageID()
+		if imgID == "" {
+			im.err = "select an image to delete"
+			return m, nil
+		}
+		im.confirmDelete = true
+		im.deleteID = imgID
+		im.err = ""
+		return m, nil
 	case msg.String() == "e" && m.hasWrite:
 		im.customMode = true
 		im.idInput.SetValue(im.selectedImageID())
 		im.idInput.Focus() //nolint:errcheck
 		im.err = ""
 		return m, nil
-	case key.Matches(msg, keys.enter) && m.hasWrite:
+	case (key.Matches(msg, keys.enter) || msg.String() == "m") && m.hasWrite:
 		return m.promoteSelectedImage()
 	}
 	return m, nil
@@ -613,4 +730,119 @@ func (m accountModel) promoteSelectedImage() (accountModel, tea.Cmd) {
 		}
 		return accountMutationMsg{action: "image_main", id: id, res: res}
 	}
+}
+
+const maxTUIImageBytes = 15 * 1024 * 1024 // matches OLX.ba 15 MB per-image limit
+
+var allowedTUIImageExts = map[string]bool{
+	".jpg":  true,
+	".jpeg": true,
+	".png":  true,
+	".webp": true,
+	".avif": true,
+	".heic": true,
+	".heif": true,
+}
+
+// validateImageSource validates a local file path (existence, non-dir, <=15 MB,
+// supported extension) or HTTP/HTTPS image URL before staging or uploading.
+func validateImageSource(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("enter a local file path or http(s):// image URL")
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Host == "" {
+			return "", fmt.Errorf("invalid image URL %q", trimmed)
+		}
+		return trimmed, nil
+	}
+
+	expanded := expandUserPath(trimmed)
+	info, err := os.Stat(expanded)
+	if err != nil {
+		return "", fmt.Errorf("file not found: %s", trimmed)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("path %q is a directory, not an image file", trimmed)
+	}
+	if info.Size() == 0 {
+		return "", fmt.Errorf("image file %q is empty", trimmed)
+	}
+	if info.Size() > maxTUIImageBytes {
+		return "", fmt.Errorf("image %q is %.1f MB (exceeds 15 MB OLX limit)", filepath.Base(expanded), float64(info.Size())/(1024*1024))
+	}
+	ext := strings.ToLower(filepath.Ext(expanded))
+	if !allowedTUIImageExts[ext] {
+		return "", fmt.Errorf("unsupported image extension %q (use jpg, png, webp, avif, or heic)", ext)
+	}
+	return expanded, nil
+}
+
+func expandUserPath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+// autocompleteLocalPath completes a partial local filesystem path for image inputs.
+func autocompleteLocalPath(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return "", false
+	}
+	expanded := expandUserPath(trimmed)
+	if expanded == "" {
+		expanded = "."
+	}
+	dir, prefix := filepath.Split(expanded)
+	searchDir := dir
+	if searchDir == "" {
+		searchDir = "."
+	}
+	entries, err := os.ReadDir(searchDir)
+	if err != nil {
+		return "", false
+	}
+	var matches []string
+	for _, e := range entries {
+		name := e.Name()
+		if prefix != "" && !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if e.IsDir() {
+			matches = append(matches, filepath.Join(dir, name)+string(os.PathSeparator))
+			continue
+		}
+		if allowedTUIImageExts[strings.ToLower(filepath.Ext(name))] {
+			matches = append(matches, filepath.Join(dir, name))
+		}
+	}
+	if len(matches) == 0 {
+		return "", false
+	}
+	sort.Strings(matches)
+	if len(matches) == 1 {
+		return matches[0], true
+	}
+	// Longest common prefix across matches.
+	common := matches[0]
+	for _, m := range matches[1:] {
+		for !strings.HasPrefix(m, common) && len(common) > 0 {
+			common = common[:len(common)-1]
+		}
+	}
+	if len(common) > len(expanded) {
+		return common, true
+	}
+	return matches[0], true
 }

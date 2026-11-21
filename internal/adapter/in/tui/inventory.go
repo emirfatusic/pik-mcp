@@ -18,6 +18,7 @@ type invViewMode int
 const (
 	invViewList invViewMode = iota
 	invViewDetail
+	invViewEditor
 )
 
 var inventoryStates = []domain.ListingState{
@@ -140,6 +141,7 @@ type inventoryModel struct {
 	viewMode   invViewMode
 	results    resultsModel
 	detail     detailModel
+	editor     listingEditorModel
 	details    map[int]domain.ListingDetail
 	priceHints map[int]domain.PriceSuggestion
 
@@ -184,6 +186,9 @@ func (m *inventoryModel) resize(width, height int) {
 		m.detail.height = max(height-4, 1)
 		m.detail.clamp()
 	}
+	if m.viewMode == invViewEditor {
+		m.editor.resize(width, height)
+	}
 }
 
 func (m inventoryModel) stateIndex() int {
@@ -219,7 +224,7 @@ func (m inventoryModel) availableActionLabels() []string {
 			}
 		}
 	}
-	labels = append(labels, "e price", "c discount", "i images")
+	labels = append(labels, "n new", "E edit", "e price", "c discount", "i images")
 	return labels
 }
 

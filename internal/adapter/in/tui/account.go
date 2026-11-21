@@ -378,7 +378,8 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		}
 		cmds := []tea.Cmd{m.loadQuotasCmd()}
 		if m.inv.viewMode == invViewDetail {
-			stayInDetail := msg.action == "refresh" || msg.action == "discount" || msg.action == "discount_finish" || msg.action == "image_main" ||
+			stayInDetail := msg.action == "refresh" || msg.action == "discount" || msg.action == "discount_finish" ||
+				msg.action == "image_main" || msg.action == "image_upload" || msg.action == "image_delete" ||
 				(msg.action == "price" && m.inv.state != domain.ListingStateInactive)
 			if stayInDetail {
 				m.inv.detail.loading = true
@@ -393,6 +394,14 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		m.inv.loading = true
 		cmds = append(cmds, m.loadInventoryCmd(m.inv.state, m.inv.page))
 		return m, tea.Batch(cmds...)
+
+	case editorDetailLoadedMsg, editorCategoryDetailMsg, editorCategorySearchMsg,
+		editorCreateOrUpdateMsg, editorImageUploadedMsg, editorPublishedMsg,
+		pickerFetchedMsg, attributesFetchedMsg:
+		if m.inv.viewMode == invViewEditor {
+			return m.updateEditor(msg)
+		}
+		return m, nil
 
 	case tea.KeyMsg:
 		if m.loading {
@@ -458,6 +467,9 @@ func (m accountModel) updateAuthedKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
 		}
 	}
 
+	if m.inv.viewMode == invViewEditor {
+		return m.updateEditor(msg)
+	}
 	if m.inv.viewMode == invViewDetail {
 		return m.updateInventoryDetailKey(msg)
 	}
@@ -506,7 +518,7 @@ func (m accountModel) updateInventoryListKey(msg tea.KeyMsg) (accountModel, tea.
 	case key.Matches(msg, keys.up) && m.inv.results.cursor == 0:
 		m.setFocus(accFieldRefresh)
 		return m, nil
-	case key.Matches(msg, keys.nextPage):
+	case key.Matches(msg, keys.invNextPage):
 		if m.inv.results.hasNextPage() && !m.inv.loading {
 			m.inv.page++
 			m.inv.loading = true
@@ -514,7 +526,7 @@ func (m accountModel) updateInventoryListKey(msg tea.KeyMsg) (accountModel, tea.
 			return m, m.loadInventoryCmd(m.inv.state, m.inv.page)
 		}
 		return m, nil
-	case key.Matches(msg, keys.prevPage):
+	case key.Matches(msg, keys.invPrevPage):
 		if m.inv.results.hasPrevPage() && !m.inv.loading {
 			m.inv.page--
 			m.inv.loading = true
@@ -536,6 +548,16 @@ func (m accountModel) updateInventoryListKey(msg tea.KeyMsg) (accountModel, tea.
 		return m, nil
 	case key.Matches(msg, keys.enter):
 		return m.openInventoryDetail()
+	case msg.String() == "n":
+		if m.hasWrite {
+			return m.openListingCreate()
+		}
+		return m, nil
+	case msg.String() == "E":
+		if m.hasWrite {
+			return m.openListingEdit()
+		}
+		return m, nil
 	case msg.String() == "e":
 		if m.hasWrite {
 			return m.openPriceEditModal()
@@ -582,6 +604,11 @@ func (m accountModel) updateInventoryDetailKey(msg tea.KeyMsg) (accountModel, te
 			m.inv.detail.priceLoading = true
 			m.inv.detail.priceErr = ""
 			return m, m.loadPriceHintCmd(m.inv.detail.ad.ID)
+		}
+		return m, nil
+	case msg.String() == "E":
+		if m.hasWrite {
+			return m.openListingEdit()
 		}
 		return m, nil
 	case msg.String() == "e":
@@ -646,6 +673,75 @@ func (m accountModel) openInventoryDetail() (accountModel, tea.Cmd) {
 		return m, nil
 	}
 	return m, tea.Batch(cmds...)
+}
+
+func (m accountModel) openListingCreate() (accountModel, tea.Cmd) {
+	if !m.hasWrite || m.inv.mutating {
+		return m, nil
+	}
+	m.inv.err = ""
+	m.inv.info = ""
+	m.inv.editor = newListingEditorCreate(m.ctx, m.gateway, m.writeGw, invViewList, m.width, m.height)
+	m.inv.viewMode = invViewEditor
+	return m, m.inv.editor.initCmd()
+}
+
+func (m accountModel) openListingEdit() (accountModel, tea.Cmd) {
+	if !m.hasWrite || m.inv.mutating {
+		return m, nil
+	}
+	ad, ok := m.inv.selectedListing()
+	if !ok || ad.ID <= 0 {
+		return m, nil
+	}
+	var det *domain.ListingDetail
+	if d, ok := m.inv.details[ad.ID]; ok {
+		det = &d
+	} else if m.inv.viewMode == invViewDetail && m.inv.detail.detail != nil && m.inv.detail.detail.ID == ad.ID {
+		det = m.inv.detail.detail
+	}
+	retView := m.inv.viewMode
+	if retView != invViewDetail {
+		retView = invViewList
+	}
+	m.inv.err = ""
+	m.inv.info = ""
+	m.inv.editor = newListingEditorEdit(m.ctx, m.gateway, m.writeGw, ad, det, m.inv.state, retView, m.width, m.height)
+	m.inv.viewMode = invViewEditor
+	return m, m.inv.editor.initCmd()
+}
+
+func (m accountModel) updateEditor(msg tea.Msg) (accountModel, tea.Cmd) {
+	var cmd tea.Cmd
+	var outcome editorOutcome
+	m.inv.editor, cmd, outcome = m.inv.editor.Update(msg)
+	switch outcome.kind {
+	case editorOutcomeClosed:
+		m.inv.viewMode = m.inv.editor.returnView
+		m.inv.info = "editor closed"
+		return m, cmd
+	case editorOutcomeSwitchTab:
+		m.inv.viewMode = m.inv.editor.returnView
+		m.inv.info = "editor closed"
+		delta := outcome.tabDelta
+		return m, func() tea.Msg { return switchTabMsg{delta: delta} }
+	case editorOutcomeSaved:
+		if outcome.savedID > 0 {
+			delete(m.inv.details, outcome.savedID)
+			delete(m.inv.priceHints, outcome.savedID)
+		}
+		m.inv.info = outcome.savedMsg
+		m.inv.err = ""
+		m.inv.viewMode = m.inv.editor.returnView
+		cmds := []tea.Cmd{m.loadQuotasCmd(), m.loadInventoryCmd(m.inv.state, m.inv.page)}
+		m.inv.loading = true
+		if m.inv.viewMode == invViewDetail && outcome.savedID > 0 {
+			m.inv.detail.loading = true
+			cmds = append(cmds, m.loadDetailCmd(outcome.savedID))
+		}
+		return m, tea.Batch(cmds...)
+	}
+	return m, cmd
 }
 
 func (m accountModel) maybeTriggerInventoryAction(msg tea.KeyMsg) (accountModel, tea.Cmd, bool) {
@@ -805,7 +901,24 @@ func (m accountModel) isTyping() bool {
 }
 
 func (m accountModel) quittable() bool {
-	return !m.isTyping() && m.inv.confirm == nil && m.inv.modal == invModalNone
+	return !m.isTyping() && m.inv.confirm == nil && m.inv.modal == invModalNone && m.inv.viewMode != invViewEditor
+}
+
+func (m accountModel) capturesTab() bool {
+	if !m.status.Authenticated {
+		return false
+	}
+	if m.inv.modal == invModalImages && m.inv.imagesModal.uploadMode {
+		return true
+	}
+	if m.inv.viewMode == invViewEditor && m.inv.editor.capturesTab() {
+		return true
+	}
+	return false
+}
+
+func (m accountModel) hasUnsavedEditorChanges() bool {
+	return m.status.Authenticated && m.inv.viewMode == invViewEditor && m.inv.editor.dirty
 }
 
 func (m accountModel) displayUsername() string {
@@ -860,11 +973,14 @@ func (m accountModel) hints() string {
 		return "y/enter confirm · n/esc cancel"
 	}
 	if m.status.Authenticated {
+		if m.inv.viewMode == invViewEditor {
+			return m.inv.editor.hints()
+		}
 		if m.inv.viewMode == invViewDetail {
 			return "↑/↓ scroll · esc back · o open · m market · r reload · ? help"
 		}
 		if m.focus == accFieldInventory {
-			base := "1-5 or ←/→ state · ↑/↓ select · enter detail · n/p page · o open · r reload"
+			base := "1-5 or ←/→ state · ↑/↓ select · enter detail · [/] page · o open · r reload"
 			if m.hasWrite {
 				if labels := m.inv.availableActionLabels(); len(labels) > 0 {
 					base += " · " + strings.Join(labels, " · ")
@@ -907,11 +1023,11 @@ func (m accountModel) help() [][2]string {
 	}
 	if m.hasAcct && m.status.Authenticated {
 		groups = append(groups,
-			[2]string{"my listings", "1-5 or ←/→ state · ↑/↓ move · n/p page · enter detail · o open · r reload · esc buttons"},
+			[2]string{"my listings", "1-5 or ←/→ state · ↑/↓ move · [/] page · enter detail · o open · r reload · esc buttons"},
 		)
 		if m.hasWrite {
 			groups = append(groups,
-				[2]string{"listing actions", "e edit price · c/% discount · i images · m market hint · b bump · v hide/unhide · a publish · x finish · d delete"},
+				[2]string{"listing actions", "n new listing · E full edit · e edit price · c/% discount · i images (u/d/m) · m market hint · b bump · v hide/unhide · a publish · x finish · d delete"},
 			)
 		} else {
 			groups = append(groups,
@@ -936,6 +1052,9 @@ func (m accountModel) View(width, height int) string {
 				return m.inv.discountModal.View(width, height)
 			case invModalImages:
 				return m.inv.imagesModal.View(width, height, m.hasWrite)
+			}
+			if m.inv.viewMode == invViewEditor {
+				return m.inv.editor.View(width, height)
 			}
 			if m.inv.viewMode == invViewDetail {
 				return m.inv.detailPanelView(width, height, m.hasWrite)
