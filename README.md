@@ -13,26 +13,27 @@ Search, track, compare, and manage [OLX.ba](https://olx.ba) listings from a plai
 
 ## Installation
 
-### Go
+### Quick install (`curl`, Linux / macOS)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mustafaGlobal/pik-mcp/main/install.sh | sh
+```
+
+Downloads the latest GitHub Release for your OS/arch, verifies SHA-256 against `checksums.txt`, and installs `pik` to `~/.local/bin` (override with `INSTALL_DIR=/usr/local/bin` or pin with `VERSION=v0.1.0`).
+
+### Go (`go install`)
 
 ```bash
 go install github.com/mustafaGlobal/pik-mcp/cmd/pik@latest
 ```
 
-### Prebuilt binaries & self-update
-
-Download static archives (`tar.gz` / `.zip` + `checksums.txt`, with bundled shell completions) from [GitHub Releases](https://github.com/mustafaGlobal/pik-mcp/releases).
+### Updates & shell completions
 
 ```bash
 pik version            # Print version, commit, and build date (--json supported)
-pik --version
 pik update --check     # Check for newer releases without modifying the binary
 pik update             # Download, verify SHA-256 against checksums.txt, and atomically swap
-```
 
-### Shell completions
-
-```bash
 source <(pik completion bash)
 source <(pik completion zsh)
 pik completion fish | source
