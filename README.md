@@ -1,183 +1,194 @@
 # pik-mcp
 
-Search and manage OLX.ba listings from a Bubble Tea TUI, a plain CLI, or an MCP server for AI agents.
+Search, track, compare, and manage [OLX.ba](https://olx.ba) listings from a plain scripting **CLI**, an interactive Bubble Tea **TUI**, or an **MCP server** for AI agents.
 
-## CLI
+## Features
 
-The plain subcommands are the scripting surface; `pik <keyword>` is shorthand for `pik search <keyword>`. Every command accepts `--json`; machine output is schema v1, uses stable field names, and never contains locale-formatted numbers. Human diagnostics, filter reports, and progress go to stderr so stdout stays clean.
+- **Plain scripting CLI (`pik <command>`):** Unauthenticated search, discovery, side-by-side comparison, deal hunting, derived car/real-estate/tech filters, saved watches with price history & background service, and full seller management (CRUD, bulk ops, CSV/JSON catalog sync, quota-aware auto-refresh).
+- **Interactive TUI (`pik` / `pik tui`):** Three-tab terminal interface (**Search**, **Account**, **MCP**) with live pickers, terminal image preview gallery & lightbox, watch overlay, full listing creation/editing wizard, and image upload/management.
+- **MCP Server (`pik mcp`):** 28 read/discovery/watch/account tools enabled by default + 14 seller write tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
+- **Machine-first output:** Every command supports `--json` (schema v1, stable field names, unformatted numbers), `--jsonl`, CSV/TSV export (`--out`), and `--fields` projection. Diagnostics go to `stderr` so `stdout` stays clean.
 
-### Search, discovery, and analytics (no login required)
+---
+
+## Installation
+
+### Homebrew (macOS / Linux)
 
 ```bash
-# Canton, budget, fuel: decision columns in one table.
-pik search -c 18 --canton 3 --price-to 9780 --fuel benzin
+brew install mustafaGlobal/tap/olx
+```
 
-# Category discovery without pulling the full tree.
-pik categories --suggest "audi"
-pik categories --find "automobili"
-pik categories --info 18
-pik categories --parent 1 --max-depth 2
-pik cities --id 120
-pik locations --countries
+### Scoop (Windows)
 
-# Validated attribute filters (discover the real codes first).
-pik attributes 18
-pik search -c 18 --attr gorivo:benzin --attr godiste:2008-2013
-pik search -c 39 --attr "display-incha:14,14.1" --attr "ssd-kapacitet-gb>=256"
+```powershell
+scoop bucket add mustafaGlobal https://github.com/mustafaGlobal/scoop-bucket
+scoop install olx
+```
 
-# OR keywords (pipe, uppercase OR, or repeatable --or).
-pik search "1235U | 5650U" -c 39 --fields id,title,price,attributes.ram
+### AUR (Arch Linux)
 
-# Browse active listings of a seller or shop, or find comparable ads.
-pik seller <username> --all-pages
-pik similar https://olx.ba/artikal/79571154 --limit 20
+```bash
+yay -S pik-mcp-bin
+```
 
-# Full dataset: all pages, detail hydration, resumable JSONL export.
-pik search -c 18 --canton 3 --all --details --out cars.jsonl
+### Go
 
-# Detail by ID, OLX.ba URL, stdin, or an ids file; --resume skips rows already in --out.
-pik show 80511083
-pik show https://olx.ba/artikal/79571154
-cat ids.txt | olx show --ids-file - --jsonl --out details.jsonl --resume
+```bash
+go install github.com/mustafaGlobal/pik-mcp/cmd/pik@latest
+```
 
-# Names instead of IDs, distance, sorting.
-pik search --canton "Tuzlanski kanton" --city Tuzla --near Tuzla --radius 80 --sort-by distance
+### Prebuilt binaries & self-update
 
-# Duplicates, facets, counts, and prices.
-pik search -c 18 --canton 3 --price-to 9780 --facets brand,fuel,year --count
-pik search -c 18 --canton 3 --budget-eur 5000 --currency EUR --show-discounts
-pik search -c 18 --canton 3 --dedupe=off --show-duplicates
+Download static archives (`tar.gz` / `.zip` + `checksums.txt`) from [GitHub Releases](https://github.com/mustafaGlobal/pik-mcp/releases).
 
-# Explain exactly what was sent and which filters ran server/client.
-pik search -c 18 --canton 3 --price-to 9780 --explain
+```bash
+pik version            # Print version, commit, and build date (--json supported)
+pik --version
+pik update --check     # Check for newer releases without modifying the binary
+pik update             # Download, verify SHA-256 against checksums.txt, and atomically swap
+```
 
-# Real estate: unit pricing (KM/m²), strict city check, explicit price only, cross-seller dedupe.
-pik search -c 23 --city Tuzla --has-price --strict-city --exclude-noise --dedupe-cross-seller --sort-by price_per_m2 --fields id,price,area_m2,price_per_m2,title
-pik deals -c 23 --city Tuzla --strict-city --attr kvadrata>=55 --per-unit m2 --min-discount 20
+> Homebrew, Scoop, and AUR installs automatically include shell completions; `pik update` detects package-manager installs and prints the appropriate upgrade command instead of self-replacing.
 
-# Saved searches: new, price-changed, and removed listings (with optional deal benchmarking & alert sinks).
-pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin" --min-discount 15
-pik watch run tuzla-cars --json
-pik watch run --all --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
-pik watch run tuzla-cars --exec 'echo "$OLX_EVENT_KIND: $OLX_LISTING_TITLE ($OLX_LISTING_PRICE KM)"'
-pik watch list
-# Shell completions (bash, zsh, fish; dynamic flags, --state, --sort-by, --format, --profile, and watch names).
+### Shell completions (manual installs)
+
+```bash
 source <(pik completion bash)
 source <(pik completion zsh)
 pik completion fish | source
 ```
 
-Search defaults to available listings; `--include-sold` includes sold and reserved rows with a SOLD flag, and `--only-sold` keeps only those. Attribute codes and values are validated: an unknown code or value exits non-zero and lists the accepted options instead of being ignored. Derived filters include `--min-year/--max-year`, `--min-km/--max-km`, `--min-power/--max-power`, `--fuel`, `--transmission`, `--seller-type`, `--min-photos`, `--desc-contains/--desc-excludes`, `--exclude-title`, `--require`, `--has-price`, `--strict-city`, and `--dedupe-cross-seller`. Real-estate searches treat active listings where OLX sets `available: false` and `status: "active"` as active, and derive `area_m2` and `price_per_m2` for filtering, sorting (`--sort-by price_per_m2`), and `pik deals --per-unit m2` benchmarking.
+---
 
-HTTP access is paced (2 req/s, concurrency 2, hard cap 4), retries 429 with backoff and `Retry-After`, and caches responses for 15 minutes. Use `--no-cache`, `--offline`, `--cache DIR`, `--cache-ttl 1h`, `--rps`, `--concurrency`, `--timeout`, `-v`, or `OLX_BASE_URL` to tune or inspect it.
+## CLI
 
-`--out` infers JSON, JSONL, CSV, or TSV from the extension; `--format` overrides it. `--fields id,title,price.amount` projects both human and JSON output. `--open` opens the first result and `--copy-link` copies its URL.
+`pik <keyword>` is shorthand for `pik search <keyword>`. See [docs/cli-reference.md](docs/cli-reference.md) for the full command and flag reference.
+
+### Search, comparison, discovery, and analytics (no login required)
+
+```bash
+# Cars: canton, budget, fuel, and validated category attributes
+pik search -c 18 --canton 3 --price-to 9780 --fuel benzin
+pik attributes 18
+pik search -c 18 --attr gorivo:benzin --attr godiste:2008-2013
+
+# Tech & electronics: derived RAM, SSD, CPU, and generation filters
+pik search "ThinkPad" -c 39 --min-ram 16 --min-ssd 512 --min-cpu-gen 10 --fields id,title,price,ram_gb,ssd_gb
+
+# Real estate: unit pricing (KM/m²), strict city check, cross-seller dedupe, deal hunting
+pik search -c 23 --city Tuzla --has-price --strict-city --exclude-noise --dedupe-cross-seller --sort-by price_per_m2
+pik deals -c 23 --city Tuzla --strict-city --attr kvadrata>=55 --per-unit m2 --min-discount 20
+
+# Side-by-side comparison (2–10 listings), detail hydration, similar ads, seller storefront
+pik compare 80511083 80511901 --only-diff --near Tuzla
+pik show 80511083
+pik similar https://olx.ba/artikal/79571154 --limit 20
+pik seller <username> --all-pages
+
+# Category & location discovery
+pik categories --suggest "audi"
+pik categories --find "automobili"
+pik cities --id 120
+pik locations --countries
+```
+
+### Saved searches, price history & background service
+
+```bash
+# Save searches and track new, price-changed, and removed listings
+pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin" --min-discount 15
+pik watch run tuzla-cars --json
+pik watch run --all --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
+pik watch history 80511083
+pik watch history tuzla-cars --since 30d
+pik watch prune --older-than 90d
+
+# Install as a user-level background daemon (systemd on Linux, launchd on macOS)
+pik watch service install --interval 15m --webhook https://ntfy.sh/my-olx-alerts
+pik watch service status
+pik watch service logs --follow
+pik watch service remove
+```
 
 ### Authentication & seller management (optional)
 
-Public search, analytics, and taxonomy commands work unauthenticated. Seller account and write commands authenticate lazily via `OLX_TOKEN`, `~/.config/olx-ba/auth.json` (`0600`, written by `pik login`; named profiles `--profile <name>` / `OLX_PROFILE=<name>` stored in `~/.config/olx-ba/profiles/<name>.json` with `0600` permissions), or `OLX_USERNAME` + `OLX_PASSWORD`.
+Public search, analytics, and taxonomy commands work unauthenticated. Seller commands authenticate lazily via `OLX_TOKEN`, `~/.config/olx-ba/auth.json` (`0600`, written by `pik login`; named profiles via `--profile <name>` / `OLX_PROFILE`), or `OLX_USERNAME` + `OLX_PASSWORD`.
 
 ```bash
-# Interactive sign-in (never accepts --password on the CLI), status check, profiles, and sign-out.
+# Sign-in, profiles, profile info, inventory, and quotas
 pik login
 pik login --profile shop
 pik auth status
 pik auth profiles
-pik logout --profile shop
-
-# Profile, OLX credit balance, inventory across states, and quotas.
 pik me
 pik my-listings --state active        # active | finished | inactive | expired | hidden
 pik limits
 
-# Listing CRUD, pricing assistant & lifecycle (note: first update on a DRAFT listing auto-publishes on OLX.ba).
+# Listing CRUD, pricing assistant & lifecycle
 pik listings create --interactive
 pik listings create --title "ThinkPad T14" -c 39 --price 1250 --state used --city-id 120
 pik listings price-suggest 80511083
-pik listings price-suggest --title "Golf 7 2.0 TDI" -c 18 --attr godiste:2016 --price 21000
 pik listings update 80511083 --price 1190
 pik listings publish 80511083
 pik listings refresh 80511083
 pik listings hide 80511083
-pik listings unhide 80511083
 pik listings finish 80511083
 pik listings delete 80511083 --yes
 
-# Images, discounts, and paid sponsorships.
+# Bulk operations, catalog sync & quota-aware auto-refresh
+pik listings refresh --all --dry-run
+pik listings sync --file catalog.csv --dry-run
+pik listings auto-refresh --once --min-age 24h --reserve-free 1 --dry-run
+
+# Images, discounts, and paid sponsorships
 pik listings image upload 80511083 ./photo1.jpg https://example.com/photo2.png
 pik listings image main 80511083 <image-id>
 pik listings image delete 80511083 <image-id> --yes
 pik listings discount set 80511083 --price 1090 --days 7
-pik listings discount finish 80511083
 pik listings sponsor price 80511083 --type 1 --days 7 --refresh-every 6
 pik listings sponsor buy 80511083 --type 1 --days 7 --yes
 ```
 
+> **HTTP & caching:** Requests are paced (2 req/s, concurrency 2, hard cap 4), retry HTTP 429 with backoff/`Retry-After`, and cache responses for 15 minutes. Tune with `--no-cache`, `--offline`, `--cache DIR`, `--cache-ttl`, `--rps`, `--concurrency`, `--timeout`, `-v`, or `OLX_BASE_URL`.
+
+---
+
 ## TUI
 
-`pik` with no arguments (or `pik tui`) opens the interactive TUI:
+Run `pik` with no arguments (or `pik tui`, optionally with `--profile <name>`) to launch the interactive terminal UI. Switch tabs with `tab` / `shift+tab` and open context-sensitive help with `?`.
+
+- **Search:** Live filter form (keyword, price, category/brand/model, canton/city, condition, listing type, sort) with fuzzy pickers (`/`), interactive category-attribute editor, scrollable results list, hydrated detail view (`enter`, `m` market price hint, `o` open in browser), **terminal image preview gallery & lightbox** (`p` toggle preview, `P` fullscreen lightbox, `[`/`]` cycle photos; supports Kitty, iTerm2, Sixel, and ANSI half-blocks), and **Watches** overlay (`ctrl+w` save, `ctrl+o`/`w` view unseen matches & price-history badges).
+- **Account:** Sign in/out, view `/me` profile, OLX credits, and posting/refresh quotas, browse inventory across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden`, launch the **full listing creation (`n`) and editing (`E`) wizard**, manage images (`i` — upload `u`, delete `d`, promote main `m`), quick-edit price (`e`), set/end discounts (`c`/`%`), bump (`b`), hide/unhide (`v`), publish (`a`), finish (`x`), or delete (`d`).
+- **MCP:** Configure and start/stop the HTTP/OAuth/Cloudflare-tunnel MCP server with live log streaming. Settings persist to `~/.config/olx-ba/tui.json`.
+
+---
+
+## MCP Server
+
+Expose OLX.ba to Claude Desktop, Cursor, ChatGPT, and other MCP clients. See [docs/mcp-server.md](docs/mcp-server.md) for client configuration snippets, OAuth setup, and the complete tool catalog.
 
 ```bash
-olx
-```
-
-Three tabs, switched with `tab` / `shift+tab` (`?` opens context-sensitive help):
-
-- **Search** — filter form (keyword, price range, category/brand/model, canton/city, condition, listing type, sort) with live picker lists (`/` to filter, `enter` to pick), an interactive category-attribute editor with enum values, boolean equipment and numeric ranges, a scrollable results list, a scrollable hydrated detail view (`enter` opens, `m` fetches an inline market price hint, `esc` goes back, `r` retries a failed load), and **Watches** (`ctrl+w` saves the current search form as a named watch; `ctrl+o` / `w` opens the Watch overlay showing unseen matches & price drops, live checks with `r`/`R`, mark seen with `c`, and delete with `d`). `ctrl+s` searches from anywhere in the form; `o` opens an ad in the browser.
-- **Account** — sign in/out (`auth.json` with `0600` permissions; raw passwords are never saved), view live `/me` profile, OLX credit balance, and posting/refresh quotas, and browse your own listings across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden` (`↓` into listings, `1`–`5` or `←`/`→` switch state, `n`/`p` paginate, `enter` opens detail with automatic inline market price hint [`m` to refresh], `o` opens in browser, `e` quick price edit with DRAFT auto-publish warning, `c`/`%` set or end 3/7/30-day discount, `i` view/promote main image, `b` bump/refresh, `v` hide/unhide, `a` publish inactive, `x` finish/mark sold, `d` delete with confirmation).
-- **MCP** — configure the MCP server (transport, listen address, static token, OAuth, cloudflared tunnel, and `Writes` / `--enable-writes`), persist settings with `ctrl+s`, and start/stop the server from inside the TUI while its logs stream to a console. Settings are saved to `~/.config/olx-ba/tui.json`.
-
-The stdio transport cannot run inside the TUI (it would take over the terminal) — use the HTTP transport in the MCP tab, or run `pik mcp` in a separate terminal.
-
-## MCP server
-
-Serve over stdio (default):
-
-```bash
+# Local stdio transport (default — 28 read/discovery/watch/account tools)
 pik mcp
-```
 
-Default tools (26 tools enabled by default):
-- **Search & analytics:** `search_listings`, `get_listing`, `find_deals`, `find_similar`, `suggest_listing_price`
-- **Discovery & taxonomy:** `list_categories`, `suggest_category`, `find_category`, `get_category`, `list_attributes`, `list_locations`, `list_countries`, `list_cities`, `get_city`, `list_brands`, `list_models`, `list_user_listings`
-- **Saved watches:** `watch_list`, `watch_add`, `watch_run`, `watch_remove`
-- **Account reads (authenticated):** `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price`
+# Enable 14 seller write/mutation tools (opt-in)
+pik mcp --enable-writes
 
-Seller write/mutation tools (14 additional tools) are **disabled by default** and require explicit opt-in via `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1`:
-- `create_listing`, `update_listing`, `publish_listing`, `finish_listing`, `hide_listing`, `unhide_listing`, `refresh_listing`, `delete_listing`, `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`, `sponsor_listing`, `set_discount`, `finish_discount`
-
-`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, with `available_only` (default true), `has_price`, `strict_city`, `exclude_noise`, `dedupe_cross_seller`, validated `attributes` in `CODE:VALUE` form (`gorivo:benzin;godiste:2008-2013`), bounded `all_pages`, `dedupe`, `fields` projection, compact/full shaping, and year/km/`price_per_m2` sorting.
-
-Authenticated MCP tools resolve `OLX_TOKEN`, `auth.json` (re-read lazily if you run `pik login` in another terminal without restarting MCP), `OLX_USERNAME` + `OLX_PASSWORD`, or interactive MCP `elicitation/create` (disable with `OLX_NO_ELICIT=1`, timeout via `OLX_ELICIT_TIMEOUT_MS`).
-
-Serve streamable HTTP, e.g. for remote web clients:
-
-```bash
-pik mcp --http :8080
-```
-
-### OAuth (recommended for remote clients)
-
-`--oauth` enables OAuth 2.0 (authorization code + PKCE) with dynamic client registration — MCP clients that support remote servers (ChatGPT desktop, Claude, Cursor, …) connect by pasting the server URL, then authorize in the browser. No headers or tokens to configure on the client side.
-
-```bash
+# Remote streamable HTTP with Cloudflare tunnel + OAuth 2.0 PKCE
 pik mcp --http :8080 --tunnel --oauth
 ```
 
-The printed token gates the consent page: whoever approves must enter it once in the browser and choose either `read` (read-only) or `read write` (includes seller write/mutation tools when `--enable-writes` is active). A new token is generated on every run unless you pass `--token`. Clients and tokens persist in the XDG config dir (`~/.config/olx-ba/`), so re-authorizing is only needed when the URL changes. Every write, destructive, or paid MCP tool call (including scope denials, unconfirmed blocks, and `sponsor_listing` dry-run totals) is appended to `~/.config/olx-ba/audit.jsonl` (`0600`).
+- **Default tools (28):** Search & analytics (`search_listings`, `get_listing`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price`), discovery & taxonomy (12 tools), saved watches & price history (`watch_list`, `watch_add`, `watch_run`, `watch_remove`, `watch_history`), and authenticated account reads (5 tools).
+- **Write tools (14, opt-in via `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1`):** Listing CRUD, lifecycle, images, discounts, and sponsorships. All mutations are gated by OAuth `read write` scope (when using OAuth) and logged to `~/.config/olx-ba/audit.jsonl` (`0600`).
 
-The tunnel URL is ephemeral — it changes on every restart, and each new URL requires re-authorizing connected clients. For a stable URL use a named Cloudflare tunnel on your own domain.
+---
 
-Discovery: `<server-url>/.well-known/oauth-authorization-server`
+## Documentation
 
-### Static token (alternative)
+- [CLI Reference](docs/cli-reference.md) — Detailed command usage, derived filters, bulk operations, catalog sync format, auto-refresh scheduler, and watch background service.
+- [MCP Server Guide](docs/mcp-server.md) — Claude Desktop / Cursor configuration, remote OAuth 2.0 PKCE + tunnel setup, static token mode, elicitation, audit logging, and full tool list.
 
-Without `--oauth`, `--http` requests can be gated by a static token:
+## License
 
-```bash
-pik mcp --http :8080 --tunnel --token my-secret
-```
-
-`--tunnel` prints an ephemeral `*.trycloudflare.com` URL and, unless you pass `--token`, generates a random one. Configure the MCP client with the token as `Authorization: Bearer <token>` (or the `X-MCP-Token` header).
-
-A token is only enforced when `--http` is used. When `--http` listens on a non-loopback address (for example `:8080` or `0.0.0.0:8080`, which accept connections from other machines) and no `--token` is given, a random token is generated and printed, just as with `--tunnel`. To run unauthenticated for a local client, bind to loopback explicitly, e.g. `pik mcp --http 127.0.0.1:8080`.
+[MIT](LICENSE)

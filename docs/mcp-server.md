@@ -1,0 +1,94 @@
+# MCP Server Guide
+
+`pik mcp` exposes OLX.ba search, analytics, saved watches, and (optionally) seller management over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/).
+
+---
+
+## Transports
+
+### 1. Local `stdio` (Claude Desktop, Cursor, Windsurf)
+
+```bash
+pik mcp
+```
+
+Example Claude Desktop / Cursor MCP config:
+
+```json
+{
+  "mcpServers": {
+    "olx": {
+      "command": "pik",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+To allow seller write/mutation tools (disabled by default):
+
+```json
+{
+  "mcpServers": {
+    "olx": {
+      "command": "pik",
+      "args": ["mcp", "--enable-writes"]
+    }
+  }
+}
+```
+
+You can also enable writes via `OLX_MCP_ENABLE_WRITES=1` and select a named auth profile via `--profile <name>` or `OLX_PROFILE=<name>`.
+
+### 2. Streamable HTTP + OAuth 2.0 PKCE (Recommended for Remote Clients)
+
+For remote web clients (ChatGPT desktop, Claude web/desktop remote MCP, etc.):
+
+```bash
+pik mcp --http :8080 --tunnel --oauth
+```
+
+- `--tunnel` starts an ephemeral `*.trycloudflare.com` tunnel (for a stable URL, use a named Cloudflare tunnel on your own domain).
+- `--oauth` enables OAuth 2.0 Authorization Code + PKCE with Dynamic Client Registration (discovery at `<server-url>/.well-known/oauth-authorization-server`).
+- A one-time consent token is printed on startup (unless `--token` is passed). When authorizing in the browser, choose either `read` (read-only) or `read write` (permits write tools when `--enable-writes` is active).
+- Registered clients and OAuth tokens persist under `~/.config/olx-ba/`.
+
+### 3. Streamable HTTP + Static Token
+
+```bash
+pik mcp --http :8080 --tunnel --token my-secret
+```
+
+Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret`.
+
+> **Loopback safety:** When `--http` listens on a non-loopback address (e.g. `:8080` or `0.0.0.0:8080`) without `--token`, a random token is automatically generated and enforced. Bind explicitly to `127.0.0.1:8080` for unauthenticated local-only access.
+
+---
+
+## Tool Catalog
+
+### Enabled by Default (28 Tools)
+
+| Category | Tools |
+| :--- | :--- |
+| **Search & Analytics (6)** | `search_listings`, `get_listing`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price` |
+| **Discovery & Taxonomy (12)** | `list_categories`, `suggest_category`, `find_category`, `get_category`, `list_attributes`, `list_locations`, `list_countries`, `list_cities`, `get_city`, `list_brands`, `list_models`, `list_user_listings` |
+| **Saved Watches & History (5)** | `watch_list`, `watch_add`, `watch_run`, `watch_remove`, `watch_history` |
+| **Account Reads (5, authenticated)** | `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
+
+`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `strict_city`, `exclude_noise`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, bounded `all_pages`, `dedupe`, `fields` projection, compact/full shaping, and year/km/`price_per_m2` sorting.
+
+### Seller Write Tools (14 Tools — Opt-In Only)
+
+Requires `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1` (and `read write` scope when using OAuth):
+
+- **CRUD & Lifecycle:** `create_listing`, `update_listing`, `publish_listing`, `finish_listing`, `hide_listing`, `unhide_listing`, `refresh_listing`, `delete_listing`
+- **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
+- **Discounts & Sponsorships:** `set_discount`, `finish_discount`, `sponsor_listing`
+
+---
+
+## Authentication, Elicitation & Audit Log
+
+- **Auth resolution order:** `OLX_TOKEN` → `~/.config/olx-ba/auth.json` (or active `--profile`, re-read lazily without restarting MCP) → `OLX_USERNAME` + `OLX_PASSWORD` → interactive MCP `elicitation/create` prompt (disable with `OLX_NO_ELICIT=1`, configure timeout via `OLX_ELICIT_TIMEOUT_MS`).
+- **Audit log:** Every write, destructive, or paid MCP tool call — including scope denials, unconfirmed blocks, and `sponsor_listing` dry-run price checks — is appended to `~/.config/olx-ba/audit.jsonl` (`0600`).
