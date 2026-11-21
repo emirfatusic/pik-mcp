@@ -85,8 +85,19 @@ var (
 	// M.2 SSD context stripping so "512GB M2 SSD" or "NVMe M2" is not misparsed as Apple M2.
 	m2StorageContextRe = regexp.MustCompile(`(?i)(?:(?:ssd|nvme|sata|pcie|disk|slot|\d+\s*(?:gb|tb)?)\s+m\.?2\b|\bm\.?2\s+(?:ssd|nvme|sata|pcie|2280|2242|2230|(?:128|240|250|256|480|500|512|1000|1024|2000)\s*(?:gb)?|[1-8]\s*tb)\b)`)
 
+	// Swap/trade clause stripping so "MOZE ZAMJENA ZA M1 AIR" does not pollute
+	// the advertised device's CPU, RAM, or storage specs.
+	swapClauseRe = regexp.MustCompile(`(?i)\b(?:mo[zž]e\s+)?(?:zamj?ena|mijenjam|menjam)\s+za\b[^\n]*`)
+
+	// Integrated GPU names containing HD/UHD (e.g. "Intel UHD Graphics", "UHD 620",
+	// "UHD INTRL") so they are not misparsed as 4K/HD display resolutions.
+	igpuHDRe = regexp.MustCompile(`(?i)\b(?:intel\s+u?hd(?:\s+graphics)?(?:\s+(?:[4-7]\d{2}|[3-5]\d00))?|u?hd\s+(?:graphics|grafik[ae]?|intel|intrl|(?:[4-7]\d{2}|[3-5]\d00)))\b`)
+
+	// Non-touchscreen "touch" hardware features ("Touch ID", "Touch Bar", "TouchPad").
+	nonScreenTouchRe = regexp.MustCompile(`(?i)\btouch\s*(?:id|bar|pad)\b`)
+
 	// CPU patterns
-	intelFullRe      = regexp.MustCompile(`(?i)\bi([3579])[-\s]?(\d{4,5}[a-z]{0,2}\d?)\b`)
+	intelFullRe      = regexp.MustCompile(`(?i)\bi([3579])[-\s]?(\d{4,5}(?:\s+(?:g[147]|h[kqxs])|[a-z]{1,2}\d?)?)\b`)
 	intelGenAfterRe  = regexp.MustCompile(`(?i)\bi([3579])[-\s]+(\d{1,2})(?:\.?\s*gen(?:eracij[ae])?|\s*(?:th|nd|rd|st)(?:\s*gen(?:eracij[ae])?)?)\b`)
 	intelGenBeforeRe = regexp.MustCompile(`(?i)\b(\d{1,2})(?:\.?\s*gen(?:eracij[ae])?|\s*(?:th|nd|rd|st)(?:\s*gen(?:eracij[ae])?)?)\s+(?:core\s+)?i([3579])\b`)
 	intelBareRe      = regexp.MustCompile(`(?i)\b(?:core\s+)?i([3579])\b`)
@@ -114,7 +125,8 @@ var (
 	genericGBRe       = regexp.MustCompile(`(?i)\b(\d{1,4})\s*gb\b`)
 
 	// Display, resolution, panel patterns
-	displayInchRe = regexp.MustCompile(`(?i)\b(\d{2}(?:[.,]\d)?)\s*(?:"|''|”|\s*(?:inch(?:a|es)?|inc(?:a|i)?)\b)`)
+	displayInchQuoteDecimalRe = regexp.MustCompile(`\b(\d{2})(?:"|''|”)(\d)\b`)
+	displayInchRe             = regexp.MustCompile(`(?i)\b(\d{2}(?:[.,]\d)?)\s*(?:"|''|”|\s*(?:inch(?:a|es)?|inc(?:a|i)?)\b)`)
 	res4KRe       = regexp.MustCompile(`(?i)\b(?:4k|uhd|3840\s*[x×]\s*2160)\b`)
 	resQHDRe      = regexp.MustCompile(`(?i)\b(?:qhd\+?|wqhd|2k|2560\s*[x×]\s*(?:1440|1600)|2880\s*[x×]\s*1800|3k)\b`)
 	resFHDRe      = regexp.MustCompile(`(?i)\b(?:fhd\+?|full\s*hd|1920\s*[x×]\s*(?:1080|1200))\b`)
@@ -260,10 +272,11 @@ func applyTechDetailAttrs(out *TechSpecs, d *ListingDetail) {
 }
 
 func applyTechText(out *TechSpecs, text string) {
-	extractCPU(out, text)
-	extractRAMAndStorage(out, text)
-	extractDisplay(out, text)
-	extractResolutionAndPanel(out, text)
+	clean := swapClauseRe.ReplaceAllString(text, " ")
+	extractCPU(out, clean)
+	extractRAMAndStorage(out, clean)
+	extractDisplay(out, clean)
+	extractResolutionAndPanel(out, clean)
 }
 
 func stripGPUVRAM(text string) string {
@@ -279,7 +292,7 @@ func extractCPU(out *TechSpecs, text string) {
 	if out.CPUModel == "" {
 		if m := intelFullRe.FindStringSubmatch(text); len(m) >= 3 {
 			tier := "i" + m[1]
-			code := strings.ToUpper(m[2])
+			code := strings.ToUpper(strings.Join(strings.Fields(m[2]), ""))
 			out.CPUVendor = "intel"
 			out.CPUTier = tier
 			out.CPUModel = tier + "-" + code
@@ -619,6 +632,20 @@ func extractDisplay(out *TechSpecs, text string) {
 	if out.DisplayInch != nil {
 		return
 	}
+	for _, m := range displayInchQuoteDecimalRe.FindAllStringSubmatch(text, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		f, err := strconv.ParseFloat(m[1]+"."+m[2], 64)
+		if err != nil {
+			continue
+		}
+		if f >= 10.0 && f <= 18.5 {
+			v := math.Round(f*10) / 10
+			out.DisplayInch = &v
+			return
+		}
+	}
 	for _, m := range displayInchRe.FindAllStringSubmatch(text, -1) {
 		if len(m) < 2 {
 			continue
@@ -637,14 +664,15 @@ func extractDisplay(out *TechSpecs, text string) {
 
 func extractResolutionAndPanel(out *TechSpecs, text string) {
 	if out.Resolution == "" {
+		resText := igpuHDRe.ReplaceAllString(text, " ")
 		switch {
-		case res4KRe.MatchString(text):
+		case res4KRe.MatchString(resText):
 			out.Resolution = "4k"
-		case resQHDRe.MatchString(text):
+		case resQHDRe.MatchString(resText):
 			out.Resolution = "qhd"
-		case resFHDRe.MatchString(text):
+		case resFHDRe.MatchString(resText):
 			out.Resolution = "fhd"
-		case resHDRe.MatchString(text):
+		case resHDRe.MatchString(resText):
 			out.Resolution = "hd"
 		}
 	}
@@ -654,7 +682,8 @@ func extractResolutionAndPanel(out *TechSpecs, text string) {
 	if panelOLEDRe.MatchString(text) {
 		out.OLED = true
 	}
-	if panelTouchRe.MatchString(text) {
+	touchText := nonScreenTouchRe.ReplaceAllString(text, " ")
+	if panelTouchRe.MatchString(touchText) {
 		out.Touch = true
 	}
 }

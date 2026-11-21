@@ -324,6 +324,46 @@ func TestExtractTechSpecs_RealOLXTitles(t *testing.T) {
 			title: `Samsung Galaxy Book3 Pro i7-1360P 16GB LPDDR5 512GB NVMe 14" AMOLED`,
 			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i7", CPUModel: "i7-1360P", CPUGen: intP(13), RAMGB: intP(16), RAMType: "lpddr5", SSDGB: intP(512), StorageType: "nvme", DisplayInch: fltP(14), OLED: true},
 		},
+		{
+			name:  "swap_clause_m1_and_touch_id_ignored",
+			title: `Macbook Pro 2017 Touch ID MOZE ZAMJENA ZA M1 AIR`,
+			want:  TechSpecs{},
+		},
+		{
+			name:  "swap_clause_preserves_real_specs_before_it",
+			title: `Dell Latitude 5420 i5-1135G7 16GB 256GB SSD zamjena za MacBook M2`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-1135G7", CPUGen: intP(11), RAMGB: intP(16), SSDGB: intP(256), StorageType: "ssd"},
+		},
+		{
+			name:  "touch_bar_and_touchpad_not_touchscreen",
+			title: `MacBook Pro 13" M1 8GB 256GB SSD Touch Bar TouchPad`,
+			want:  TechSpecs{CPUVendor: "apple", CPUTier: "m1", CPUModel: "M1", CPUGen: intP(1), RAMGB: intP(8), SSDGB: intP(256), StorageType: "ssd", DisplayInch: fltP(13)},
+		},
+		{
+			name:  "uhd_intel_igpu_not_4k_resolution",
+			title: `LAPTOP ASUS VIVOBOOK 17.3" I5-10210u; 8GB; Nvme; UHD INTRL`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-10210U", CPUGen: intP(10), RAMGB: intP(8), StorageType: "nvme", DisplayInch: fltP(17.3)},
+		},
+		{
+			name:  "intel_uhd_620_graphics_not_4k_resolution",
+			title: `HP ProBook 450 G7 i5-10210U 16GB 512GB NVMe Intel UHD Graphics 620 15.6" FHD`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-10210U", CPUGen: intP(10), RAMGB: intP(16), SSDGB: intP(512), StorageType: "nvme", DisplayInch: fltP(15.6), Resolution: "fhd"},
+		},
+		{
+			name:  "quote_decimal_display_15_6",
+			title: `Laptop ACER Aspire i7-10510U 15"6 RAM-16GB SSD-256`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i7", CPUModel: "i7-10510U", CPUGen: intP(10), RAMGB: intP(16), SSDGB: intP(256), StorageType: "ssd", DisplayInch: fltP(15.6)},
+		},
+		{
+			name:  "intel_spaced_g7_suffix",
+			title: `Laptop/ tablet Dell 7320, i5-1140 G7, 8 RAM, 256 SSD, TOUCH`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-1140G7", CPUGen: intP(11), RAMGB: intP(8), SSDGB: intP(256), StorageType: "ssd", Touch: true},
+		},
+		{
+			name:  "intel_bosnian_preposition_u_not_suffix",
+			title: `Dell Latitude 5410 i5-10310 u odlicnom stanju 16GB 256GB SSD`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-10310", CPUGen: intP(10), RAMGB: intP(16), SSDGB: intP(256), StorageType: "ssd"},
+		},
 	}
 
 	if len(cases) < 50 {
