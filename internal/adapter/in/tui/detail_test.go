@@ -121,6 +121,7 @@ func openAndLoadDetail(t *testing.T, m searchModel, gw *detailGateway) searchMod
 // TestDetailFlowHydratesAndScrolls guards Enter -> detail, async hydration,
 // full detail content, scrolling, escape and the in-session cache.
 func TestDetailFlowHydratesAndScrolls(t *testing.T) {
+	t.Setenv("NO_COLOR", "1") // isolate detail cache assertion from async image preview fetches
 	gw := &detailGateway{detail: testListingDetail()}
 	m := resultsWithOneAd()
 	m.gateway = gw

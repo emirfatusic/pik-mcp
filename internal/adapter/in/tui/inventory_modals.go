@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -207,17 +208,24 @@ func (d discountEditModal) View(width, height int) string {
 }
 
 type imagesEditModal struct {
-	ad            domain.Ad
-	images        []string
-	cursor        int
-	loading       bool
-	customMode    bool
-	idInput       textinput.Model
-	uploadMode    bool
-	uploadInput   textinput.Model
-	confirmDelete bool
-	deleteID      string
-	err           string
+	ad              domain.Ad
+	images          []string
+	cursor          int
+	loading         bool
+	customMode      bool
+	idInput         textinput.Model
+	uploadMode      bool
+	uploadInput     textinput.Model
+	confirmDelete   bool
+	deleteID        string
+	err             string
+	imgEngine       *imagePreviewEngine
+	imgProto        ImageProtocol
+	previewOpen     bool
+	previewURL      string
+	previewRendered string
+	previewLoading  bool
+	previewErr      string
 }
 
 func newImagesEditModal(ad domain.Ad, detail *domain.ListingDetail) imagesEditModal {
@@ -243,13 +251,84 @@ func newImagesEditModal(ad domain.Ad, detail *domain.ListingDetail) imagesEditMo
 	up.Width = 48
 	styleInput(&up)
 
+	proto := loadImagePreviewProtocol()
 	return imagesEditModal{
 		ad:          ad,
 		images:      imgs,
 		loading:     loading,
 		idInput:     in,
 		uploadInput: up,
+		imgEngine:   defaultImagePreviewEngine(),
+		imgProto:    proto,
+		previewOpen: resolveInlineProtocol(proto) != ProtoOff,
 	}
+}
+
+func (m *imagesEditModal) fetchSelectedPreviewCmd(ctx context.Context) tea.Cmd {
+	proto := resolveInlineProtocol(m.imgProto)
+	if proto == ProtoOff || !m.previewOpen {
+		return nil
+	}
+	if m.cursor < 0 || m.cursor >= len(m.images) {
+		return nil
+	}
+	u := m.images[m.cursor]
+	if u == "" || (m.previewURL == u && (m.previewRendered != "" || m.previewLoading)) {
+		return nil
+	}
+	const cols, rows = 34, 12
+	m.previewURL = u
+	m.previewErr = ""
+	eng := m.imgEngine
+	if eng == nil {
+		eng = defaultImagePreviewEngine()
+	}
+	if cached, ok := eng.RenderCached(u, cols, rows, proto); ok {
+		m.previewRendered = cached
+		m.previewLoading = false
+		return nil
+	}
+	m.previewLoading = true
+	m.previewRendered = ""
+	listingID := m.ad.ID
+	idx := m.cursor
+	return func() tea.Msg {
+		rendered, err := eng.FetchAndRender(ctx, u, cols, rows, proto)
+		if err != nil {
+			return imagePreviewMsg{
+				target:    imageTargetAccountModal,
+				listingID: listingID,
+				index:     idx,
+				url:       u,
+				cols:      cols,
+				rows:      rows,
+				err:       err.Error(),
+			}
+		}
+		return imagePreviewMsg{
+			target:    imageTargetAccountModal,
+			listingID: listingID,
+			index:     idx,
+			url:       u,
+			cols:      cols,
+			rows:      rows,
+			rendered:  rendered,
+		}
+	}
+}
+
+func (m *imagesEditModal) applyImagePreview(msg imagePreviewMsg) {
+	if msg.listingID != m.ad.ID || msg.url != m.previewURL {
+		return
+	}
+	m.previewLoading = false
+	if msg.err != "" {
+		m.previewErr = msg.err
+		m.previewRendered = ""
+		return
+	}
+	m.previewErr = ""
+	m.previewRendered = msg.rendered
 }
 
 func (m *imagesEditModal) setDetail(d domain.ListingDetail) {
@@ -303,10 +382,19 @@ func (m imagesEditModal) View(width, height int, hasWrite bool) string {
 	rows = append(rows, styleDim.Render(truncateWidth(m.ad.Title, innerW)))
 	rows = append(rows, "")
 
+	showPreview := width >= 90 && m.previewOpen && resolveInlineProtocol(m.imgProto) != ProtoOff && len(m.images) > 0
+	listW := innerW
+	previewBoxW := 0
+	if showPreview {
+		previewBoxW = min(max(innerW*38/100, 30), 42)
+		listW = max(innerW-previewBoxW-2, 24)
+	}
+
+	var listRows []string
 	if m.loading && len(m.images) == 0 {
-		rows = append(rows, styleDim.Render("loading listing images…"))
+		listRows = append(listRows, styleDim.Render("loading listing images…"))
 	} else if len(m.images) == 0 {
-		rows = append(rows, styleDim.Render("No images attached to this listing."))
+		listRows = append(listRows, styleDim.Render("No images attached to this listing."))
 	} else {
 		maxRows := max(height-11, 4)
 		start := 0
@@ -326,11 +414,32 @@ func (m imagesEditModal) View(width, height int, hasWrite bool) string {
 			imgID := extractImageID(m.images[i])
 			line := fmt.Sprintf("%s[%d] %s %s  (id:%s)", prefix, i+1, tag, m.images[i], imgID)
 			if i == m.cursor {
-				rows = append(rows, rowSelected.Render(truncateWidth(line, innerW)))
+				listRows = append(listRows, rowSelected.Render(truncateWidth(line, listW)))
 			} else {
-				rows = append(rows, truncateWidth(line, innerW))
+				listRows = append(listRows, truncateWidth(line, listW))
 			}
 		}
+	}
+
+	if showPreview {
+		leftCol := lipgloss.NewStyle().Width(listW).Render(strings.Join(listRows, "\n"))
+		var previewBody string
+		switch {
+		case m.previewLoading:
+			previewBody = renderPreviewPlaceholder("[Loading photo…]", max(previewBoxW-4, 16), 10)
+		case m.previewErr != "":
+			previewBody = renderPreviewPlaceholder("[Image unavailable]", max(previewBoxW-4, 16), 10)
+		case m.previewRendered != "":
+			previewBody = m.previewRendered
+		default:
+			previewBody = renderPreviewPlaceholder("[Loading photo…]", max(previewBoxW-4, 16), 10)
+		}
+		cardTitle := fmt.Sprintf("Photo %d / %d", m.cursor+1, len(m.images))
+		cardH := min(max(lipgloss.Height(previewBody)+2, 6), max(height-9, 8))
+		rightCol := panel(cardTitle, previewBody, previewBoxW, cardH, false)
+		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, leftCol, "  ", rightCol))
+	} else {
+		rows = append(rows, listRows...)
 	}
 
 	if m.customMode {
@@ -428,10 +537,14 @@ func (m accountModel) openImagesModal() (accountModel, tea.Cmd) {
 	m.inv.info = ""
 	m.inv.modal = invModalImages
 	m.inv.imagesModal = newImagesEditModal(ad, det)
+	previewCmd := m.inv.imagesModal.fetchSelectedPreviewCmd(m.ctx)
 	if det == nil {
+		if previewCmd != nil {
+			return m, tea.Batch(m.loadDetailCmd(ad.ID), previewCmd)
+		}
 		return m, m.loadDetailCmd(ad.ID)
 	}
-	return m, nil
+	return m, previewCmd
 }
 
 func (m accountModel) updateModalKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
@@ -669,11 +782,21 @@ func (m accountModel) updateImagesModalKey(msg tea.KeyMsg) (accountModel, tea.Cm
 	case key.Matches(msg, keys.up):
 		if im.cursor > 0 {
 			im.cursor--
+			return m, im.fetchSelectedPreviewCmd(m.ctx)
 		}
 		return m, nil
 	case key.Matches(msg, keys.down):
 		if im.cursor+1 < len(im.images) {
 			im.cursor++
+			return m, im.fetchSelectedPreviewCmd(m.ctx)
+		}
+		return m, nil
+	case msg.String() == "p":
+		if resolveInlineProtocol(im.imgProto) != ProtoOff {
+			im.previewOpen = !im.previewOpen
+			if im.previewOpen {
+				return m, im.fetchSelectedPreviewCmd(m.ctx)
+			}
 		}
 		return m, nil
 	case key.Matches(msg, keys.open):

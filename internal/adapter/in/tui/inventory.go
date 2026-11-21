@@ -386,7 +386,7 @@ func (m inventoryModel) detailFooterLines(width int, hasWrite bool) []string {
 	if m.info != "" {
 		return []string{styleAccent.Render(truncateWidth(m.info, width))}
 	}
-	hints := []string{"esc back", "o open", "m market"}
+	hints := []string{"esc back", "p preview", "[/] photo", "P zoom", "o open", "m market"}
 	if hasWrite {
 		hints = append(hints, m.availableActionLabels()...)
 	} else {

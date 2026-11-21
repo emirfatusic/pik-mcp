@@ -95,7 +95,32 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.search.resize(msg.Width, msg.Height-2)
 		m.account.resize(msg.Width, msg.Height-2)
 		m.mcp.resize(msg.Width, msg.Height-2)
-		return m, nil
+		var cmds []tea.Cmd
+		if c := m.search.resizeDebounceCmd(); c != nil {
+			cmds = append(cmds, c)
+		}
+		if c := m.account.resizeDebounceCmd(); c != nil {
+			cmds = append(cmds, c)
+		}
+		return m, tea.Batch(cmds...)
+
+	case imagePreviewMsg:
+		var cmd tea.Cmd
+		if msg.target == imageTargetSearchDetail {
+			m.search, cmd = m.search.Update(msg)
+		} else {
+			m.account, cmd = m.account.Update(msg)
+		}
+		return m, cmd
+
+	case imageResizeDebounceMsg:
+		var cmd tea.Cmd
+		if msg.target == imageTargetSearchDetail {
+			m.search, cmd = m.search.Update(msg)
+		} else {
+			m.account, cmd = m.account.Update(msg)
+		}
+		return m, cmd
 
 	case switchTabMsg:
 		m.tab = (m.tab + tabID(msg.delta) + tabCount) % tabCount

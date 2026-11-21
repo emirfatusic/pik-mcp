@@ -22,10 +22,17 @@ type mcpConfig struct {
 	Tunnel bool `json:"tunnel"`
 	// EnableWrites exposes seller write/mutation MCP tools (--enable-writes).
 	EnableWrites bool `json:"enable_writes,omitempty"`
+	// ImagePreview selects TUI photo rendering mode:
+	// "auto" | "halfblock" | "kitty" | "sixel" | "off".
+	ImagePreview ImageProtocol `json:"image_preview,omitempty"`
 }
 
 func defaultConfig() mcpConfig {
-	return mcpConfig{Transport: "stdio", Address: ":8080"}
+	return mcpConfig{
+		Transport:    "stdio",
+		Address:      ":8080",
+		ImagePreview: ProtoAuto,
+	}
 }
 
 // configPath returns the TUI settings file under the XDG config dir — the
@@ -90,7 +97,20 @@ func sanitize(c mcpConfig) mcpConfig {
 	if c.Address == "" {
 		c.Address = ":8080"
 	}
+	if !validImageProtocol(c.ImagePreview) {
+		c.ImagePreview = ProtoAuto
+	}
 	return c
+}
+
+// loadImagePreviewProtocol reads the configured image_preview mode from tui.json,
+// falling back to ProtoAuto if missing or unreadable.
+func loadImagePreviewProtocol() ImageProtocol {
+	cfg, _ := loadConfig()
+	if !validImageProtocol(cfg.ImagePreview) {
+		return ProtoAuto
+	}
+	return cfg.ImagePreview
 }
 
 // args maps the settings to `pik mcp` CLI arguments.

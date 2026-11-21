@@ -120,6 +120,18 @@ func (m searchModel) Update(msg tea.Msg) (searchModel, tea.Cmd) {
 		}
 		m.details[msg.id] = msg.detail
 		m.detail.setDetail(msg.detail)
+		return m, m.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetSearchDetail)
+
+	case imagePreviewMsg:
+		if m.state == stateDetail {
+			m.detail.applyImagePreview(msg)
+		}
+		return m, nil
+
+	case imageResizeDebounceMsg:
+		if m.state == stateDetail {
+			return m, m.detail.applyResizeDebounce(m.ctx, imageTargetSearchDetail, msg.seq)
+		}
 		return m, nil
 
 	case searchPriceHintMsg:
@@ -365,10 +377,14 @@ func (m searchModel) updateResults(msg tea.Msg) (searchModel, tea.Cmd) {
 				m.state = stateDetail
 				if cached, ok := m.details[ad.ID]; ok {
 					m.detail.setDetail(cached)
-					return m, nil
+					return m, m.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetSearchDetail)
 				}
 				m.detail.loading = true
-				return m, m.fetchDetail(ad.ID)
+				fetchCmd := m.fetchDetail(ad.ID)
+				if imgCmd := m.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetSearchDetail); imgCmd != nil {
+					return m, tea.Batch(fetchCmd, imgCmd)
+				}
+				return m, fetchCmd
 			}
 			return m, nil
 		case key.Matches(msg, keys.open):
@@ -402,6 +418,9 @@ func (m searchModel) updateResults(msg tea.Msg) (searchModel, tea.Cmd) {
 
 func (m searchModel) updateDetail(msg tea.Msg) (searchModel, tea.Cmd) {
 	if msg, ok := msg.(tea.KeyMsg); ok {
+		if cmd, handled := m.detail.handleImageKey(m.ctx, imageTargetSearchDetail, msg); handled {
+			return m, cmd
+		}
 		switch {
 		case key.Matches(msg, keys.back):
 			if m.detailReturn == stateWatches {
@@ -480,10 +499,14 @@ func (m searchModel) updateWatches(msg tea.Msg) (searchModel, tea.Cmd) {
 		m.state = stateDetail
 		if cached, ok := m.details[openAd.ID]; ok {
 			m.detail.setDetail(cached)
-			return m, nil
+			return m, m.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetSearchDetail)
 		}
 		m.detail.loading = true
-		return m, m.fetchDetail(openAd.ID)
+		fetchCmd := m.fetchDetail(openAd.ID)
+		if imgCmd := m.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetSearchDetail); imgCmd != nil {
+			return m, tea.Batch(fetchCmd, imgCmd)
+		}
+		return m, fetchCmd
 	}
 	if closeOverlay {
 		m.state = m.watches.returnState
@@ -532,10 +555,18 @@ func (m *searchModel) resize(width, height int) {
 	}
 	if m.state == stateDetail {
 		m.detail.width, m.detail.height = width-2, height-2
+		m.detail.clamp()
 	}
 	if m.state == stateWatches {
 		m.watches.width, m.watches.height = width-2, height-2
 	}
+}
+
+func (m *searchModel) resizeDebounceCmd() tea.Cmd {
+	if m.state == stateDetail {
+		return m.detail.scheduleResizeDebounce(imageTargetSearchDetail)
+	}
+	return nil
 }
 
 // quittable reports whether q may quit while the Search tab is active.
@@ -549,6 +580,8 @@ func (m searchModel) quittable() bool {
 		return !m.attrs.list.SettingFilter() && m.attrs.step != attrStepNumber
 	case stateWatchSave:
 		return false
+	case stateDetail:
+		return !m.detail.lightboxOpen
 	default:
 		return true
 	}
@@ -565,7 +598,10 @@ func (m searchModel) hints() string {
 	case stateResults:
 		return "↑/↓ move · enter detail · o open · f filters · ctrl+w save watch · w watches · ? help"
 	case stateDetail:
-		return "↑/↓ scroll · o open · m market · esc back · r retry · ? help"
+		if m.detail.lightboxOpen {
+			return "[/] prev/next photo · o open · esc/P close lightbox"
+		}
+		return "↑/↓ scroll · p preview · [/] photo · P zoom · o open · m market · esc back · ? help"
 	case stateWatchSave:
 		return "enter save · ↑/↓ move · esc cancel"
 	case stateWatches:
@@ -617,7 +653,7 @@ func (m searchModel) help() [][2]string {
 	return [][2]string{
 		{"search", "↑/↓ move · enter next · ←/→ cycle · space cycle · ctrl+s search · ctrl+w save watch · ctrl+o/w watches"},
 		{"results", "↑/↓ move · pgup/pgdn page · g/G ends · enter detail · o open · f/esc filters · n/p pages · w watches"},
-		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · o open · m market price · r retry · esc back"},
+		{"detail", "↑/↓ or pgup/pgdn scroll · g/G ends · p preview · [/] photo · P zoom · o open · m market price · r retry · esc back"},
 		{"attributes", "enter edit · / filter · d clear · c clear all · esc back; values: space toggle · enter apply"},
 		{"watches", "↑/↓ select · enter events/check · r check · R check all · c mark seen · d delete · esc back"},
 	}

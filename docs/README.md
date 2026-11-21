@@ -61,8 +61,6 @@ The following OLX.ba website features are **not exposed** in the public API docu
 Because official API coverage is complete, future work focuses on **power-seller automation, TUI ergonomics, and distribution**.
 
 ### Priority 3 — UX, Background Services & Distribution
-7. **[Terminal Image Preview in TUI](./07-tui-image-preview.md)**
-   - Pure-Go disk-cached thumbnail preview in `detailModel` using TrueColor half-block Unicode (native Bubble Tea/`tmux`/SSH support) plus optional Kitty/Sixel lightbox.
 8. **[Managed Background Watch Service (`pik watch service`)](./08-watch-background-service.md)**
    - User-scope `systemd` timer/service (Linux) and `launchd` LaunchAgent (macOS) management (`install`, `status`, `logs`, `remove`).
 9. **[Package Manager Distribution & Self-Update](./09-distribution-and-self-update.md)**

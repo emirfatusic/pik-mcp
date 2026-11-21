@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -29,13 +32,38 @@ type detailModel struct {
 
 	priceHistory *domain.ListingPriceHistory
 
+	imgEngine        *imagePreviewEngine
+	imgProto         ImageProtocol
+	previewOpen      bool
+	previewIndex     int
+	previewURL       string
+	previewRendered  string
+	previewLoading   bool
+	previewErr       string
+	previewCols      int
+	previewRows      int
+	lightboxOpen     bool
+	lightboxRendered string
+	lightboxLoading  bool
+	lightboxErr      string
+	lightboxProto    ImageProtocol
+	resizeSeq        int
+
 	width  int
 	height int
 	offset int
 }
 
 func newDetail(ad domain.Ad, width, height int) detailModel {
-	m := detailModel{ad: ad, width: max(width, 1), height: max(height, 1)}
+	proto := loadImagePreviewProtocol()
+	m := detailModel{
+		ad:          ad,
+		width:       max(width, 1),
+		height:      max(height, 1),
+		imgEngine:   defaultImagePreviewEngine(),
+		imgProto:    proto,
+		previewOpen: resolveInlineProtocol(proto) != ProtoOff,
+	}
 	if ad.ID > 0 {
 		if hs, err := service.DefaultWatchHistoryStore(); err == nil {
 			if h, err := hs.QueryListing(ad.ID, nil); err == nil && len(h.Points) >= 2 {
@@ -44,6 +72,334 @@ func newDetail(ad domain.Ad, width, height int) detailModel {
 		}
 	}
 	return m
+}
+
+func (m detailModel) imageEngine() *imagePreviewEngine {
+	if m.imgEngine != nil {
+		return m.imgEngine
+	}
+	return defaultImagePreviewEngine()
+}
+
+func (m detailModel) images() []string {
+	if m.detail != nil && len(m.detail.Images) > 0 {
+		return m.detail.Images
+	}
+	if len(m.ad.Images) > 0 {
+		return m.ad.Images
+	}
+	if m.ad.Image != "" {
+		return []string{m.ad.Image}
+	}
+	return nil
+}
+
+func (m detailModel) currentImageURL() string {
+	imgs := m.images()
+	if len(imgs) == 0 {
+		return ""
+	}
+	idx := m.previewIndex
+	if idx < 0 || idx >= len(imgs) {
+		idx = 0
+	}
+	return imgs[idx]
+}
+
+func (m detailModel) inlinePreviewEnabled() bool {
+	return m.previewOpen && resolveInlineProtocol(m.imgProto) != ProtoOff && len(m.images()) > 0
+}
+
+func (m detailModel) sideBySidePreview() bool {
+	return m.width >= 100 && m.inlinePreviewEnabled()
+}
+
+func (m detailModel) sidePreviewBoxWidth() int {
+	return min(max(m.width*38/100, 34), 52)
+}
+
+func (m detailModel) inlinePreviewSize() (cols, rows int) {
+	if m.width >= 100 {
+		boxW := m.sidePreviewBoxWidth()
+		return max(boxW-4, 16), min(max(m.height-6, 8), 24)
+	}
+	return min(max(m.width-6, 16), 44), min(max(m.height/3, 6), 14)
+}
+
+func (m detailModel) lightboxPreviewSize() (cols, rows int) {
+	return max(m.width-4, 20), max(m.height-5, 10)
+}
+
+func (m *detailModel) fetchCurrentPreviewCmd(ctx context.Context, target imagePreviewTarget) tea.Cmd {
+	proto := resolveInlineProtocol(m.imgProto)
+	if proto == ProtoOff || !m.previewOpen {
+		return nil
+	}
+	imgs := m.images()
+	if len(imgs) == 0 {
+		return nil
+	}
+	if m.previewIndex < 0 || m.previewIndex >= len(imgs) {
+		m.previewIndex = 0
+	}
+	url := imgs[m.previewIndex]
+	cols, rows := m.inlinePreviewSize()
+	if m.previewURL == url && m.previewCols == cols && m.previewRows == rows && (m.previewRendered != "" || m.previewLoading) {
+		return nil
+	}
+	m.previewURL = url
+	m.previewCols = cols
+	m.previewRows = rows
+	m.previewErr = ""
+	if cached, ok := m.imageEngine().RenderCached(url, cols, rows, proto); ok {
+		m.previewRendered = cached
+		m.previewLoading = false
+		return nil
+	}
+	m.previewLoading = true
+	m.previewRendered = ""
+	listingID := m.ad.ID
+	idx := m.previewIndex
+	eng := m.imageEngine()
+	return func() tea.Msg {
+		rendered, err := eng.FetchAndRender(ctx, url, cols, rows, proto)
+		if err != nil {
+			return imagePreviewMsg{
+				target:    target,
+				listingID: listingID,
+				index:     idx,
+				url:       url,
+				cols:      cols,
+				rows:      rows,
+				err:       err.Error(),
+			}
+		}
+		return imagePreviewMsg{
+			target:    target,
+			listingID: listingID,
+			index:     idx,
+			url:       url,
+			cols:      cols,
+			rows:      rows,
+			rendered:  rendered,
+		}
+	}
+}
+
+func (m *detailModel) fetchLightboxCmd(ctx context.Context, target imagePreviewTarget) tea.Cmd {
+	imgs := m.images()
+	if len(imgs) == 0 {
+		m.lightboxErr = "no photos available for this listing"
+		m.lightboxLoading = false
+		return nil
+	}
+	if m.previewIndex < 0 || m.previewIndex >= len(imgs) {
+		m.previewIndex = 0
+	}
+	proto := resolveLightboxProtocol(m.imgProto)
+	if proto == ProtoOff {
+		m.lightboxProto = ProtoOff
+		m.lightboxLoading = false
+		m.lightboxRendered = ""
+		m.lightboxErr = "image preview disabled (NO_COLOR or image_preview=off)"
+		return nil
+	}
+	url := imgs[m.previewIndex]
+	cols, rows := m.lightboxPreviewSize()
+	m.lightboxProto = proto
+	m.lightboxErr = ""
+	if cached, ok := m.imageEngine().RenderCached(url, cols, rows, proto); ok {
+		m.lightboxRendered = cached
+		m.lightboxLoading = false
+		return nil
+	}
+	m.lightboxLoading = true
+	m.lightboxRendered = ""
+	listingID := m.ad.ID
+	idx := m.previewIndex
+	eng := m.imageEngine()
+	return func() tea.Msg {
+		rendered, err := eng.FetchAndRender(ctx, url, cols, rows, proto)
+		if err != nil {
+			return imagePreviewMsg{
+				target:    target,
+				listingID: listingID,
+				index:     idx,
+				url:       url,
+				cols:      cols,
+				rows:      rows,
+				lightbox:  true,
+				err:       err.Error(),
+			}
+		}
+		return imagePreviewMsg{
+			target:    target,
+			listingID: listingID,
+			index:     idx,
+			url:       url,
+			cols:      cols,
+			rows:      rows,
+			lightbox:  true,
+			rendered:  rendered,
+		}
+	}
+}
+
+func (m *detailModel) applyImagePreview(msg imagePreviewMsg) {
+	if msg.listingID != m.ad.ID {
+		return
+	}
+	if msg.lightbox {
+		if msg.url != m.currentImageURL() {
+			return
+		}
+		m.lightboxLoading = false
+		if msg.err != "" {
+			m.lightboxErr = msg.err
+			m.lightboxRendered = ""
+			return
+		}
+		m.lightboxErr = ""
+		m.lightboxRendered = msg.rendered
+		return
+	}
+	if msg.url != m.previewURL {
+		return
+	}
+	m.previewLoading = false
+	if msg.err != "" {
+		m.previewErr = msg.err
+		m.previewRendered = ""
+		return
+	}
+	m.previewErr = ""
+	m.previewRendered = msg.rendered
+}
+
+func (m *detailModel) scheduleResizeDebounce(target imagePreviewTarget) tea.Cmd {
+	if !m.inlinePreviewEnabled() && !m.lightboxOpen {
+		return nil
+	}
+	m.resizeSeq++
+	seq := m.resizeSeq
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg {
+		return imageResizeDebounceMsg{target: target, seq: seq}
+	})
+}
+
+func (m *detailModel) applyResizeDebounce(ctx context.Context, target imagePreviewTarget, seq int) tea.Cmd {
+	if seq != m.resizeSeq {
+		return nil
+	}
+	if m.lightboxOpen {
+		return m.fetchLightboxCmd(ctx, target)
+	}
+	if m.inlinePreviewEnabled() {
+		return m.fetchCurrentPreviewCmd(ctx, target)
+	}
+	return nil
+}
+
+func (m *detailModel) closeLightbox() tea.Cmd {
+	wasKitty := m.lightboxOpen && m.lightboxProto == ProtoKitty
+	m.lightboxOpen = false
+	m.lightboxLoading = false
+	m.lightboxRendered = ""
+	m.lightboxErr = ""
+	if wasKitty {
+		return tea.Batch(kittyClearCmd(), tea.ClearScreen)
+	}
+	return nil
+}
+
+// handleImageKey processes image gallery and lightbox keybindings (`p`, `P`, `[`, `]`).
+// Returns (cmd, true) when the key was consumed.
+func (m *detailModel) handleImageKey(ctx context.Context, target imagePreviewTarget, msg tea.KeyMsg) (tea.Cmd, bool) {
+	if m.lightboxOpen {
+		switch {
+		case key.Matches(msg, keys.back) || msg.String() == "P" || msg.String() == "q":
+			return m.closeLightbox(), true
+		case msg.String() == "[" || key.Matches(msg, keys.left):
+			imgs := m.images()
+			if len(imgs) > 1 {
+				m.previewIndex = (m.previewIndex + len(imgs) - 1) % len(imgs)
+				var cmds []tea.Cmd
+				if m.lightboxProto == ProtoKitty {
+					cmds = append(cmds, kittyClearCmd())
+				}
+				if c := m.fetchLightboxCmd(ctx, target); c != nil {
+					cmds = append(cmds, c)
+				}
+				if c := m.fetchCurrentPreviewCmd(ctx, target); c != nil {
+					cmds = append(cmds, c)
+				}
+				return tea.Batch(cmds...), true
+			}
+			return nil, true
+		case msg.String() == "]" || key.Matches(msg, keys.right):
+			imgs := m.images()
+			if len(imgs) > 1 {
+				m.previewIndex = (m.previewIndex + 1) % len(imgs)
+				var cmds []tea.Cmd
+				if m.lightboxProto == ProtoKitty {
+					cmds = append(cmds, kittyClearCmd())
+				}
+				if c := m.fetchLightboxCmd(ctx, target); c != nil {
+					cmds = append(cmds, c)
+				}
+				if c := m.fetchCurrentPreviewCmd(ctx, target); c != nil {
+					cmds = append(cmds, c)
+				}
+				return tea.Batch(cmds...), true
+			}
+			return nil, true
+		case key.Matches(msg, keys.open):
+			if u := m.currentImageURL(); u != "" {
+				_ = openURL(u)
+			}
+			return nil, true
+		default:
+			return nil, true
+		}
+	}
+
+	switch msg.String() {
+	case "p":
+		if resolveInlineProtocol(m.imgProto) == ProtoOff {
+			return nil, true
+		}
+		m.previewOpen = !m.previewOpen
+		m.clamp()
+		if m.previewOpen {
+			return m.fetchCurrentPreviewCmd(ctx, target), true
+		}
+		return nil, true
+	case "P":
+		if len(m.images()) == 0 {
+			return nil, true
+		}
+		m.lightboxOpen = true
+		return m.fetchLightboxCmd(ctx, target), true
+	case "[":
+		if m.inlinePreviewEnabled() {
+			imgs := m.images()
+			if len(imgs) > 1 {
+				m.previewIndex = (m.previewIndex + len(imgs) - 1) % len(imgs)
+				return m.fetchCurrentPreviewCmd(ctx, target), true
+			}
+			return nil, true
+		}
+	case "]":
+		if m.inlinePreviewEnabled() {
+			imgs := m.images()
+			if len(imgs) > 1 {
+				m.previewIndex = (m.previewIndex + 1) % len(imgs)
+				return m.fetchCurrentPreviewCmd(ctx, target), true
+			}
+			return nil, true
+		}
+	}
+	return nil, false
 }
 
 func (m *detailModel) setPriceHistory(h domain.ListingPriceHistory) {
@@ -55,6 +411,9 @@ func (m *detailModel) setDetail(d domain.ListingDetail) {
 	m.loading = false
 	m.err = ""
 	m.offset = 0
+	if m.previewIndex >= len(m.images()) {
+		m.previewIndex = 0
+	}
 }
 
 func (m *detailModel) fail(err string) {
@@ -79,8 +438,16 @@ func (m *detailModel) scroll(delta int) {
 	m.clamp()
 }
 
+func (m detailModel) textColumnWidth() int {
+	if m.sideBySidePreview() {
+		return max(m.width-m.sidePreviewBoxWidth()-2, 24)
+	}
+	return max(m.width, 12)
+}
+
 func (m *detailModel) clamp() {
-	maxOffset := len(m.contentLines()) - max(m.height, 1)
+	lines := m.contentLinesForWidth(m.textColumnWidth(), !m.sideBySidePreview() && m.inlinePreviewEnabled())
+	maxOffset := len(lines) - max(m.height, 1)
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
@@ -93,8 +460,31 @@ func (m *detailModel) clamp() {
 }
 
 func (m detailModel) View() string {
-	lines := m.contentLines()
+	if m.lightboxOpen {
+		return m.lightboxView()
+	}
 	h := max(m.height, 1)
+	if m.sideBySidePreview() {
+		leftW := m.textColumnWidth()
+		lines := m.contentLinesForWidth(leftW, false)
+		offset := m.offset
+		if offset > len(lines) {
+			offset = max(len(lines)-h, 0)
+		}
+		end := min(offset+h, len(lines))
+		leftLines := make([]string, 0, h)
+		for i := offset; i < end; i++ {
+			leftLines = append(leftLines, padWidth(lines[i], leftW))
+		}
+		for len(leftLines) < h {
+			leftLines = append(leftLines, strings.Repeat(" ", leftW))
+		}
+		leftBlock := strings.Join(leftLines, "\n")
+		rightBlock := m.previewCardView(m.sidePreviewBoxWidth(), h)
+		return lipgloss.JoinHorizontal(lipgloss.Top, leftBlock, "  ", rightBlock)
+	}
+
+	lines := m.contentLinesForWidth(max(m.width, 12), m.inlinePreviewEnabled())
 	offset := m.offset
 	if offset > len(lines) {
 		offset = max(len(lines)-h, 0)
@@ -103,8 +493,92 @@ func (m detailModel) View() string {
 	return strings.Join(lines[offset:end], "\n")
 }
 
+func (m detailModel) previewCardView(boxW, maxH int) string {
+	imgs := m.images()
+	total := len(imgs)
+	idx := m.previewIndex
+	if idx < 0 || idx >= total {
+		idx = 0
+	}
+	cols, rows := m.inlinePreviewSize()
+	title := fmt.Sprintf("Photo %d / %d", idx+1, total)
+
+	var body string
+	switch {
+	case m.previewLoading:
+		body = renderPreviewPlaceholder("[Loading photo…]", cols, rows)
+	case m.previewErr != "":
+		body = renderPreviewPlaceholder("[Image unavailable]", cols, rows)
+	case m.previewRendered != "":
+		body = m.previewRendered
+	default:
+		body = renderPreviewPlaceholder("[Loading photo…]", cols, rows)
+	}
+
+	footer := "[/] nav · P zoom · p hide"
+	if total <= 1 {
+		footer = "P zoom · p hide"
+	}
+	inner := lipgloss.JoinVertical(lipgloss.Left, body, "", styleDim.Render(truncateWidth(footer, max(boxW-4, 10))))
+	cardH := min(max(lipgloss.Height(inner)+2, 6), maxH)
+	return panel(title, inner, boxW, cardH, false)
+}
+
+func (m detailModel) lightboxView() string {
+	w := max(m.width, 20)
+	h := max(m.height, 8)
+	imgs := m.images()
+	total := len(imgs)
+	idx := m.previewIndex
+	if idx < 0 || idx >= total {
+		idx = 0
+	}
+
+	title := m.ad.Title
+	if m.detail != nil && m.detail.Title != "" {
+		title = m.detail.Title
+	}
+	headerText := fmt.Sprintf("Photo %d / %d", idx+1, max(total, 1))
+	if m.lightboxProto != "" && m.lightboxProto != ProtoOff {
+		headerText += fmt.Sprintf(" (%s)", m.lightboxProto)
+	}
+	if title != "" {
+		headerText += " · " + title
+	}
+	header := styleTitle.Render(truncateWidth(headerText, w))
+
+	cols, rows := m.lightboxPreviewSize()
+	var body string
+	switch {
+	case m.lightboxLoading:
+		body = renderPreviewPlaceholder("[Loading high-res photo…]", cols, rows)
+	case m.lightboxErr != "":
+		body = renderPreviewPlaceholder("["+m.lightboxErr+"]", cols, rows)
+	case m.lightboxRendered != "":
+		body = m.lightboxRendered
+	default:
+		body = renderPreviewPlaceholder("[Image unavailable]", cols, rows)
+	}
+
+	footerText := "[/] prev/next · o open in browser · esc/P close"
+	if total <= 1 {
+		footerText = "o open in browser · esc/P close"
+	}
+	footer := styleDim.Render(truncateWidth(footerText, w))
+
+	bodyH := max(h-2, 1)
+	if m.lightboxProto == ProtoHalfBlock || m.lightboxLoading || m.lightboxErr != "" {
+		body = lipgloss.Place(w, bodyH, lipgloss.Center, lipgloss.Center, body)
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
 func (m detailModel) contentLines() []string {
-	w := max(m.width, 12)
+	return m.contentLinesForWidth(max(m.width, 12), false)
+}
+
+func (m detailModel) contentLinesForWidth(w int, includeTopPreview bool) []string {
+	w = max(w, 12)
 	item := domain.NewSearchItem(m.ad, m.detail)
 	d := m.detail
 	var attrs map[string]any
@@ -123,6 +597,13 @@ func (m detailModel) contentLines() []string {
 		if len(lines) > 0 && lines[len(lines)-1] != "" {
 			lines = append(lines, "")
 		}
+	}
+
+	if includeTopPreview && len(m.images()) > 0 {
+		boxW := min(w, 48)
+		card := m.previewCardView(boxW, min(max(m.height/2, 8), 18))
+		lines = append(lines, strings.Split(card, "\n")...)
+		blank()
 	}
 
 	if m.loading {
@@ -387,13 +868,23 @@ func (m detailModel) contentLines() []string {
 	}
 
 	if len(item.Images) > 0 {
-		add(fmt.Sprintf("Images: %d", len(item.Images)))
+		if resolveInlineProtocol(m.imgProto) == ProtoOff {
+			addStyled(styleDim, fmt.Sprintf("[Photos: %d — press 'o' to open in browser]", len(item.Images)))
+		} else if !m.previewOpen {
+			addStyled(styleDim, fmt.Sprintf("[Photos: %d — press 'p' to preview · 'o' to open in browser]", len(item.Images)))
+		} else {
+			add(fmt.Sprintf("Images: %d (viewing %d/%d)", len(item.Images), m.previewIndex+1, len(item.Images)))
+		}
 		if item.Images[0] != "" {
 			addStyled(styleDim, "  "+item.Images[0])
 		}
 	}
 	addStyled(styleDim, item.URL)
-	addStyled(styleDim, "o open · esc back")
+	if len(item.Images) > 0 && resolveInlineProtocol(m.imgProto) != ProtoOff {
+		addStyled(styleDim, "p preview · [/] photo · P zoom · o open · esc back")
+	} else {
+		addStyled(styleDim, "o open · esc back")
+	}
 	return lines
 }
 

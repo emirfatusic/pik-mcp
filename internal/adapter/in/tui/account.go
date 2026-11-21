@@ -320,6 +320,7 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 		return m, nil
 
 	case accountDetailMsg:
+		var cmds []tea.Cmd
 		if msg.err == "" {
 			if m.inv.details == nil {
 				m.inv.details = map[int]domain.ListingDetail{}
@@ -327,20 +328,45 @@ func (m accountModel) Update(msg tea.Msg) (accountModel, tea.Cmd) {
 			m.inv.details[msg.id] = msg.detail
 			if m.inv.modal == invModalImages && m.inv.imagesModal.ad.ID == msg.id {
 				m.inv.imagesModal.setDetail(msg.detail)
+				if c := m.inv.imagesModal.fetchSelectedPreviewCmd(m.ctx); c != nil {
+					cmds = append(cmds, c)
+				}
 			}
 		} else if m.inv.modal == invModalImages && m.inv.imagesModal.ad.ID == msg.id {
 			m.inv.imagesModal.loading = false
 			m.inv.imagesModal.err = msg.err
 		}
 		if m.inv.viewMode != invViewDetail || m.inv.detail.ad.ID != msg.id {
-			return m, nil
+			return m, tea.Batch(cmds...)
 		}
 		m.inv.detail.loading = false
 		if msg.err != "" {
 			m.inv.detail.fail(msg.err)
-			return m, nil
+			return m, tea.Batch(cmds...)
 		}
 		m.inv.detail.setDetail(msg.detail)
+		if c := m.inv.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetAccountDetail); c != nil {
+			cmds = append(cmds, c)
+		}
+		return m, tea.Batch(cmds...)
+
+	case imagePreviewMsg:
+		switch msg.target {
+		case imageTargetAccountModal:
+			if m.inv.modal == invModalImages {
+				m.inv.imagesModal.applyImagePreview(msg)
+			}
+		case imageTargetAccountDetail:
+			if m.inv.viewMode == invViewDetail {
+				m.inv.detail.applyImagePreview(msg)
+			}
+		}
+		return m, nil
+
+	case imageResizeDebounceMsg:
+		if msg.target == imageTargetAccountDetail && m.inv.viewMode == invViewDetail {
+			return m, m.inv.detail.applyResizeDebounce(m.ctx, imageTargetAccountDetail, msg.seq)
+		}
 		return m, nil
 
 	case accountPriceHintMsg:
@@ -582,6 +608,9 @@ func (m accountModel) updateInventoryListKey(msg tea.KeyMsg) (accountModel, tea.
 }
 
 func (m accountModel) updateInventoryDetailKey(msg tea.KeyMsg) (accountModel, tea.Cmd) {
+	if cmd, handled := m.inv.detail.handleImageKey(m.ctx, imageTargetAccountDetail, msg); handled {
+		return m, cmd
+	}
 	switch {
 	case key.Matches(msg, keys.back):
 		m.inv.viewMode = invViewList
@@ -660,9 +689,15 @@ func (m accountModel) openInventoryDetail() (accountModel, tea.Cmd) {
 	var cmds []tea.Cmd
 	if cached, ok := m.inv.details[ad.ID]; ok {
 		m.inv.detail.setDetail(cached)
+		if imgCmd := m.inv.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetAccountDetail); imgCmd != nil {
+			cmds = append(cmds, imgCmd)
+		}
 	} else {
 		m.inv.detail.loading = true
 		cmds = append(cmds, m.loadDetailCmd(ad.ID))
+		if imgCmd := m.inv.detail.fetchCurrentPreviewCmd(m.ctx, imageTargetAccountDetail); imgCmd != nil {
+			cmds = append(cmds, imgCmd)
+		}
 	}
 	if hint, ok := m.inv.priceHints[ad.ID]; ok {
 		m.inv.detail.setPriceHint(hint)
@@ -901,7 +936,17 @@ func (m accountModel) isTyping() bool {
 }
 
 func (m accountModel) quittable() bool {
+	if m.inv.viewMode == invViewDetail && m.inv.detail.lightboxOpen {
+		return false
+	}
 	return !m.isTyping() && m.inv.confirm == nil && m.inv.modal == invModalNone && m.inv.viewMode != invViewEditor
+}
+
+func (m *accountModel) resizeDebounceCmd() tea.Cmd {
+	if m.inv.viewMode == invViewDetail {
+		return m.inv.detail.scheduleResizeDebounce(imageTargetAccountDetail)
+	}
+	return nil
 }
 
 func (m accountModel) capturesTab() bool {
