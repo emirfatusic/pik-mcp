@@ -25,6 +25,15 @@ jobs:
 
       - run: go build ./cmd/pik
 
+      # Dry-run GoReleaser packaging on PRs and pushes to catch release config regressions early.
+      - name: GoReleaser snapshot dry-run
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+
       # Opt-in live OLX API checks run only on push so upstream flakiness never blocks PRs.
       - name: Live API tests
         if: github.event_name == 'push'
@@ -41,42 +50,21 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
 
-      - name: Build release archives
-        run: |
-          mkdir -p dist
-          out_dir="$PWD/dist"
-          version="$GITHUB_REF_NAME"
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            os="${target%/*}"
-            arch="${target#*/}"
-            stage="$(mktemp -d)"
-            bin="olx"
-            [ "$os" = "windows" ] && bin="olx.exe"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$stage/$bin" ./cmd/pik
-            cp README.md LICENSE "$stage/"
-            if [ "$os" = "windows" ]; then
-              (cd "$stage" && zip -q "$out_dir/olx_${version}_${os}_${arch}.zip" "$bin" README.md LICENSE)
-            else
-              tar -C "$stage" -czf "$out_dir/olx_${version}_${os}_${arch}.tar.gz" "$bin" README.md LICENSE
-            fi
-            rm -rf "$stage"
-          done
-          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
-
-      - name: Publish GitHub Release
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" \
-              --title "$GITHUB_REF_NAME" \
-              --generate-notes \
-              dist/*
-          fi
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}

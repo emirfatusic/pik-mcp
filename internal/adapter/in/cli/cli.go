@@ -12,6 +12,7 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/mcp"
 	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/tui"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/version"
 )
 
 // TuiCmd starts the interactive terminal UI (Bubble Tea).
@@ -24,7 +25,8 @@ func (c *TuiCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 // CLI is the kong command tree (inbound adapter). Commands receive
 // core ports by injection — they never construct adapters themselves.
 type CLI struct {
-	Profile string `name:"profile" env:"OLX_PROFILE" help:"Authentication profile name (default uses auth.json; named profiles use profiles/<name>.json)."`
+	Profile     string           `name:"profile" env:"OLX_PROFILE" help:"Authentication profile name (default uses auth.json; named profiles use profiles/<name>.json)."`
+	VersionFlag kong.VersionFlag `name:"version" help:"Print build version and exit."`
 
 	Search     SearchCmd     `cmd:"" help:"Search listings."`
 	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings (use --envelope for uniform JSON)."`
@@ -48,6 +50,8 @@ type CLI struct {
 	Auth       AuthCmd       `cmd:"" help:"Inspect OLX.ba authentication status."`
 	Completion CompletionCmd `cmd:"" help:"Generate shell completion scripts (bash, zsh, fish)."`
 	Complete   CompleteCmd   `cmd:"" name:"__complete" hidden:"" passthrough:"" help:"Internal dynamic shell completion helper."`
+	Version    VersionCmd    `cmd:"" help:"Print build version, commit, and build date."`
+	Update     UpdateCmd     `cmd:"" help:"Check for updates or self-update the olx binary from GitHub Releases."`
 	Mcp        mcp.McpCmd    `cmd:"" help:"Serve MCP (Model Context Protocol) over stdio for AI agents."`
 	Tui        TuiCmd        `cmd:"" help:"Interactive TUI — search listings and manage the MCP server."`
 }
@@ -61,6 +65,7 @@ var commands = map[string]bool{
 	"me": true, "my-listings": true, "limits": true, "listings": true,
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
+	"version": true, "update": true,
 	"mcp": true, "tui": true,
 }
 
@@ -135,11 +140,21 @@ func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Wri
 		return 0
 	}
 
+	if len(args) == 2 && args[1] == "--version" {
+		if _, err := fmt.Fprintln(out, version.String()); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
 	var cli CLI
 	parser, err := kong.New(&cli,
 		kong.Name("pik"),
 		kong.Description("OLX.ba CLI — search listings from the terminal.\n\n`pik` launches the interactive TUI; `pik <keyword>` is shorthand for `pik search <keyword>`."),
 		kong.UsageOnError(),
+		kong.Vars{"version": version.String()},
+		kong.Writers(out, os.Stderr),
 		kong.BindTo(gateway, (*port.OlxGateway)(nil)),
 		kong.BindTo(out, (*io.Writer)(nil)),
 		kong.BindTo(ctx, (*context.Context)(nil)),

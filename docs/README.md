@@ -26,7 +26,7 @@ internal/
 ```
 
 ### Key Surfaces
-- **CLI (`pik <command>`):** Unauthenticated search, discovery, analytics (`search`, `show`, `compare`, `deals`, `similar`, `seller`, `categories`, `attributes`, `brands`, `models`, `locations`, `cities`, `watch`), plus authenticated seller management (`login`, `logout`, `auth`, `me`, `my-listings`, `limits`, `listings ...`), multi-account profiles (`--profile`), and shell completions (`bash`, `zsh`, `fish`).
+- **CLI (`pik <command>`):** Unauthenticated search, discovery, analytics (`search`, `show`, `compare`, `deals`, `similar`, `seller`, `categories`, `attributes`, `brands`, `models`, `locations`, `cities`, `watch`), plus authenticated seller management (`login`, `logout`, `auth`, `me`, `my-listings`, `limits`, `listings ...`), multi-account profiles (`--profile`), shell completions (`bash`, `zsh`, `fish`), build metadata (`version`, `--version`), and SHA-256 verified self-update (`update [--check]`).
 - **TUI (`pik` / `pik tui`):** Three tabs — **Search** (live filter form, category attribute editor, hydrated detail view with inline market price hint and local price-history badge, saved watches overlay), **Account** (auth, credit/quota overview, 5-state seller inventory with quick price/discount/image/lifecycle actions), and **MCP** (configure and run the HTTP/OAuth/tunnel MCP server with live logs).
 - **MCP Server (`pik mcp`):** 28 read/discovery/watch/account tools enabled by default + 14 seller write tools gated behind `--enable-writes` / `OLX_MCP_ENABLE_WRITES=1`, OAuth `read` vs `read write` scopes, and `~/.config/olx-ba/audit.jsonl` logging.
 
@@ -53,13 +53,3 @@ The following OLX.ba website features are **not exposed** in the public API docu
 - Account-synced saved/favorite listings (local `pik watch` is provided instead)
 - OLX Delivery / orders management
 - Detailed seller reviews and rating breakdowns
-
----
-
-## 3. Roadmap — Client-Side Improvements
-
-Because official API coverage is complete, future work focuses on **power-seller automation, TUI ergonomics, and distribution**.
-
-### Priority 3 — UX, Background Services & Distribution
-9. **[Package Manager Distribution & Self-Update](./09-distribution-and-self-update.md)**
-   - Embedded build version (`pik version`), GoReleaser automation for Homebrew/Scoop/AUR + bundled completions, and SHA-256 verified `pik update`.

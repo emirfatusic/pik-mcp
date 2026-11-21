@@ -1,0 +1,108 @@
+version: 2
+
+project_name: pik-mcp
+
+before:
+  hooks:
+    - sh -c 'mkdir -p completions && go run ./cmd/pik completion bash > completions/pik.bash && go run ./cmd/pik completion zsh > completions/_pik && go run ./cmd/pik completion fish > completions/pik.fish'
+
+builds:
+  - id: pik
+    main: ./cmd/pik
+    binary: pik
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/mustafaGlobal/pik-mcp/internal/version.Version={{ .Tag }}
+      - -X github.com/mustafaGlobal/pik-mcp/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/mustafaGlobal/pik-mcp/internal/version.Date={{ .Date }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "pik_{{ .Tag }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - completions/*
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+brews:
+  - name: olx
+    ids:
+      - default
+    repository:
+      owner: mustafaGlobal
+      name: homebrew-tap
+      token: '{{ with index .Env "HOMEBREW_TAP_TOKEN" }}{{ . }}{{ end }}'
+    directory: Formula
+    homepage: https://github.com/mustafaGlobal/pik-mcp
+    description: Search and manage OLX.ba listings from the CLI, TUI, or MCP server
+    license: MIT
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_TOKEN" }}auto{{ else }}true{{ end }}'
+    install: |
+      bin.install "olx"
+      bash_completion.install "completions/pik.bash" => "olx"
+      zsh_completion.install "completions/_pik"
+      fish_completion.install "completions/pik.fish"
+    test: |
+      system "#{bin}/olx", "--version"
+
+scoops:
+  - name: olx
+    ids:
+      - default
+    repository:
+      owner: mustafaGlobal
+      name: scoop-bucket
+      token: '{{ with index .Env "SCOOP_BUCKET_TOKEN" }}{{ . }}{{ end }}'
+    homepage: https://github.com/mustafaGlobal/pik-mcp
+    description: Search and manage OLX.ba listings from the CLI, TUI, or MCP server
+    license: MIT
+    skip_upload: '{{ if index .Env "SCOOP_BUCKET_TOKEN" }}auto{{ else }}true{{ end }}'
+
+aurs:
+  - name: pik-mcp-bin
+    ids:
+      - default
+    homepage: https://github.com/mustafaGlobal/pik-mcp
+    description: Search and manage OLX.ba listings from the CLI, TUI, or MCP server
+    maintainers:
+      - "mustafaGlobal <mustafa.spahic.1t2@gmail.com>"
+    license: MIT
+    private_key: '{{ with index .Env "AUR_SSH_KEY" }}{{ . }}{{ end }}'
+    git_url: ssh://aur@aur.archlinux.org/pik-mcp-bin.git
+    skip_upload: '{{ if index .Env "AUR_SSH_KEY" }}auto{{ else }}true{{ end }}'
+    package: |-
+      install -Dm755 "./olx" "${pkgdir}/usr/bin/pik"
+      install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/pik-mcp-bin/LICENSE"
+      install -Dm644 "./completions/pik.bash" "${pkgdir}/usr/share/bash-completion/completions/olx"
+      install -Dm644 "./completions/_pik" "${pkgdir}/usr/share/zsh/site-functions/_olx"
+      install -Dm644 "./completions/pik.fish" "${pkgdir}/usr/share/fish/vendor_completions.d/olx.fish"
