@@ -749,6 +749,7 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 	seen := make(map[int]bool)
 	var merged []domain.Ad
 	stats := domain.PageStats{CurrentPage: 1, Pages: 1, PerPage: plan.q.PerPage}
+	allExhausted := true
 	for _, cat := range cats {
 		for _, kw := range kws {
 			sub := plan.q
@@ -759,6 +760,9 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 				return nil, stats, err
 			}
 			stats.Total += subStats.Total
+			if subStats.Pages > 1 && len(ads) < subStats.Total {
+				allExhausted = false
+			}
 			for _, ad := range ads {
 				if seen[ad.ID] {
 					continue
@@ -769,7 +773,9 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 		}
 	}
 	stats.Fetched = len(merged)
-	if len(merged) > stats.Total {
+	if allExhausted {
+		stats.Total = len(merged)
+	} else if len(merged) > stats.Total {
 		stats.Total = len(merged)
 	}
 	return merged, stats, nil

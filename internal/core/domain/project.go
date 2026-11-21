@@ -22,6 +22,11 @@ var fieldAliases = map[string]string{
 	"desc":  "description", "snippet": "description",
 	"area": "area_m2", "kvadrata": "area_m2", "m2": "area_m2",
 	"pm2": "price_per_m2", "price_m2": "price_per_m2", "km_m2": "price_per_m2",
+	"cpu": "tech.cpu", "cpu_vendor": "tech.cpu_vendor", "cpu_tier": "tech.cpu_tier",
+	"cpu_model": "tech.cpu_model", "cpu_gen": "tech.cpu_gen",
+	"ram": "tech.ram_gb", "ram_gb": "tech.ram_gb", "ram_type": "tech.ram_type",
+	"ssd": "tech.ssd_gb", "ssd_gb": "tech.ssd_gb", "storage_type": "tech.storage_type",
+	"display_inch": "tech.display_inch", "resolution": "tech.resolution",
 }
 
 // NormaliseField resolves user-friendly field aliases to canonical schema-v1 names.
@@ -109,6 +114,16 @@ func Project(v any, fields []string) (map[string]any, error) {
 func LookupField(m map[string]any, parts []string) (any, bool) {
 	if val, ok := lookupMap(m, parts); ok {
 		return val, true
+	}
+	if len(parts) == 2 && parts[0] == "tech" && parts[1] == "cpu" {
+		for _, k := range []string{"cpu_model", "cpu_tier", "cpu_vendor"} {
+			if val, ok := lookupMap(m, []string{"tech", k}); ok {
+				if s, okStr := val.(string); !okStr || s != "" {
+					return val, true
+				}
+			}
+		}
+		return nil, false
 	}
 	if len(parts) >= 2 && parts[0] == "attributes" {
 		return lookupMap(m, append([]string{"detail"}, parts...))

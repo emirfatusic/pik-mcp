@@ -103,12 +103,13 @@ var (
 	storageNVMeRe   = regexp.MustCompile(`(?i)(?:\b|\d)(?:nvme|pcie\s*ssd)\b`)
 	storageSSDRe    = regexp.MustCompile(`(?i)(?:\b|\d)(?:ssd|m\.?2)\b`)
 	storageHDDRe    = regexp.MustCompile(`(?i)(?:\b|\d)hdd\b`)
-	ssdTBAfterRe    = regexp.MustCompile(`(?i)\b([1-8])\s*tb\b(?:\s*(nvme|ssd|m\.?2|hdd))?`)
-	ssdTBBeforeRe   = regexp.MustCompile(`(?i)\b(nvme|ssd|m\.?2)\s*[:=-]?\s*([1-8])\s*tb\b`)
-	ssdGBAfterRe    = regexp.MustCompile(`(?i)\b(\d{2,4})\s*(?:gb)?\s*(?:nvme|ssd|m\.?2)\b`)
-	ssdGBBeforeRe   = regexp.MustCompile(`(?i)\b(?:nvme|ssd|m\.?2)\s*[:=-]?\s*(\d{2,4})\s*(?:gb)?\b`)
-	slashGBRe       = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/\s*(\d{2,4})\s*(?:gb)?\b`)
-	slashTBRe       = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/\s*([1-8])\s*tb\b`)
+	ssdTBAfterRe      = regexp.MustCompile(`(?i)\b([1-8])\s*tb\b(?:\s*(nvme|ssd|m\.?2|hdd))?`)
+	ssdTBBeforeRe     = regexp.MustCompile(`(?i)\b(?:(?:nvme|ssd)\s*[:=-]?\s*|m\.?2(?:\s*[:=-]\s*|\s+))([1-8])\s*tb\b`)
+	ssdGBAfterRe      = regexp.MustCompile(`(?i)\b(\d{2,4})\s*(?:gb)?\s*(?:nvme|ssd|m\.?2)\b`)
+	ssdGBBeforeRe     = regexp.MustCompile(`(?i)\b(?:(?:nvme|ssd)\s*[:=-]?\s*|m\.?2(?:\s*[:=-]\s*|\s+))(\d{2,4})(\s*gb)?\b`)
+	slashGBRe         = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/\s*(\d{2,4})\s*(?:gb)?\b`)
+	slashReversedGBRe = regexp.MustCompile(`(?i)\b(\d{2,4})\s*gb\s*/\s*(\d{1,2})\s*gb\b`)
+	slashTBRe         = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/\s*([1-8])\s*tb\b`)
 	genericGBRe     = regexp.MustCompile(`(?i)\b(\d{1,4})\s*gb\b`)
 
 	// Display, resolution, panel patterns
@@ -128,6 +129,14 @@ var validSlashRAM = map[int]bool{
 
 var validSlashSSD = map[int]bool{
 	64: true, 128: true, 240: true, 250: true, 256: true, 480: true, 500: true, 512: true, 1000: true, 1024: true, 2000: true, 2048: true, 4000: true, 4096: true,
+}
+
+var validReversedStorage = map[int]bool{
+	32: true, 64: true, 128: true, 240: true, 250: true, 256: true, 480: true, 500: true, 512: true, 1000: true, 1024: true, 2000: true, 2048: true,
+}
+
+var m2FormFactors = map[int]bool{
+	2230: true, 2242: true, 2260: true, 2280: true,
 }
 
 // ExtractTechSpecs derives normalized hardware specifications from an ad's
@@ -431,8 +440,8 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 
 	// Explicit SSD (TB first, then GB)
 	if out.SSDGB == nil {
-		if m := ssdTBBeforeRe.FindStringSubmatch(clean); len(m) >= 3 {
-			if tb, err := strconv.Atoi(m[2]); err == nil && tb >= 1 && tb <= 8 {
+		if m := ssdTBBeforeRe.FindStringSubmatch(clean); len(m) >= 2 {
+			if tb, err := strconv.Atoi(m[1]); err == nil && tb >= 1 && tb <= 8 {
 				gb := tb * 1000
 				out.SSDGB = &gb
 			}
@@ -462,10 +471,20 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 		}
 	}
 	if out.SSDGB == nil {
-		if m := ssdGBBeforeRe.FindStringSubmatch(clean); len(m) >= 2 {
-			if n, ok := validStorageGB(m[1]); ok {
-				out.SSDGB = &n
+		for _, m := range ssdGBBeforeRe.FindAllStringSubmatch(clean, -1) {
+			if len(m) < 3 {
+				continue
 			}
+			n, ok := validStorageGB(m[1])
+			if !ok {
+				continue
+			}
+			// Skip M.2 physical form factors (e.g. "M.2 2280") when no GB unit is present.
+			if strings.TrimSpace(m[2]) == "" && m2FormFactors[n] {
+				continue
+			}
+			out.SSDGB = &n
+			break
 		}
 	}
 
@@ -498,6 +517,26 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 				}
 				if out.SSDGB == nil {
 					norm := normalizeStorageGB(ssd)
+					out.SSDGB = &norm
+				}
+				break
+			}
+		}
+	}
+	// Reversed storage/RAM shorthand with explicit GB units (e.g. "32GB/4GB" on Chromebooks, "256GB/8GB").
+	if out.RAMGB == nil || out.SSDGB == nil {
+		for _, m := range slashReversedGBRe.FindAllStringSubmatch(clean, -1) {
+			if len(m) < 3 {
+				continue
+			}
+			storage, err1 := strconv.Atoi(m[1])
+			ram, err2 := strconv.Atoi(m[2])
+			if err1 == nil && err2 == nil && storage >= ram*4 && validReversedStorage[storage] && validSlashRAM[ram] {
+				if out.RAMGB == nil {
+					out.RAMGB = &ram
+				}
+				if out.SSDGB == nil {
+					norm := normalizeStorageGB(storage)
 					out.SSDGB = &norm
 				}
 				break

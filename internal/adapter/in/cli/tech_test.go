@@ -127,3 +127,68 @@ func TestSearchVehicleTableUntouched(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFlatTechFieldsAndORTotalDedup(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{
+					ID: 1, CategoryID: 39, Price: 540, State: "used", Available: true, Status: "active",
+					Title: `Laptop Dell latitude 5401, i7-9850h, 32gb ddr4, 512gb m.2.`,
+				},
+			},
+			Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 40},
+		},
+	}
+
+	// Flat field aliases in table output.
+	var tableBuf bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "-c", "39",
+		"--fields", "id,title,price,ram_gb,ssd_gb,cpu_model,cpu_gen",
+	}, gw, &tableBuf)
+	if code != 0 {
+		t.Fatalf("table exit code = %d, output:\n%s", code, tableBuf.String())
+	}
+	out := tableBuf.String()
+	for _, want := range []string{"RAM", "SSD", "CPU", "GEN", "32GB", "512GB", "i7-9850H", "9"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in flat --fields table output:\n%s", want, out)
+		}
+	}
+
+	// Flat field aliases + OR query deduplicated meta.total in JSON output.
+	var jsonBuf bytes.Buffer
+	code = Run(context.Background(), []string{
+		"olx", "search", "32GB | 32 GB", "-c", "39",
+		"--fields", "id,price,ram_gb,ssd_gb,cpu_model,cpu_gen",
+		"--json",
+	}, gw, &jsonBuf)
+	if code != 0 {
+		t.Fatalf("json exit code = %d, output:\n%s", code, jsonBuf.String())
+	}
+	var doc struct {
+		Items []struct {
+			ID   int `json:"id"`
+			Tech struct {
+				CPUModel string `json:"cpu_model"`
+				CPUGen   int    `json:"cpu_gen"`
+				RAMGB    int    `json:"ram_gb"`
+				SSDGB    int    `json:"ssd_gb"`
+			} `json:"tech"`
+		} `json:"items"`
+		Meta struct {
+			Total   int `json:"total"`
+			Fetched int `json:"fetched"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(jsonBuf.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, jsonBuf.String())
+	}
+	if len(doc.Items) != 1 || doc.Items[0].Tech.RAMGB != 32 || doc.Items[0].Tech.SSDGB != 512 || doc.Items[0].Tech.CPUModel != "i7-9850H" || doc.Items[0].Tech.CPUGen != 9 {
+		t.Fatalf("unexpected projected tech item: %+v", doc.Items)
+	}
+	if doc.Meta.Total != 1 || doc.Meta.Fetched != 1 {
+		t.Fatalf("expected deduplicated meta.total=1 fetched=1 for OR search, got total=%d fetched=%d", doc.Meta.Total, doc.Meta.Fetched)
+	}
+}

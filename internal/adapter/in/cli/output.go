@@ -526,7 +526,7 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 		}
 		return out
 	}
-	if s, ok := projectedScalar(item, field); ok {
+	if s, ok := projectedScalar(item, normaliseField(field)); ok {
 		return s
 	}
 	return "?"

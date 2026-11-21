@@ -562,3 +562,72 @@ func containsJSONKey(t *testing.T, raw []byte, key string) bool {
 	_, ok := m[key]
 	return ok
 }
+
+func TestExtractTechSpecsRegressions(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+
+	tests := []struct {
+		name    string
+		title   string
+		wantRAM *int
+		wantSSD *int
+	}{
+		{
+			name:    "Quadro M2200 is not parsed as M.2 200GB SSD",
+			title:   "Lenovo ThinkPad P51 4K / i7-7820HQ / 32GB / Quadro M2200",
+			wantRAM: intPtr(32),
+			wantSSD: nil,
+		},
+		{
+			name:    "M.2 2280 form factor is not parsed as 2280GB SSD",
+			title:   "ThinkPad T14 i5-1135G7 16GB M.2 2280 SSD 512GB",
+			wantRAM: intPtr(16),
+			wantSSD: intPtr(512),
+		},
+		{
+			name:    "M.2 2280 alone does not set SSD capacity",
+			title:   "ThinkPad T14 i5-1135G7 16GB M.2 2280",
+			wantRAM: intPtr(16),
+			wantSSD: nil,
+		},
+		{
+			name:    "M.2 512GB with space still parses SSD capacity",
+			title:   "Dell Latitude 5420 i5-1145G7 16GB M.2 512GB",
+			wantRAM: intPtr(16),
+			wantSSD: intPtr(512),
+		},
+		{
+			name:    "Chromebook 32GB/4GB parses 4GB RAM and 32GB storage",
+			title:   "Laptop lenovo 300e Chromebook 2nd Gen 32GB/4GB Ekran na dodir *s",
+			wantRAM: intPtr(4),
+			wantSSD: intPtr(32),
+		},
+		{
+			name:    "Reversed 256GB/8GB parses 8GB RAM and 256GB storage",
+			title:   "HP ProBook 256GB/8GB i5-10210U",
+			wantRAM: intPtr(8),
+			wantSSD: intPtr(256),
+		},
+		{
+			name:    "Standard 32GB/256GB still parses 32GB RAM and 256GB SSD",
+			title:   "Dell Latitude 5510 i5-10210U 32GB/256GB",
+			wantRAM: intPtr(32),
+			wantSSD: intPtr(256),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ExtractTechSpecs(Ad{ID: 1, CategoryID: 39, Title: tc.title}, nil)
+			if got == nil {
+				t.Fatalf("ExtractTechSpecs(%q) = nil", tc.title)
+			}
+			if !eqIntPtr(got.RAMGB, tc.wantRAM) {
+				t.Errorf("RAMGB = %v, want %v (title: %q)", fmtIntPtr(got.RAMGB), fmtIntPtr(tc.wantRAM), tc.title)
+			}
+			if !eqIntPtr(got.SSDGB, tc.wantSSD) {
+				t.Errorf("SSDGB = %v, want %v (title: %q)", fmtIntPtr(got.SSDGB), fmtIntPtr(tc.wantSSD), tc.title)
+			}
+		})
+	}
+}

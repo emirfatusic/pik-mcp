@@ -140,3 +140,44 @@ func TestCompactDetailDoc(t *testing.T) {
 		t.Fatalf("expected full DetailDoc to keep medals and slug: %+v", fd)
 	}
 }
+
+func TestFlatTechFieldAliasesProjection(t *testing.T) {
+	ram := 32
+	ssd := 512
+	gen := 9
+	doc := SearchDocument{
+		SchemaVersion: SchemaVersion,
+		Items: []SearchItem{
+			{
+				ID:    100,
+				Title: "Dell Latitude 5401",
+				Price: PriceInfo{Amount: 540, Currency: CurrencyKM},
+				Tech: &TechSpecs{
+					CPUVendor: "intel",
+					CPUTier:   "i7",
+					CPUModel:  "i7-9850H",
+					CPUGen:    &gen,
+					RAMGB:     &ram,
+					SSDGB:     &ssd,
+				},
+			},
+		},
+		Meta: PageStats{Total: 1, Pages: 1, CurrentPage: 1, PerPage: 40, Fetched: 1},
+	}
+
+	fields := SplitFields("id,title,ram_gb,ssd_gb,cpu_model,cpu_gen,cpu")
+	projVal, err := ShapeSearchDocument(doc, fields, true)
+	if err != nil {
+		t.Fatalf("ShapeSearchDocument: %v", err)
+	}
+	pm := projVal.(map[string]any)
+	items := pm["items"].([]any)
+	item := items[0].(map[string]any)
+	tech, ok := item["tech"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected nested tech map in projected item, got %v", item)
+	}
+	if int(tech["ram_gb"].(float64)) != 32 || int(tech["ssd_gb"].(float64)) != 512 || tech["cpu_model"] != "i7-9850H" || int(tech["cpu_gen"].(float64)) != 9 || tech["cpu"] != "i7-9850H" {
+		t.Fatalf("unexpected projected tech fields: %v", tech)
+	}
+}

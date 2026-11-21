@@ -821,3 +821,17 @@ func TestExcludeNoiseDetailGeneralCategory(t *testing.T) {
 		t.Fatalf("expected only ID 2 (clean listing with 'Ne radimo zamjene'), got %+v", fres.Ads)
 	}
 }
+
+func TestExcludeNoiseLaptopAccessoriesAndTablets(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, CategoryID: 39, Title: "didakta.ba Docking HP Thunderbolt 4 Ultra 180W G6 9X481UT", Price: 578, Available: true, Status: "active"},
+		{ID: 2, CategoryID: 39, Title: "didakta.ba LENOVO ThinkPad USB C Dock", Price: 503, Available: true, Status: "active"},
+		{ID: 3, CategoryID: 39, Title: "10.1 ANDROID TABLET + TASTATURA I MIŠ | NOV", Price: 179, Available: true, Status: "active"},
+		{ID: 4, CategoryID: 39, Title: "Lenovo ThinkPad T14 i5-1135G7 16GB + Docking station", Price: 590, Available: true, Status: "active"},
+		{ID: 5, CategoryID: 39, Title: "Laptop Dell Latitude 5401 sa dockom", Price: 540, Available: true, Status: "active"},
+	}
+	fres := ApplyFilters(ads, nil, ListingFilters{ExcludeNoise: true})
+	if len(fres.Ads) != 2 || fres.Ads[0].ID != 4 || fres.Ads[1].ID != 5 {
+		t.Fatalf("expected only real laptops (IDs 4, 5), got %+v", fres.Ads)
+	}
+}

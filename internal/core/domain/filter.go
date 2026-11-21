@@ -339,6 +339,9 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 		if IsNoiseTitle(ad.Title) {
 			return false
 		}
+		if ad.CategoryID == 39 && isLaptopCategoryNoiseTitle(ad.Title) {
+			return false
+		}
 		if ad.CategoryID == 18 && ad.Year != nil && *ad.Year > time.Now().Year() {
 			return false
 		}
@@ -700,6 +703,25 @@ var generalDetailNoiseTerms = []string{
 	"samo za dijelove", "neispravn", "pokvaren",
 	"ne pali", "ne moze da se upali", "nisam uspio da ga upalim", "ne mogu da ga upalim",
 	"pukao ekran", "slomljen ekran", "napukao ekran", "razbijen ekran",
+}
+
+var (
+	laptopDockWordRe      = regexp.MustCompile(`\bdock(?:ing)?\b`)
+	laptopSpecIndicatorRe = regexp.MustCompile(`\b(?:laptop|notebook|i[3579]|ryzen|ram|ssd|nvme|hdd|\d{1,2}gb)\b`)
+	laptopDockBundleRe    = regexp.MustCompile(`(?:\+|sa|uz|with)[\s-]+dock`)
+)
+
+// isLaptopCategoryNoiseTitle filters out standalone docking stations and
+// Android tablets frequently miscategorized under Laptops (category 39).
+func isLaptopCategoryNoiseTitle(title string) bool {
+	norm := NormaliseText(title)
+	if strings.Contains(norm, NormaliseText("android tablet")) && !strings.Contains(norm, "laptop") {
+		return true
+	}
+	if laptopDockWordRe.MatchString(norm) && !laptopDockBundleRe.MatchString(norm) && !laptopSpecIndicatorRe.MatchString(norm) {
+		return true
+	}
+	return false
 }
 
 // IsNoiseTitle reports whether a listing title matches common replica, broken,
