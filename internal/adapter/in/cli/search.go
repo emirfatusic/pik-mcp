@@ -8,10 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
+
+var isStderrTermFn = func() bool { return term.IsTerminal(os.Stderr.Fd()) }
 
 // SearchCmd searches listings on OLX.ba. Filters accept IDs or human names
 // (cantons/cities/brands/models); validated attribute filters are echoed.
@@ -744,23 +748,40 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 		cats = []*int{plan.q.CategoryID}
 	}
 	if len(kws) <= 1 && len(cats) <= 1 {
-		return c.fetch(ctx, gateway, plan.q)
+		return c.fetch(ctx, gateway, plan.q, "search")
 	}
 	seen := make(map[int]bool)
 	var merged []domain.Ad
-	stats := domain.PageStats{CurrentPage: 1, Pages: 1, PerPage: plan.q.PerPage}
+	curPage := plan.q.Page
+	if curPage <= 0 {
+		curPage = 1
+	}
+	stats := domain.PageStats{CurrentPage: curPage, Pages: 1, PerPage: plan.q.PerPage}
 	allExhausted := true
+	maxPages := 1
+	maxCurPage := curPage
+	maxPagesFetched := 0
 	for _, cat := range cats {
 		for _, kw := range kws {
 			sub := plan.q
 			sub.CategoryID = cat
 			sub.Keyword = kw
-			ads, subStats, err := c.fetch(ctx, gateway, sub)
+			label := searchProgressLabel(cat, len(cats) > 1, kw, len(kws) > 1)
+			ads, subStats, err := c.fetch(ctx, gateway, sub, label)
 			if err != nil {
 				return nil, stats, err
 			}
 			stats.Total += subStats.Total
-			if subStats.Pages > 1 && len(ads) < subStats.Total {
+			if subStats.Pages > maxPages {
+				maxPages = subStats.Pages
+			}
+			if subStats.CurrentPage > maxCurPage {
+				maxCurPage = subStats.CurrentPage
+			}
+			if subStats.PagesFetched > maxPagesFetched {
+				maxPagesFetched = subStats.PagesFetched
+			}
+			if subStats.Pages > subStats.CurrentPage {
 				allExhausted = false
 			}
 			for _, ad := range ads {
@@ -772,17 +793,38 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 			}
 		}
 	}
-	stats.Fetched = len(merged)
+	stats.CurrentPage = maxCurPage
+	stats.PagesFetched = maxPagesFetched
 	if allExhausted {
+		stats.Pages = maxCurPage
 		stats.Total = len(merged)
-	} else if len(merged) > stats.Total {
-		stats.Total = len(merged)
+	} else {
+		stats.Pages = maxPages
+		if len(merged) > stats.Total {
+			stats.Total = len(merged)
+		}
 	}
+	stats.Fetched = len(merged)
 	return merged, stats, nil
 }
 
-func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain.SearchQuery) ([]domain.Ad, domain.PageStats, error) {
+func searchProgressLabel(cat *int, multiCat bool, kw string, multiKw bool) string {
+	var parts []string
+	if multiCat && cat != nil {
+		parts = append(parts, fmt.Sprintf("cat=%d", *cat))
+	}
+	if multiKw && kw != "" {
+		parts = append(parts, kw)
+	}
+	if len(parts) == 0 {
+		return "search"
+	}
+	return fmt.Sprintf("search [%s]", strings.Join(parts, " "))
+}
+
+func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain.SearchQuery, label string) ([]domain.Ad, domain.PageStats, error) {
 	all := (c.All || c.MaxPages > 0 || c.Limit > 0 || c.Facets != "" || c.Count) && !c.FastCount
+	tty := isStderrTermFn()
 	page := q.Page
 	if page <= 0 {
 		page = 1
@@ -791,6 +833,7 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 	var ads []domain.Ad
 	stats := domain.PageStats{CurrentPage: start, PerPage: q.PerPage}
 	pages := 0
+	lastPage := page
 	for {
 		q.Page = page
 		res, err := gateway.SearchAds(ctx, q)
@@ -799,6 +842,7 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 		}
 		ads = append(ads, res.Ads...)
 		pages++
+		lastPage = max(res.Meta.LastPage, page)
 		if pages == 1 {
 			stats.Total = res.Meta.Total
 			stats.Pages = res.Meta.LastPage
@@ -807,8 +851,8 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 				stats.PerPage = q.PerPage
 			}
 		}
-		if all && !c.Quiet {
-			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, max(res.Meta.LastPage, page), len(ads), strings.Repeat(" ", 8))
+		if all && !c.Quiet && tty {
+			fmt.Fprintf(os.Stderr, "\r%s: page %d/%d (%d ads)%s", label, page, lastPage, len(ads), strings.Repeat(" ", 8))
 		}
 		if !all {
 			break
@@ -825,7 +869,11 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 		page++
 	}
 	if all && !c.Quiet {
-		fmt.Fprintln(os.Stderr)
+		if tty {
+			fmt.Fprintln(os.Stderr)
+		} else {
+			fmt.Fprintf(os.Stderr, "%s: page %d/%d (%d ads)\n", label, page, lastPage, len(ads))
+		}
 	}
 	stats.CurrentPage = page
 	if pages > 1 {
@@ -844,6 +892,7 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 
 	q := plan.q
 	all := c.All || c.MaxPages > 0 || c.Limit > 0
+	tty := isStderrTermFn()
 	page := q.Page
 	if page <= 0 {
 		page = 1
@@ -853,6 +902,7 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 	rawTotal := 0
 	keptTotal := 0
 	removedTotal := 0
+	lastPage := page
 
 	for {
 		q.Page = page
@@ -861,6 +911,7 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 			return err
 		}
 		pages++
+		lastPage = max(sr.Meta.LastPage, page)
 		if pages == 1 {
 			stats.Total = sr.Meta.Total
 			stats.Pages = sr.Meta.LastPage
@@ -870,8 +921,8 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 			}
 		}
 		rawTotal += len(sr.Ads)
-		if all && !c.Quiet {
-			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, max(sr.Meta.LastPage, page), rawTotal, strings.Repeat(" ", 8))
+		if all && !c.Quiet && tty {
+			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, lastPage, rawTotal, strings.Repeat(" ", 8))
 		}
 
 		if len(sr.Ads) > 0 {
@@ -905,7 +956,11 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 		page++
 	}
 	if all && !c.Quiet {
-		fmt.Fprintln(os.Stderr)
+		if tty {
+			fmt.Fprintln(os.Stderr)
+		} else {
+			fmt.Fprintf(os.Stderr, "search: page %d/%d (%d ads)\n", page, lastPage, rawTotal)
+		}
 	}
 	stats.Fetched = rawTotal
 	if rawTotal > 0 && removedTotal > 0 && !c.Quiet {
@@ -1058,6 +1113,7 @@ func formatReports(reports []domain.FilterReport) string {
 // continues and the item simply has no detail section.
 func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool) map[int]*domain.ListingDetail {
 	showProgress := len(ads) > 20
+	tty := isStderrTermFn()
 	out := service.HydrateDetails(
 		ctx,
 		gateway,
@@ -1065,14 +1121,18 @@ func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verb
 		0,
 		func(n, total int) {
 			if showProgress && (n%20 == 0 || n == total) {
-				fmt.Fprintf(os.Stderr, "\rdetails: %d/%d", n, total)
+				if tty {
+					fmt.Fprintf(os.Stderr, "\rdetails: %d/%d", n, total)
+				} else if n == total {
+					fmt.Fprintf(os.Stderr, "details: %d/%d\n", n, total)
+				}
 			}
 		},
 		func(id int, err error) {
 			fmt.Fprintf(os.Stderr, "\nwarning: listing %d: %v\n", id, err)
 		},
 	)
-	if showProgress {
+	if showProgress && tty {
 		fmt.Fprintln(os.Stderr)
 	}
 	_ = verbose
@@ -1319,7 +1379,14 @@ func (c *SearchCmd) commandLine() string {
 		fmt.Fprintf(&b, " --updated-since %s", c.UpdatedSince)
 	}
 	if c.SortBy != nil {
-		fmt.Fprintf(&b, " --sort-by %s", *c.SortBy)
+		sb := *c.SortBy
+		switch sb {
+		case domain.SortByCreatedAt:
+			sb = "created"
+		case domain.SortByRenewedAt:
+			sb = "renewed"
+		}
+		fmt.Fprintf(&b, " --sort-by %s", sb)
 	}
 	if c.SortOrder != nil {
 		fmt.Fprintf(&b, " --sort-order %s", *c.SortOrder)

@@ -167,7 +167,19 @@ func setMap(m map[string]any, path []string, val any) {
 
 // SlimData converts v through JSON and strips null/empty fields, per-item
 // schema_version, and (unless keepImages is true) image URL arrays.
+// Top-level schema_version (depth 0) is preserved for document envelopes.
 func SlimData(v any, keepImages bool) (any, error) {
+	return slimAtDepth(v, 0, keepImages)
+}
+
+// SlimItemData converts a standalone item (such as a single JSONL line)
+// through JSON and strips null/empty fields, schema_version, and (unless
+// keepImages is true) image URL arrays.
+func SlimItemData(v any, keepImages bool) (any, error) {
+	return slimAtDepth(v, 1, keepImages)
+}
+
+func slimAtDepth(v any, depth int, keepImages bool) (any, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("encoding JSON: %w", err)
@@ -176,7 +188,7 @@ func SlimData(v any, keepImages bool) (any, error) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return nil, fmt.Errorf("encoding JSON: %w", err)
 	}
-	return SlimValue(decoded, 0, keepImages), nil
+	return SlimValue(decoded, depth, keepImages), nil
 }
 
 // SlimValue recursively strips null values, empty containers, nested

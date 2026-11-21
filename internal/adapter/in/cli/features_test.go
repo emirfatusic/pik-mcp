@@ -352,6 +352,30 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 	if lines := strings.Count(strings.TrimSpace(jsonlOut.String()), "\n") + 1; lines != 2 {
 		t.Errorf("streaming jsonl lines = %d, want 2\n%s", lines, jsonlOut.String())
 	}
+
+	// Both streaming (--no-dedupe) and buffered (default dedupe) --jsonl --slim
+	// must omit per-item schema_version.
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "streaming", args: []string{"olx", "search", "--no-dedupe", "--jsonl", "--slim"}},
+		{name: "buffered", args: []string{"olx", "search", "--jsonl", "--slim"}},
+	} {
+		var slimOut bytes.Buffer
+		if code := Run(context.Background(), tc.args, gw, &slimOut); code != 0 {
+			t.Fatalf("%s jsonl --slim exit code = %d", tc.name, code)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(slimOut.String()), "\n") {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(line), &obj); err != nil {
+				t.Fatalf("%s invalid jsonl line %q: %v", tc.name, line, err)
+			}
+			if _, has := obj["schema_version"]; has {
+				t.Errorf("%s jsonl --slim must omit schema_version, got %s", tc.name, line)
+			}
+		}
+	}
 }
 
 func TestFieldsAutoHydrateUpdatedAtAndSellerUsername(t *testing.T) {

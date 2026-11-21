@@ -733,7 +733,9 @@ func (m detailModel) contentLinesForWidth(w int, includeTopPreview bool) []strin
 	if v, ok := attrs["strane-tablice"]; ok {
 		plates = formatTri(v)
 	}
-	add(fmt.Sprintf("Papers: %s · customs: %s · plates: %s", registered, customs, plates))
+	if registered != "—" || customs != "—" || plates != "—" {
+		add(fmt.Sprintf("Papers: %s · customs: %s · plates: %s", registered, customs, plates))
+	}
 
 	availability := "available"
 	if !item.Available {

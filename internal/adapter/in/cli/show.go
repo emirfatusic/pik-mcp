@@ -24,7 +24,7 @@ type ShowCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	IDs       []string `arg:"" optional:"" help:"Listing IDs or OLX.ba article URLs."`
+	IDs       []string `arg:"" optional:"" name:"ids" help:"Listing IDs or OLX.ba article URLs."`
 	IDsFile   string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	Resume    bool   `name:"resume" help:"With --out, skip IDs already present in the output file."`
 	NoImages  bool   `name:"no-images" help:"Do not print image URLs."`
@@ -312,7 +312,7 @@ func writeDetailLine(w io.Writer, d *domain.DetailDoc, fields []string, slim boo
 		payload = m
 	}
 	if slim {
-		return writeSlimJSON(w, payload, false, hasFieldName(fields, "images"))
+		return writeSlimJSONItem(w, payload, false, hasFieldName(fields, "images"))
 	}
 	return writeJSONDoc(w, payload, false)
 }
@@ -492,18 +492,20 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, 
 	}
 	fmt.Fprintf(w, "%s · %s%s\n\n", domain.FormatMoney(d.Price, currency), loc, statusLabel(d.Available, d.Status))
 
-	fmt.Fprintf(w, "Vehicle      fuel %s · %s · %s kW (%s hp) · %s · %s doors · %s\n",
-		attrString(attrs, "gorivo"), engineString(attrs, "kubikaza"),
-		attrString(attrs, "kilovata-kw"), attrString(attrs, "konjskih-snaga"),
-		attrString(attrs, "transmisija"), attrString(attrs, "broj-vrata"), attrString(attrs, "tip"))
-	registered := triLabel(attrs["registrovan"])
-	if v, ok := attrs["registrovan-do"]; ok && v != nil {
-		registered = fmt.Sprint(v)
+	if hasVehicleSummary(d, attrs) {
+		fmt.Fprintf(w, "Vehicle      fuel %s · %s · %s kW (%s hp) · %s · %s doors · %s\n",
+			attrString(attrs, "gorivo"), engineString(attrs, "kubikaza"),
+			attrString(attrs, "kilovata-kw"), attrString(attrs, "konjskih-snaga"),
+			attrString(attrs, "transmisija"), attrString(attrs, "broj-vrata"), attrString(attrs, "tip"))
+		registered := triLabel(attrs["registrovan"])
+		if v, ok := attrs["registrovan-do"]; ok && v != nil {
+			registered = fmt.Sprint(v)
+		}
+		fmt.Fprintf(w, "Papers       registered: %s · customs cleared: %s · plates: %s\n",
+			registered, triLabel(attrs["ocarinjen"]), attrString(attrs, "strane-tablice"))
+		fmt.Fprintf(w, "Equipment    AC %s · tempomat %s · ABS %s · ESP %s   (— = seller did not declare)\n",
+			triLabel(attrs["klima"]), triLabel(attrs["tempomat"]), triLabel(attrs["abs"]), triLabel(attrs["esp"]))
 	}
-	fmt.Fprintf(w, "Papers       registered: %s · customs cleared: %s · plates: %s\n",
-		registered, triLabel(attrs["ocarinjen"]), attrString(attrs, "strane-tablice"))
-	fmt.Fprintf(w, "Equipment    AC %s · tempomat %s · ABS %s · ESP %s   (— = seller did not declare)\n",
-		triLabel(attrs["klima"]), triLabel(attrs["tempomat"]), triLabel(attrs["abs"]), triLabel(attrs["esp"]))
 	fmt.Fprintf(w, "Price        %s%s\n", domain.FormatMoney(d.Price, currency), discountLine(d, currency))
 	if d.User.Username != "" || d.User.Type != "" {
 		medals := ""
@@ -522,11 +524,31 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, 
 	if !noImages && len(d.Images) > 0 {
 		fmt.Fprintf(w, "Images       %d · %s\n", len(d.Images), firstImage(d.Images))
 	}
-	fmt.Fprintf(w, "Details      id %d · status %s · type %s · views %d · brand %s · model %s · category %s\n",
-		d.ID, d.Status, d.ListingType, d.Views, d.Brand.Name, d.Model.Name, d.Category.Name)
+	detailParts := []string{fmt.Sprintf("id %d", d.ID)}
+	if d.Status != "" {
+		detailParts = append(detailParts, "status "+d.Status)
+	}
+	if d.ListingType != "" {
+		detailParts = append(detailParts, "type "+d.ListingType)
+	}
+	detailParts = append(detailParts, fmt.Sprintf("views %d", d.Views))
+	if d.Brand.Name != "" {
+		detailParts = append(detailParts, "brand "+d.Brand.Name)
+	}
+	if d.Model.Name != "" {
+		detailParts = append(detailParts, "model "+d.Model.Name)
+	}
+	if d.Category.Name != "" {
+		detailParts = append(detailParts, "category "+d.Category.Name)
+	}
+	fmt.Fprintf(w, "Details      %s\n", strings.Join(detailParts, " · "))
 	if d.CreatedAt > 0 {
-		fmt.Fprintf(w, "Dates        created %s · updated %s\n",
-			unixDate(d.CreatedAt), unixDate(d.Additional.UpdatedAt))
+		if d.Additional.UpdatedAt > 0 {
+			fmt.Fprintf(w, "Dates        created %s · updated %s\n",
+				unixDate(d.CreatedAt), unixDate(d.Additional.UpdatedAt))
+		} else {
+			fmt.Fprintf(w, "Dates        created %s\n", unixDate(d.CreatedAt))
+		}
 	}
 
 	// Every attribute, grouped, with honest tri-state rendering.
@@ -638,9 +660,26 @@ func firstImage(images []string) string {
 	return images[0]
 }
 
+func hasVehicleSummary(d domain.ListingDetail, attrs map[string]any) bool {
+	if d.CategoryID == 18 {
+		return true
+	}
+	for _, k := range []string{
+		"gorivo", "kubikaza", "kilovata-kw", "konjskih-snaga",
+		"transmisija", "broj-vrata", "tip",
+		"registrovan", "registrovan-do", "ocarinjen", "strane-tablice",
+		"klima", "tempomat", "abs", "esp",
+	} {
+		if _, ok := attrs[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func unixDate(unix int64) string {
 	if unix <= 0 {
-		return "?"
+		return "—"
 	}
 	return time.Unix(unix, 0).Format("2006-01-02")
 }

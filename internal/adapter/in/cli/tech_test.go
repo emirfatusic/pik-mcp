@@ -221,3 +221,27 @@ func TestPrintPaginationMultiPageAllAndPartial(t *testing.T) {
 		t.Errorf("expected no prev page hint starting from page 1, got:\n%s", gotPartial)
 	}
 }
+
+func TestSearchORPaginationAndSortByHint(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads:  []domain.Ad{{ID: 1, CategoryID: 39, Title: "ThinkPad L490", Price: 350, Available: true, Status: "active"}},
+			Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 4, PerPage: 40, Total: 150},
+		},
+	}
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "ThinkPad | Latitude", "-c", "39",
+		"--sort-by", "created", "--per-page", "40",
+	}, gw, &out)
+	if code != 0 {
+		t.Fatalf("exit code = %d, output:\n%s", code, out.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "page 1/4 — 300 results (1 fetched)") {
+		t.Errorf("expected multi-page OR pagination summary, got:\n%s", got)
+	}
+	if !strings.Contains(got, "next page:") || !strings.Contains(got, "--sort-by created") || strings.Contains(got, "--sort-by created_at") {
+		t.Errorf("expected next page hint with '--sort-by created', got:\n%s", got)
+	}
+}

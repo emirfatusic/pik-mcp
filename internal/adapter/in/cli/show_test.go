@@ -196,3 +196,52 @@ func TestShowCmdNormalizesBoolStringsAndEnvelopeResume(t *testing.T) {
 		t.Errorf("expected enum broj-usb-portova=\"1\", got %#v", attrs["broj-usb-portova"])
 	}
 }
+
+func TestPrintDetailHidesVehicleSummaryForNonVehicles(t *testing.T) {
+	laptop := domain.ListingDetail{
+		ID:          42,
+		CategoryID:  39,
+		Title:       "Dell Latitude 5410",
+		Price:       350,
+		Available:   true,
+		Status:      "active",
+		ListingType: "sell",
+		Views:       10,
+		CreatedAt:   1700000000,
+		Category:    domain.Ref{ID: 39, Name: "Laptopi"},
+		Attributes: []domain.Attribute{
+			{Code: "ram", Name: "RAM", Type: "string", Value: "8 GB"},
+		},
+	}
+	var laptopBuf bytes.Buffer
+	printDetail(&laptopBuf, laptop, false, false, domain.CurrencyKM)
+	gotLaptop := laptopBuf.String()
+	for _, forbidden := range []string{"Vehicle", "Papers", "Equipment", "brand ", "model ", "updated ?"} {
+		if strings.Contains(gotLaptop, forbidden) {
+			t.Errorf("non-vehicle detail should not contain %q:\n%s", forbidden, gotLaptop)
+		}
+	}
+	if !strings.Contains(gotLaptop, "Details      id 42 · status active · type sell · views 10 · category Laptopi") {
+		t.Errorf("unexpected Details line:\n%s", gotLaptop)
+	}
+
+	car := domain.ListingDetail{
+		ID:         99,
+		CategoryID: 18,
+		Title:      "VW Golf 7",
+		Price:      15000,
+		Available:  true,
+		Status:     "active",
+		Attributes: []domain.Attribute{
+			{Code: "gorivo", Name: "Gorivo", Type: "string", Value: "Dizel"},
+		},
+	}
+	var carBuf bytes.Buffer
+	printDetail(&carBuf, car, false, false, domain.CurrencyKM)
+	gotCar := carBuf.String()
+	for _, want := range []string{"Vehicle", "Papers", "Equipment"} {
+		if !strings.Contains(gotCar, want) {
+			t.Errorf("vehicle detail missing %q:\n%s", want, gotCar)
+		}
+	}
+}

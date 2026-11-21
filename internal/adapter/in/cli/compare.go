@@ -22,7 +22,7 @@ type CompareCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	IDs          []string `arg:"" optional:"" help:"2 to 10 listing IDs or OLX.ba article URLs."`
+	IDs          []string `arg:"" optional:"" name:"ids" help:"2 to 10 listing IDs or OLX.ba article URLs."`
 	IDsFile      string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	OnlyDiff     bool     `name:"only-diff" help:"Show only rows where compared listings differ."`
 	Near         string   `name:"near" help:"Include distance in km from this city or lat,lon."`

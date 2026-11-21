@@ -181,3 +181,31 @@ func TestFlatTechFieldAliasesProjection(t *testing.T) {
 		t.Fatalf("unexpected projected tech fields: %v", tech)
 	}
 }
+
+func TestSlimItemDataOmitsSchemaVersionAndImages(t *testing.T) {
+	item := SearchItem{
+		SchemaVersion: SchemaVersion,
+		ID:            7,
+		Title:         "ThinkPad T590",
+		Images:        []string{"https://img.example/1.jpg"},
+		Available:     true,
+	}
+
+	slimmed, err := SlimItemData(item, false)
+	if err != nil {
+		t.Fatalf("SlimItemData: %v", err)
+	}
+	m, ok := slimmed.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map[string]any, got %T", slimmed)
+	}
+	if _, has := m["schema_version"]; has {
+		t.Errorf("expected schema_version omitted in SlimItemData, got %v", m)
+	}
+	if _, has := m["images"]; has {
+		t.Errorf("expected images omitted in SlimItemData, got %v", m)
+	}
+	if m["title"] != "ThinkPad T590" {
+		t.Errorf("expected title preserved, got %v", m["title"])
+	}
+}

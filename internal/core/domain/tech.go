@@ -97,20 +97,21 @@ var (
 	leadingDigitsRe = regexp.MustCompile(`^\d+`)
 
 	// RAM & storage patterns
-	ramTypeRe       = regexp.MustCompile(`(?i)(?:\b|ram)(lpddr5x?|lpddr4x?|ddr[345])\b`)
-	ramAfterRe      = regexp.MustCompile(`(?i)\b(\d{1,3})\s*(?:gb\s*)?(?:ram(?:\s*(?:ddr[345]|lpddr[45]x?))?|ddr[345]|lpddr[45]x?)\b`)
-	ramBeforeRe     = regexp.MustCompile(`(?i)\bram\s*[:=-]?\s*(\d{1,3})\s*(?:gb)?\b`)
-	storageNVMeRe   = regexp.MustCompile(`(?i)(?:\b|\d)(?:nvme|pcie\s*ssd)\b`)
-	storageSSDRe    = regexp.MustCompile(`(?i)(?:\b|\d)(?:ssd|m\.?2)\b`)
-	storageHDDRe    = regexp.MustCompile(`(?i)(?:\b|\d)hdd\b`)
+	ramTypeRe         = regexp.MustCompile(`(?i)(?:\b|ram)(lpddr5x?|lpddr4x?|ddr[345])\b`)
+	ramAfterWithGBRe  = regexp.MustCompile(`(?i)\b(\d{1,3})\s*gb\s*(?:ram(?:\s*(?:ddr[345]|lpddr[45]x?))?|ddr[345]|lpddr[45]x?)\b`)
+	ramAfterNoGBRe    = regexp.MustCompile(`(?i)\b(\d{1,3})\s+(?:ram(?:\s*(?:ddr[345]|lpddr[45]x?))?|ddr[345]|lpddr[45]x?)\b`)
+	ramBeforeRe       = regexp.MustCompile(`(?i)\bram\s*[:=-]?\s*(\d{1,3})\s*(?:gb)?\b`)
+	storageNVMeRe     = regexp.MustCompile(`(?i)(?:\b|\d)(?:nvme|pcie\s*ssd)\b`)
+	storageSSDRe      = regexp.MustCompile(`(?i)(?:\b|\d)(?:ssd|m\.?2)\b`)
+	storageHDDRe      = regexp.MustCompile(`(?i)(?:\b|\d)hdd\b`)
 	ssdTBAfterRe      = regexp.MustCompile(`(?i)\b([1-8])\s*tb\b(?:\s*(nvme|ssd|m\.?2|hdd))?`)
 	ssdTBBeforeRe     = regexp.MustCompile(`(?i)\b(?:(?:nvme|ssd)\s*[:=-]?\s*|m\.?2(?:\s*[:=-]\s*|\s+))([1-8])\s*tb\b`)
-	ssdGBAfterRe      = regexp.MustCompile(`(?i)\b(\d{2,4})\s*(?:gb)?\s*(?:nvme|ssd|m\.?2)\b`)
+	ssdGBAfterRe      = regexp.MustCompile(`(?i)\b(\d{2,4})(\s*gb)?\s*(?:nvme|ssd|m\.?2)\b`)
 	ssdGBBeforeRe     = regexp.MustCompile(`(?i)\b(?:(?:nvme|ssd)\s*[:=-]?\s*|m\.?2(?:\s*[:=-]\s*|\s+))(\d{2,4})(\s*gb)?\b`)
-	slashGBRe         = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/\s*(\d{2,4})\s*(?:gb)?\b`)
-	slashReversedGBRe = regexp.MustCompile(`(?i)\b(\d{2,4})\s*gb\s*/\s*(\d{1,2})\s*gb\b`)
-	slashTBRe         = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/\s*([1-8])\s*tb\b`)
-	genericGBRe     = regexp.MustCompile(`(?i)\b(\d{1,4})\s*gb\b`)
+	slashGBRe         = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/+\s*(\d{2,4})\s*(?:gb)?\b`)
+	slashReversedGBRe = regexp.MustCompile(`(?i)\b(\d{2,4})\s*gb\s*/+\s*(\d{1,2})\s*gb\b`)
+	slashTBRe         = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(?:gb)?\s*/+\s*([1-8])\s*tb\b`)
+	genericGBRe       = regexp.MustCompile(`(?i)\b(\d{1,4})\s*gb\b`)
 
 	// Display, resolution, panel patterns
 	displayInchRe = regexp.MustCompile(`(?i)\b(\d{2}(?:[.,]\d)?)\s*(?:"|''|”|\s*(?:inch(?:a|es)?|inc(?:a|i)?)\b)`)
@@ -123,12 +124,23 @@ var (
 	panelTouchRe  = regexp.MustCompile(`(?i)\b(?:touch(?:screen)?|ekran\s+na\s+dodir|osjetljiv\s+na\s+dodir)\b`)
 )
 
+var validRAMCapacities = map[int]bool{
+	2: true, 3: true, 4: true, 6: true, 8: true, 10: true, 12: true, 16: true,
+	18: true, 20: true, 24: true, 32: true, 36: true, 40: true, 48: true,
+	64: true, 96: true, 128: true, 192: true, 256: true,
+}
+
 var validSlashRAM = map[int]bool{
 	4: true, 6: true, 8: true, 12: true, 16: true, 20: true, 24: true, 32: true, 48: true, 64: true,
 }
 
 var validSlashSSD = map[int]bool{
-	64: true, 128: true, 240: true, 250: true, 256: true, 480: true, 500: true, 512: true, 1000: true, 1024: true, 2000: true, 2048: true, 4000: true, 4096: true,
+	64: true, 120: true, 128: true, 240: true, 250: true, 256: true, 480: true, 500: true, 512: true, 1000: true, 1024: true, 2000: true, 2048: true, 4000: true, 4096: true,
+}
+
+var validUnitlessSSDGB = map[int]bool{
+	32: true, 64: true, 120: true, 128: true, 160: true, 180: true, 240: true, 250: true, 256: true,
+	320: true, 480: true, 500: true, 512: true, 960: true, 1000: true, 1024: true, 2000: true, 2048: true, 4000: true, 4096: true,
 }
 
 var validReversedStorage = map[int]bool{
@@ -403,8 +415,15 @@ func amdGenFromCode(code string) (int, bool) {
 	return 0, false
 }
 
+func stripCPUModels(text string) string {
+	s := intelFullRe.ReplaceAllString(text, " ")
+	s = amdRyzenRe.ReplaceAllString(s, " ")
+	s = amdShortRe.ReplaceAllString(s, " ")
+	return s
+}
+
 func extractRAMAndStorage(out *TechSpecs, text string) {
-	clean := stripGPUVRAM(text)
+	clean := stripCPUModels(stripGPUVRAM(text))
 
 	// RAM type
 	if out.RAMType == "" {
@@ -422,9 +441,9 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 		out.StorageType = "hdd"
 	}
 
-	// Explicit RAM
+	// Explicit RAM (prefer unambiguous "XGB RAM" and "RAM X[GB]" before unitless "X RAM")
 	if out.RAMGB == nil {
-		if m := ramAfterRe.FindStringSubmatch(clean); len(m) >= 2 {
+		if m := ramAfterWithGBRe.FindStringSubmatch(clean); len(m) >= 2 {
 			if n, ok := validRAM(m[1]); ok {
 				out.RAMGB = &n
 			}
@@ -437,8 +456,15 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 			}
 		}
 	}
+	if out.RAMGB == nil {
+		if m := ramAfterNoGBRe.FindStringSubmatch(clean); len(m) >= 2 {
+			if n, ok := validRAM(m[1]); ok && validRAMCapacities[n] {
+				out.RAMGB = &n
+			}
+		}
+	}
 
-	// Explicit SSD (TB first, then GB)
+	// Explicit SSD (explicit SSD/NVMe/M.2 keyword first so "128GB SSD+1TB" keeps 128GB)
 	if out.SSDGB == nil {
 		if m := ssdTBBeforeRe.FindStringSubmatch(clean); len(m) >= 2 {
 			if tb, err := strconv.Atoi(m[1]); err == nil && tb >= 1 && tb <= 8 {
@@ -449,11 +475,7 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 	}
 	if out.SSDGB == nil {
 		for _, m := range ssdTBAfterRe.FindAllStringSubmatch(clean, -1) {
-			if len(m) < 2 {
-				continue
-			}
-			// Skip explicit "1TB HDD" so HDD isn't misclassified as SSD.
-			if len(m) >= 3 && strings.EqualFold(m[2], "hdd") {
+			if len(m) < 3 || m[2] == "" || strings.EqualFold(m[2], "hdd") {
 				continue
 			}
 			if tb, err := strconv.Atoi(m[1]); err == nil && tb >= 1 && tb <= 8 {
@@ -464,10 +486,19 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 		}
 	}
 	if out.SSDGB == nil {
-		if m := ssdGBAfterRe.FindStringSubmatch(clean); len(m) >= 2 {
-			if n, ok := validStorageGB(m[1]); ok {
-				out.SSDGB = &n
+		for _, m := range ssdGBAfterRe.FindAllStringSubmatch(clean, -1) {
+			if len(m) < 3 {
+				continue
 			}
+			n, ok := validStorageGB(m[1])
+			if !ok {
+				continue
+			}
+			if strings.TrimSpace(m[2]) == "" && !validUnitlessSSDGB[n] {
+				continue
+			}
+			out.SSDGB = &n
+			break
 		}
 	}
 	if out.SSDGB == nil {
@@ -480,7 +511,7 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 				continue
 			}
 			// Skip M.2 physical form factors (e.g. "M.2 2280") when no GB unit is present.
-			if strings.TrimSpace(m[2]) == "" && m2FormFactors[n] {
+			if strings.TrimSpace(m[2]) == "" && (m2FormFactors[n] || !validUnitlessSSDGB[n]) {
 				continue
 			}
 			out.SSDGB = &n
@@ -488,22 +519,7 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 		}
 	}
 
-	// Slash shorthand: "16/512", "16/256GB", "8/512", "16/1TB"
-	if out.RAMGB == nil || out.SSDGB == nil {
-		if m := slashTBRe.FindStringSubmatch(clean); len(m) >= 3 {
-			ram, err1 := strconv.Atoi(m[1])
-			tb, err2 := strconv.Atoi(m[2])
-			if err1 == nil && err2 == nil && validSlashRAM[ram] && tb >= 1 && tb <= 8 {
-				if out.RAMGB == nil {
-					out.RAMGB = &ram
-				}
-				if out.SSDGB == nil {
-					gb := tb * 1000
-					out.SSDGB = &gb
-				}
-			}
-		}
-	}
+	// Slash shorthand: "16/512", "16/256GB", "8/512", "8//500", "16/1TB"
 	if out.RAMGB == nil || out.SSDGB == nil {
 		for _, m := range slashGBRe.FindAllStringSubmatch(clean, -1) {
 			if len(m) < 3 {
@@ -523,6 +539,21 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 			}
 		}
 	}
+	if out.RAMGB == nil || out.SSDGB == nil {
+		if m := slashTBRe.FindStringSubmatch(clean); len(m) >= 3 {
+			ram, err1 := strconv.Atoi(m[1])
+			tb, err2 := strconv.Atoi(m[2])
+			if err1 == nil && err2 == nil && validSlashRAM[ram] && tb >= 1 && tb <= 8 {
+				if out.RAMGB == nil {
+					out.RAMGB = &ram
+				}
+				if out.SSDGB == nil {
+					gb := tb * 1000
+					out.SSDGB = &gb
+				}
+			}
+		}
+	}
 	// Reversed storage/RAM shorthand with explicit GB units (e.g. "32GB/4GB" on Chromebooks, "256GB/8GB").
 	if out.RAMGB == nil || out.SSDGB == nil {
 		for _, m := range slashReversedGBRe.FindAllStringSubmatch(clean, -1) {
@@ -539,6 +570,23 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 					norm := normalizeStorageGB(storage)
 					out.SSDGB = &norm
 				}
+				break
+			}
+		}
+	}
+
+	// Bare TB fallback (e.g. "1TB" without explicit SSD/HDD label)
+	if out.SSDGB == nil {
+		for _, m := range ssdTBAfterRe.FindAllStringSubmatch(clean, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			if len(m) >= 3 && strings.EqualFold(m[2], "hdd") {
+				continue
+			}
+			if tb, err := strconv.Atoi(m[1]); err == nil && tb >= 1 && tb <= 8 {
+				gb := tb * 1000
+				out.SSDGB = &gb
 				break
 			}
 		}

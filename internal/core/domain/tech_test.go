@@ -300,6 +300,26 @@ func TestExtractTechSpecs_RealOLXTitles(t *testing.T) {
 			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i7", CPUModel: "i7-10510U", CPUGen: intP(10), RAMGB: intP(16), SSDGB: intP(512), StorageType: "nvme", DisplayInch: fltP(15.6)},
 		},
 		{
+			name:  "cpu_model_not_misparsed_as_ssd_and_ssd_before_ram",
+			title: `LAPTOP LENOVO THINKPAD E570 i5-6200 SSD 120 RAM 8GB 15,6`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-6200", CPUGen: intP(6), RAMGB: intP(8), SSDGB: intP(120), StorageType: "ssd"},
+		},
+		{
+			name:  "explicit_ssd_preferred_over_secondary_1tb_hdd",
+			title: `Acer aspire e17 8GB/128GB SSD+1TB`,
+			want:  TechSpecs{RAMGB: intP(8), SSDGB: intP(128), StorageType: "ssd"},
+		},
+		{
+			name:  "slash_ssd_preferred_over_trailing_1tb",
+			title: `Acer E5-774 i5-7200U/8/256/1tb/17.3" FHD`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-7200U", CPUGen: intP(7), RAMGB: intP(8), SSDGB: intP(256), DisplayInch: fltP(17.3), Resolution: "fhd"},
+		},
+		{
+			name:  "double_slash_ram_storage_typo",
+			title: `Dell latitude E5450 i5-5300U/8//500`,
+			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-5300U", CPUGen: intP(5), RAMGB: intP(8), SSDGB: intP(500)},
+		},
+		{
 			name:  "amoled_samsung",
 			title: `Samsung Galaxy Book3 Pro i7-1360P 16GB LPDDR5 512GB NVMe 14" AMOLED`,
 			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i7", CPUModel: "i7-1360P", CPUGen: intP(13), RAMGB: intP(16), RAMType: "lpddr5", SSDGB: intP(512), StorageType: "nvme", DisplayInch: fltP(14), OLED: true},

@@ -204,11 +204,22 @@ func (t outputTarget) writeJSON(v any, indent bool) error {
 	if !t.slim {
 		return writeJSONDoc(t.w, v, indent)
 	}
+	if t.format == "jsonl" {
+		return writeSlimJSONItem(t.w, v, indent, hasFieldName(t.fields, "images"))
+	}
 	return writeSlimJSON(t.w, v, indent, hasFieldName(t.fields, "images"))
 }
 
 func writeSlimJSON(w io.Writer, v any, indent, keepImages bool) error {
 	slimmed, err := domain.SlimData(v, keepImages)
+	if err != nil {
+		return err
+	}
+	return writeJSONDoc(w, slimmed, indent)
+}
+
+func writeSlimJSONItem(w io.Writer, v any, indent, keepImages bool) error {
+	slimmed, err := domain.SlimItemData(v, keepImages)
 	if err != nil {
 		return err
 	}
