@@ -119,6 +119,7 @@ func TestDetectPackageManager(t *testing.T) {
 		wantSubstr  string
 	}{
 		{"/opt/homebrew/Cellar/olx/1.2.0/bin/pik", "homebrew", "brew upgrade olx"},
+		{"/usr/local/Caskroom/olx/1.2.0/olx", "homebrew", "brew upgrade olx"},
 		{"/home/linuxbrew/.linuxbrew/Homebrew/bin/pik", "homebrew", "brew upgrade olx"},
 		{"/usr/bin/pik", "system", "pacman/yay"},
 		{`C:\Users\mustafa\scoop\apps\olx\current\olx.exe`, "scoop", "scoop update olx"},

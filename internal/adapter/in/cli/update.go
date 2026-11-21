@@ -248,7 +248,7 @@ func detectPackageManager(execPath string) (manager, hint string) {
 	norm := strings.ReplaceAll(execPath, "\\", "/")
 	lower := strings.ToLower(norm)
 
-	if strings.Contains(lower, "/cellar/") || strings.Contains(lower, "/homebrew/") {
+	if strings.Contains(lower, "/cellar/") || strings.Contains(lower, "/caskroom/") || strings.Contains(lower, "/homebrew/") {
 		return "homebrew", "Installed via Homebrew; run: brew upgrade olx"
 	}
 	if strings.Contains(lower, "/scoop/apps/") {

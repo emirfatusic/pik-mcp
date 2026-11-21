@@ -54,7 +54,7 @@ changelog:
       - "^docs:"
       - "^test:"
 
-brews:
+homebrew_casks:
   - name: olx
     ids:
       - default
@@ -62,18 +62,15 @@ brews:
       owner: mustafaGlobal
       name: homebrew-tap
       token: '{{ with index .Env "HOMEBREW_TAP_TOKEN" }}{{ . }}{{ end }}'
-    directory: Formula
+    directory: Casks
     homepage: https://github.com/mustafaGlobal/pik-mcp
     description: Search and manage OLX.ba listings from the CLI, TUI, or MCP server
     license: MIT
     skip_upload: '{{ if index .Env "HOMEBREW_TAP_TOKEN" }}auto{{ else }}true{{ end }}'
-    install: |
-      bin.install "olx"
-      bash_completion.install "completions/pik.bash" => "olx"
-      zsh_completion.install "completions/_pik"
-      fish_completion.install "completions/pik.fish"
-    test: |
-      system "#{bin}/olx", "--version"
+    completions:
+      bash: completions/pik.bash
+      zsh: completions/_pik
+      fish: completions/pik.fish
 
 scoops:
   - name: olx
