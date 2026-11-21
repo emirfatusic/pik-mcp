@@ -13,25 +13,6 @@ Search, track, compare, and manage [OLX.ba](https://olx.ba) listings from a plai
 
 ## Installation
 
-### Homebrew (macOS / Linux)
-
-```bash
-brew install mustafaGlobal/tap/olx
-```
-
-### Scoop (Windows)
-
-```powershell
-scoop bucket add mustafaGlobal https://github.com/mustafaGlobal/scoop-bucket
-scoop install olx
-```
-
-### AUR (Arch Linux)
-
-```bash
-yay -S pik-mcp-bin
-```
-
 ### Go
 
 ```bash
@@ -40,7 +21,7 @@ go install github.com/mustafaGlobal/pik-mcp/cmd/pik@latest
 
 ### Prebuilt binaries & self-update
 
-Download static archives (`tar.gz` / `.zip` + `checksums.txt`) from [GitHub Releases](https://github.com/mustafaGlobal/pik-mcp/releases).
+Download static archives (`tar.gz` / `.zip` + `checksums.txt`, with bundled shell completions) from [GitHub Releases](https://github.com/mustafaGlobal/pik-mcp/releases).
 
 ```bash
 pik version            # Print version, commit, and build date (--json supported)
@@ -49,9 +30,7 @@ pik update --check     # Check for newer releases without modifying the binary
 pik update             # Download, verify SHA-256 against checksums.txt, and atomically swap
 ```
 
-> Homebrew, Scoop, and AUR installs automatically include shell completions; `pik update` detects package-manager installs and prints the appropriate upgrade command instead of self-replacing.
-
-### Shell completions (manual installs)
+### Shell completions
 
 ```bash
 source <(pik completion bash)
