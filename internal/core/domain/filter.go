@@ -110,6 +110,13 @@ type ListingFilters struct {
 	MinPower     *int
 	MaxPower     *int
 
+	MinRAMGB  *int
+	MaxRAMGB  *int
+	MinSSDGB  *int
+	CPU       string
+	MinCPUGen *int
+	RAMType   string
+
 	SellerType     string
 	MinPhotos      int
 	HasPrice       bool
@@ -254,6 +261,52 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 		verified["power"] = true
 		if *ad.PowerKW > *f.MaxPower {
 			return false
+		}
+	}
+
+	if f.MinRAMGB != nil || f.MaxRAMGB != nil || f.MinSSDGB != nil || f.CPU != "" || f.MinCPUGen != nil || f.RAMType != "" {
+		tech := ad.Tech
+		if tech == nil {
+			tech = ExtractTechSpecs(*ad, d)
+			if tech != nil {
+				ad.Tech = tech
+			}
+		}
+		if f.MinRAMGB != nil {
+			verified["ram"] = true
+			if tech == nil || tech.RAMGB == nil || *tech.RAMGB < *f.MinRAMGB {
+				return false
+			}
+		}
+		if f.MaxRAMGB != nil {
+			verified["ram"] = true
+			if tech == nil || tech.RAMGB == nil || *tech.RAMGB > *f.MaxRAMGB {
+				return false
+			}
+		}
+		if f.MinSSDGB != nil {
+			verified["ssd"] = true
+			if tech == nil || tech.SSDGB == nil || *tech.SSDGB < *f.MinSSDGB {
+				return false
+			}
+		}
+		if f.CPU != "" {
+			verified["cpu"] = true
+			if !MatchCPUFilter(tech, f.CPU) {
+				return false
+			}
+		}
+		if f.MinCPUGen != nil {
+			verified["cpu_gen"] = true
+			if !MatchMinCPUGen(tech, *f.MinCPUGen) {
+				return false
+			}
+		}
+		if f.RAMType != "" {
+			verified["ram_type"] = true
+			if !MatchRAMType(tech, f.RAMType) {
+				return false
+			}
 		}
 	}
 
@@ -503,6 +556,13 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	}
 	if pm2 := PricePerM2(*ad, d); pm2 != nil {
 		ad.PricePerM2 = pm2
+	}
+	techCatID := ad.CategoryID
+	if techCatID == 0 && d != nil {
+		techCatID = d.Category.ID
+	}
+	if IsTechCategory(techCatID) {
+		ad.Tech = ExtractTechSpecs(*ad, d)
 	}
 }
 

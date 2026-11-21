@@ -21,14 +21,63 @@ type DerivedFilterInput struct {
 	MaxKM        *int
 	MinPower     *int
 	MaxPower     *int
+	MinRAMGB     *int
+	MaxRAMGB     *int
+	MinSSDGB     *int
+	CPU          string
+	MinCPUGen    *int
+	RAMType      string
 }
 
-// HasAny reports whether any derived filter field is set.
+// HasAny reports whether any server-mappable derived filter field is set.
 func (d DerivedFilterInput) HasAny() bool {
 	return d.Fuel != "" || d.Transmission != "" ||
 		d.MinYear != nil || d.MaxYear != nil ||
 		d.MinKM != nil || d.MaxKM != nil ||
 		d.MinPower != nil || d.MaxPower != nil
+}
+
+// TechFilterReports returns client-side FilterReport entries for derived tech filters.
+func (d DerivedFilterInput) TechFilterReports() []domain.FilterReport {
+	var reports []domain.FilterReport
+	if d.MinRAMGB != nil || d.MaxRAMGB != nil {
+		from, to := "", ""
+		if d.MinRAMGB != nil {
+			from = fmt.Sprint(*d.MinRAMGB)
+		}
+		if d.MaxRAMGB != nil {
+			to = fmt.Sprint(*d.MaxRAMGB)
+		}
+		reports = append(reports, domain.FilterReport{
+			Name: "ram_gb", Value: strings.Trim(from+"-"+to, "-"), Kind: "number",
+			Source: domain.FilterClient, Applied: true, Note: "derived from title/detail",
+		})
+	}
+	if d.MinSSDGB != nil {
+		reports = append(reports, domain.FilterReport{
+			Name: "min_ssd_gb", Value: fmt.Sprint(*d.MinSSDGB), Kind: "number",
+			Source: domain.FilterClient, Applied: true, Note: "derived from title/detail",
+		})
+	}
+	if strings.TrimSpace(d.CPU) != "" {
+		reports = append(reports, domain.FilterReport{
+			Name: "cpu", Value: strings.TrimSpace(d.CPU), Kind: "text",
+			Source: domain.FilterClient, Applied: true, Note: "derived from title/detail",
+		})
+	}
+	if d.MinCPUGen != nil {
+		reports = append(reports, domain.FilterReport{
+			Name: "min_cpu_gen", Value: fmt.Sprint(*d.MinCPUGen), Kind: "number",
+			Source: domain.FilterClient, Applied: true, Note: "derived from title/detail",
+		})
+	}
+	if strings.TrimSpace(d.RAMType) != "" {
+		reports = append(reports, domain.FilterReport{
+			Name: "ram_type", Value: strings.TrimSpace(d.RAMType), Kind: "enum",
+			Source: domain.FilterClient, Applied: true, Note: "derived from title/detail",
+		})
+	}
+	return reports
 }
 
 // CanonicalFuel normalises common Bosnian and English fuel names to OLX values.
@@ -69,6 +118,7 @@ func ResolveCategoryFilters(
 	onWarn func(string),
 ) (ResolvedCategoryFilters, error) {
 	var out ResolvedCategoryFilters
+	out.Reports = append(out.Reports, derived.TechFilterReports()...)
 	needAttrs := len(attrSpecs) > 0 || derived.HasAny()
 	if !needAttrs {
 		return out, nil

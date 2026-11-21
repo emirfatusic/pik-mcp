@@ -40,6 +40,12 @@ type WatchQuery struct {
 	MaxKM             *int     `json:"max_km,omitempty"`
 	MinPower          *int     `json:"min_power,omitempty"`
 	MaxPower          *int     `json:"max_power,omitempty"`
+	MinRAMGB          *int     `json:"min_ram_gb,omitempty"`
+	MaxRAMGB          *int     `json:"max_ram_gb,omitempty"`
+	MinSSDGB          *int     `json:"min_ssd_gb,omitempty"`
+	CPU               string   `json:"cpu,omitempty"`
+	MinCPUGen         *int     `json:"min_cpu_gen,omitempty"`
+	RAMType           string   `json:"ram_type,omitempty"`
 	SellerType        string   `json:"seller_type,omitempty"`
 	MinPhotos         int      `json:"min_photos,omitempty"`
 	HasDescription    bool     `json:"has_description,omitempty"`
@@ -81,6 +87,11 @@ func (q WatchQuery) HasAny() bool {
 		q.MinYear != nil || q.MaxYear != nil ||
 		q.MinKM != nil || q.MaxKM != nil ||
 		q.MinPower != nil || q.MaxPower != nil ||
+		q.MinRAMGB != nil || q.MaxRAMGB != nil ||
+		q.MinSSDGB != nil ||
+		strings.TrimSpace(q.CPU) != "" ||
+		q.MinCPUGen != nil ||
+		strings.TrimSpace(q.RAMType) != "" ||
 		strings.TrimSpace(q.SellerType) != "" ||
 		q.MinPhotos > 0 ||
 		q.HasDescription ||
@@ -159,6 +170,24 @@ func (q WatchQuery) DisplayString() string {
 	}
 	if q.MaxKM != nil {
 		parts = append(parts, "--max-km", strconv.Itoa(*q.MaxKM))
+	}
+	if q.MinRAMGB != nil {
+		parts = append(parts, "--min-ram", strconv.Itoa(*q.MinRAMGB))
+	}
+	if q.MaxRAMGB != nil {
+		parts = append(parts, "--max-ram", strconv.Itoa(*q.MaxRAMGB))
+	}
+	if q.MinSSDGB != nil {
+		parts = append(parts, "--min-ssd", strconv.Itoa(*q.MinSSDGB))
+	}
+	if q.CPU != "" {
+		parts = append(parts, "--cpu", q.CPU)
+	}
+	if q.MinCPUGen != nil {
+		parts = append(parts, "--min-cpu-gen", strconv.Itoa(*q.MinCPUGen))
+	}
+	if q.RAMType != "" {
+		parts = append(parts, "--ram-type", q.RAMType)
 	}
 	for _, spec := range q.AttrSpecs {
 		if spec = strings.TrimSpace(spec); spec != "" {

@@ -70,10 +70,11 @@ type Ad struct {
 	CityLat         float64  `json:"-"`
 	CityLon         float64  `json:"-"`
 	DistanceKM      *float64 `json:"-"`
-	AreaM2          *float64 `json:"-"`
-	PricePerM2      *float64 `json:"-"`
-	AreaMismatch    bool     `json:"-"`
-	DuplicateOf     *int     `json:"-"`
+	AreaM2          *float64   `json:"-"`
+	PricePerM2      *float64   `json:"-"`
+	AreaMismatch    bool       `json:"-"`
+	Tech            *TechSpecs `json:"-"`
+	DuplicateOf     *int       `json:"-"`
 }
 
 // URL returns the public article URL for the ad.
@@ -178,6 +179,9 @@ func (a *Ad) Enrich() {
 	if a.PricePerM2 == nil && a.AreaM2 != nil && *a.AreaM2 > 0 && a.Price > 0 {
 		v := round2(a.Price / *a.AreaM2)
 		a.PricePerM2 = &v
+	}
+	if a.Tech == nil && IsTechCategory(a.CategoryID) {
+		a.Tech = ExtractTechSpecs(*a, nil)
 	}
 }
 

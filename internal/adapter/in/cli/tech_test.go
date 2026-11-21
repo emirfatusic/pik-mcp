@@ -1,0 +1,129 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+)
+
+func TestSearchTechFiltersAndTableColumns(t *testing.T) {
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{
+					ID: 1, CategoryID: 39, Price: 550, State: "used", Available: true, Status: "active",
+					Title: `Lenovo ThinkPad T14 i5-1135G7 16GB DDR4 512GB NVMe 14" FHD`,
+				},
+				{
+					ID: 2, CategoryID: 39, Price: 320, State: "used", Available: true, Status: "active",
+					Title: `Lenovo ThinkPad T480 i5-8350U 8GB DDR4 256GB SSD 14"`,
+				},
+				{
+					ID: 3, CategoryID: 39, Price: 590, State: "used", Available: true, Status: "active",
+					Title: `HP 255 G10 Ryzen 7 5825U 16GB DDR4 512GB NVMe 15.6" FHD`,
+				},
+			},
+			Meta: domain.SearchMeta{Total: 3, LastPage: 1, CurrentPage: 1, PerPage: 40},
+		},
+	}
+
+	// Table output with tech filters should show CPU/RAM/SSD columns and keep only matching rows.
+	var tableBuf bytes.Buffer
+	code := Run(context.Background(), []string{
+		"olx", "search", "-c", "39",
+		"--min-ram", "16",
+		"--min-ssd", "512",
+		"--ram-type", "ddr4",
+		"--min-cpu-gen", "11",
+		"--no-link",
+	}, gw, &tableBuf)
+	if code != 0 {
+		t.Fatalf("search table exit code = %d, output:\n%s", code, tableBuf.String())
+	}
+	out := tableBuf.String()
+	headerLine, _, _ := strings.Cut(out, "\n")
+	for _, want := range []string{"CPU", "RAM", "SSD", "i5-1135G7", "Ryzen 7 5825U", "16GB", "512GB"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in laptop table output:\n%s", want, out)
+		}
+	}
+	for _, forbid := range []string{"YEAR", "KM", "FUEL"} {
+		if strings.Contains(headerLine, forbid) {
+			t.Errorf("unexpected column %q in laptop table header:\n%s", forbid, headerLine)
+		}
+	}
+	if strings.Contains(out, "T480") {
+		t.Errorf("unexpected filtered-out ad T480 in laptop table output:\n%s", out)
+	}
+
+	// Field projection of derived tech fields in JSON.
+	var jsonBuf bytes.Buffer
+	code = Run(context.Background(), []string{
+		"olx", "search", "-c", "39",
+		"--cpu", "i5",
+		"--min-ram", "16",
+		"--json",
+		"--fields", "id,price,tech.cpu_model,tech.ram_gb,tech.ssd_gb,title",
+	}, gw, &jsonBuf)
+	if code != 0 {
+		t.Fatalf("search json projection exit code = %d, output:\n%s", code, jsonBuf.String())
+	}
+	var doc struct {
+		Items []struct {
+			ID   int `json:"id"`
+			Tech struct {
+				CPUModel string `json:"cpu_model"`
+				RAMGB    int    `json:"ram_gb"`
+				SSDGB    int    `json:"ssd_gb"`
+			} `json:"tech"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(jsonBuf.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, jsonBuf.String())
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 1 {
+		t.Fatalf("got %+v, want single item ID 1", doc.Items)
+	}
+	if doc.Items[0].Tech.CPUModel != "i5-1135G7" || doc.Items[0].Tech.RAMGB != 16 || doc.Items[0].Tech.SSDGB != 512 {
+		t.Errorf("unexpected projected tech: %+v", doc.Items[0].Tech)
+	}
+}
+
+func TestSearchVehicleTableUntouched(t *testing.T) {
+	car := domain.Ad{
+		ID: 10, CategoryID: 18, Price: 15000, State: "used", Available: true, Status: "active",
+		Title: "VW Golf 7 1.6 TDI",
+		Special: []domain.SpecialLabel{
+			{Label: "Godište", Value: 2015},
+			{Label: "Kilometraža", Value: 190000},
+			{Label: "Gorivo", Value: "Dizel"},
+		},
+	}
+	car.Enrich()
+	gw := &fakeGateway{
+		result: domain.SearchResult{
+			Ads:  []domain.Ad{car},
+			Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 40},
+		},
+	}
+
+	var buf bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "search", "-c", "18", "--no-link"}, gw, &buf); code != 0 {
+		t.Fatalf("vehicle search exit code = %d, output:\n%s", code, buf.String())
+	}
+	out := buf.String()
+	for _, want := range []string{"YEAR", "KM", "FUEL", "2015", "dizel"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in vehicle table:\n%s", want, out)
+		}
+	}
+	for _, forbid := range []string{"CPU", "RAM", "SSD"} {
+		if strings.Contains(out, forbid) {
+			t.Errorf("unexpected %q in vehicle table:\n%s", forbid, out)
+		}
+	}
+}

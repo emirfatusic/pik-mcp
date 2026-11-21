@@ -64,6 +64,7 @@ type SearchItem struct {
 	DistanceKM      *float64   `json:"distance_km"`
 	AreaM2          *float64   `json:"area_m2,omitempty"`
 	PricePerM2      *float64   `json:"price_per_m2,omitempty"`
+	Tech            *TechSpecs `json:"tech,omitempty"`
 	Available       bool       `json:"available"`
 	Status          string     `json:"status"`
 	ListingType     string     `json:"listing_type"`
@@ -273,6 +274,19 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	}
 	if pm2 := PricePerM2(a, d); pm2 != nil {
 		item.PricePerM2 = pm2
+	}
+	techCatID := a.CategoryID
+	if techCatID == 0 && d != nil {
+		techCatID = d.Category.ID
+	}
+	if IsTechCategory(techCatID) {
+		if d != nil {
+			item.Tech = ExtractTechSpecs(a, d)
+		} else if a.Tech != nil {
+			item.Tech = a.Tech
+		} else {
+			item.Tech = ExtractTechSpecs(a, nil)
+		}
 	}
 	item.Seller = SellerInfo{Type: a.SellerType(), Username: a.SellerUsername, ID: a.UserID}
 

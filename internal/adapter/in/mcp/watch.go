@@ -45,6 +45,12 @@ type watchAddArgs struct {
 	MaxYear           int      `json:"max_year,omitempty" jsonschema:"maximum year"`
 	MinKM             int      `json:"min_km,omitempty" jsonschema:"minimum mileage"`
 	MaxKM             int      `json:"max_km,omitempty" jsonschema:"maximum mileage"`
+	MinRAMGB          int      `json:"min_ram_gb,omitempty" jsonschema:"minimum RAM in GB (derived from title/detail for tech listings)"`
+	MaxRAMGB          int      `json:"max_ram_gb,omitempty" jsonschema:"maximum RAM in GB (derived from title/detail for tech listings)"`
+	MinSSDGB          int      `json:"min_ssd_gb,omitempty" jsonschema:"minimum SSD capacity in GB (derived from title/detail for tech listings)"`
+	CPU               string   `json:"cpu,omitempty" jsonschema:"CPU filter: vendor, tier, or model, e.g. 'i5', 'i7', 'ryzen5', 'ryzen7', 'm1'"`
+	MinCPUGen         int      `json:"min_cpu_gen,omitempty" jsonschema:"minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)"`
+	RAMType           string   `json:"ram_type,omitempty" jsonschema:"RAM type filter, e.g. 'ddr4', 'ddr5', 'lpddr5'"`
 	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
@@ -129,6 +135,23 @@ func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
 		v := a.MaxKM
 		maxKM = &v
 	}
+	var minRAMGB, maxRAMGB, minSSDGB, minCPUGen *int
+	if a.MinRAMGB > 0 {
+		v := a.MinRAMGB
+		minRAMGB = &v
+	}
+	if a.MaxRAMGB > 0 {
+		v := a.MaxRAMGB
+		maxRAMGB = &v
+	}
+	if a.MinSSDGB > 0 {
+		v := a.MinSSDGB
+		minSSDGB = &v
+	}
+	if a.MinCPUGen > 0 {
+		v := a.MinCPUGen
+		minCPUGen = &v
+	}
 	attrs := append([]string{}, a.Attrs...)
 	if strings.TrimSpace(a.Attributes) != "" {
 		attrs = append(attrs, a.Attributes)
@@ -151,6 +174,12 @@ func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
 		MaxYear:           maxYear,
 		MinKM:             minKM,
 		MaxKM:             maxKM,
+		MinRAMGB:          minRAMGB,
+		MaxRAMGB:          maxRAMGB,
+		MinSSDGB:          minSSDGB,
+		CPU:               strings.TrimSpace(a.CPU),
+		MinCPUGen:         minCPUGen,
+		RAMType:           strings.TrimSpace(a.RAMType),
 		HasPrice:          a.HasPrice,
 		StrictCity:        a.StrictCity,
 		ExcludeNoise:      a.ExcludeNoise,

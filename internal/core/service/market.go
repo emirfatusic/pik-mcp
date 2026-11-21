@@ -280,6 +280,12 @@ type DealsRequest struct {
 	MaxKM             *int
 	MinPower          *int
 	MaxPower          *int
+	MinRAMGB          *int
+	MaxRAMGB          *int
+	MinSSDGB          *int
+	CPU               string
+	MinCPUGen         *int
+	RAMType           string
 	MinPhotos         int
 	HasDescription    bool
 	DescContains      []string
@@ -428,6 +434,12 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		MaxKM:          req.MaxKM,
 		MinPower:       req.MinPower,
 		MaxPower:       req.MaxPower,
+		MinRAMGB:       req.MinRAMGB,
+		MaxRAMGB:       req.MaxRAMGB,
+		MinSSDGB:       req.MinSSDGB,
+		CPU:            req.CPU,
+		MinCPUGen:      req.MinCPUGen,
+		RAMType:        req.RAMType,
 		SellerType:     req.SellerType,
 		MinPhotos:      req.MinPhotos,
 		HasPrice:       req.HasPrice,
@@ -1005,7 +1017,10 @@ func isScopedDealsRequest(req DealsRequest, serverAttrs []domain.AttributeFilter
 		req.PriceFrom != nil || req.PriceTo != nil ||
 		len(req.BrandIDs) > 0 || len(req.ModelIDs) > 0 ||
 		len(serverAttrs) > 0 || req.Fuel != "" ||
-		req.MinYear != nil || req.MaxYear != nil
+		req.MinYear != nil || req.MaxYear != nil ||
+		req.MinRAMGB != nil || req.MaxRAMGB != nil ||
+		req.MinSSDGB != nil || req.CPU != "" ||
+		req.MinCPUGen != nil || req.RAMType != ""
 }
 
 func isEmptyStubDetail(d *domain.ListingDetail) bool {

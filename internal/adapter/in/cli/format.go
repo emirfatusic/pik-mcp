@@ -24,6 +24,12 @@ var defaultGeneralFields = []string{
 	"distance_km", "available", "seller", "created_at",
 }
 
+// defaultTechFields is the decision-grade default table for laptops and electronics.
+var defaultTechFields = []string{
+	"id", "title", "tech.cpu", "tech.ram_gb", "tech.ssd_gb",
+	"state", "price", "city", "available", "seller", "created_at",
+}
+
 var fieldHeaders = map[string]string{
 	"id": "ID", "title": "TITLE", "year": "YEAR", "km": "KM", "fuel": "FUEL",
 	"engine_cc": "CC", "power_kw": "KW", "transmission": "GEAR", "price": "PRICE",
@@ -34,11 +40,27 @@ var fieldHeaders = map[string]string{
 	"brand": "BRAND", "model": "MODEL", "body": "BODY", "doors": "DOORS",
 	"listing_type": "TYPE", "duplicate_of": "DUP", "discount": "DISCOUNT",
 	"price_eur": "PRICE EUR", "similarity_score": "SCORE",
+	"tech.cpu": "CPU", "tech.cpu_model": "CPU", "tech.cpu_tier": "CPU", "tech.cpu_vendor": "CPU", "tech.cpu_gen": "GEN",
+	"tech.ram_gb": "RAM", "tech.ram_type": "RAM TYPE",
+	"tech.ssd_gb": "SSD", "tech.storage_type": "STORAGE",
+	"tech.display_inch": "DISPLAY", "tech.resolution": "RES",
 }
 
 func hasVehicleFields(items []domain.SearchItem) bool {
 	for _, it := range items {
 		if it.Year != nil || it.KM != nil || it.Fuel != nil || it.EngineCC != nil || it.PowerKW != nil || it.RegisteredUntil != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTechFields(items []domain.SearchItem) bool {
+	for _, it := range items {
+		if it.Tech != nil {
+			return true
+		}
+		if it.Category != nil && domain.IsTechCategory(it.Category.ID) {
 			return true
 		}
 	}
@@ -96,6 +118,11 @@ func printAds(w io.Writer, items []domain.SearchItem, stats domain.PageStats, cm
 			fields = append([]string{}, defaultSearchFields...)
 			if opts.IncludeSold {
 				fields = append(fields[:12], append([]string{"status"}, fields[12:]...)...)
+			}
+		} else if hasTechFields(items) {
+			fields = append([]string{}, defaultTechFields...)
+			if opts.IncludeSold {
+				fields = append(fields[:9], append([]string{"status"}, fields[9:]...)...)
 			}
 		} else {
 			fields = append([]string{}, defaultGeneralFields...)

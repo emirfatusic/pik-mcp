@@ -40,6 +40,12 @@ type searchArgs struct {
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
 	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
+	MinRAMGB          int      `json:"min_ram_gb,omitempty" jsonschema:"minimum RAM in GB (derived from title/detail for tech listings)"`
+	MaxRAMGB          int      `json:"max_ram_gb,omitempty" jsonschema:"maximum RAM in GB (derived from title/detail for tech listings)"`
+	MinSSDGB          int      `json:"min_ssd_gb,omitempty" jsonschema:"minimum SSD capacity in GB (derived from title/detail for tech listings)"`
+	CPU               string   `json:"cpu,omitempty" jsonschema:"CPU filter: vendor, tier, or model, e.g. 'i5', 'i7', 'ryzen5', 'ryzen7', 'm1' (comma-separated for OR)"`
+	MinCPUGen         int      `json:"min_cpu_gen,omitempty" jsonschema:"minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)"`
+	RAMType           string   `json:"ram_type,omitempty" jsonschema:"RAM type filter, e.g. 'ddr4', 'ddr5', 'lpddr5' (comma-separated for OR)"`
 	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
 	AllPages          bool     `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
@@ -69,6 +75,12 @@ type dealsArgs struct {
 	MaxYear           int      `json:"max_year,omitempty" jsonschema:"maximum year"`
 	MinKM             int      `json:"min_km,omitempty" jsonschema:"minimum mileage"`
 	MaxKM             int      `json:"max_km,omitempty" jsonschema:"maximum mileage"`
+	MinRAMGB          int      `json:"min_ram_gb,omitempty" jsonschema:"minimum RAM in GB (derived from title/detail for tech listings)"`
+	MaxRAMGB          int      `json:"max_ram_gb,omitempty" jsonschema:"maximum RAM in GB (derived from title/detail for tech listings)"`
+	MinSSDGB          int      `json:"min_ssd_gb,omitempty" jsonschema:"minimum SSD capacity in GB (derived from title/detail for tech listings)"`
+	CPU               string   `json:"cpu,omitempty" jsonschema:"CPU filter: vendor, tier, or model, e.g. 'i5', 'i7', 'ryzen5', 'ryzen7', 'm1' (comma-separated for OR)"`
+	MinCPUGen         int      `json:"min_cpu_gen,omitempty" jsonschema:"minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)"`
+	RAMType           string   `json:"ram_type,omitempty" jsonschema:"RAM type filter, e.g. 'ddr4', 'ddr5', 'lpddr5' (comma-separated for OR)"`
 	IncludeSold       bool     `json:"include_sold,omitempty" jsonschema:"include sold/reserved listings"`
 	HasPrice          *bool    `json:"has_price,omitempty" jsonschema:"require explicit positive price (default true)"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
@@ -378,7 +390,33 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		StrictCity:     in.StrictCity,
 		ExcludeNoise:   in.ExcludeNoise,
 		ExcludeForeign: in.ExcludeForeign,
+		CPU:            in.CPU,
+		RAMType:        in.RAMType,
 	}
+	if in.MinRAMGB > 0 {
+		v := in.MinRAMGB
+		filters.MinRAMGB = &v
+	}
+	if in.MaxRAMGB > 0 {
+		v := in.MaxRAMGB
+		filters.MaxRAMGB = &v
+	}
+	if in.MinSSDGB > 0 {
+		v := in.MinSSDGB
+		filters.MinSSDGB = &v
+	}
+	if in.MinCPUGen > 0 {
+		v := in.MinCPUGen
+		filters.MinCPUGen = &v
+	}
+	reports = append(reports, (service.DerivedFilterInput{
+		MinRAMGB:  filters.MinRAMGB,
+		MaxRAMGB:  filters.MaxRAMGB,
+		MinSSDGB:  filters.MinSSDGB,
+		CPU:       filters.CPU,
+		MinCPUGen: filters.MinCPUGen,
+		RAMType:   filters.RAMType,
+	}).TechFilterReports()...)
 	if in.StrictCity && q.CityID != nil {
 		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, []int{*q.CityID}, nil)
 	}
@@ -504,6 +542,24 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		limit = 10
 	}
 
+	var minRAMGB, maxRAMGB, minSSDGB, minCPUGen *int
+	if in.MinRAMGB > 0 {
+		v := in.MinRAMGB
+		minRAMGB = &v
+	}
+	if in.MaxRAMGB > 0 {
+		v := in.MaxRAMGB
+		maxRAMGB = &v
+	}
+	if in.MinSSDGB > 0 {
+		v := in.MinSSDGB
+		minSSDGB = &v
+	}
+	if in.MinCPUGen > 0 {
+		v := in.MinCPUGen
+		minCPUGen = &v
+	}
+
 	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
 		Keyword:           in.Keyword,
 		CategoryIDs:       catIDs,
@@ -522,6 +578,12 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		MaxYear:           maxYear,
 		MinKM:             minKM,
 		MaxKM:             maxKM,
+		MinRAMGB:          minRAMGB,
+		MaxRAMGB:          maxRAMGB,
+		MinSSDGB:          minSSDGB,
+		CPU:               in.CPU,
+		MinCPUGen:         minCPUGen,
+		RAMType:           in.RAMType,
 		MinDiscount:       minDiscount,
 		MaxCandidates:     in.MaxCandidates,
 		MaxPages:          in.MaxPages,

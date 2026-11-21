@@ -62,6 +62,13 @@ type SearchCmd struct {
 	Fuel         string `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, mild hibrid, plug in hibrid, elektro (comma-separated for OR)."`
 	Transmission string `name:"transmission" help:"manual or automatic."`
 
+	MinRAMGB  *int   `name:"min-ram" help:"Minimum RAM in GB (derived from title/detail for tech listings)."`
+	MaxRAMGB  *int   `name:"max-ram" help:"Maximum RAM in GB (derived from title/detail for tech listings)."`
+	MinSSDGB  *int   `name:"min-ssd" help:"Minimum SSD capacity in GB (derived from title/detail for tech listings)."`
+	CPU       string `name:"cpu" help:"CPU vendor/tier/model filter, e.g. i5, i7, ryzen5, ryzen7, m1 (comma-separated for OR)."`
+	MinCPUGen *int   `name:"min-cpu-gen" help:"Minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)."`
+	RAMType   string `name:"ram-type" help:"RAM type filter, e.g. ddr4, ddr5, lpddr5 (comma-separated for OR)."`
+
 	SellerType     string   `name:"seller-type" help:"Shop or private seller."`
 	MinPhotos      int      `name:"min-photos" help:"Minimum number of photos."`
 	HasDescription bool     `name:"has-description" help:"Only listings with a description (implies --details)."`
@@ -575,6 +582,11 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	plan.filters.MinYear, plan.filters.MaxYear = c.MinYear, c.MaxYear
 	plan.filters.MinKM, plan.filters.MaxKM = c.MinKM, c.MaxKM
 	plan.filters.MinPower, plan.filters.MaxPower = minPower, maxPower
+	plan.filters.MinRAMGB, plan.filters.MaxRAMGB = c.MinRAMGB, c.MaxRAMGB
+	plan.filters.MinSSDGB = c.MinSSDGB
+	plan.filters.CPU = c.CPU
+	plan.filters.MinCPUGen = c.MinCPUGen
+	plan.filters.RAMType = c.RAMType
 	plan.filters.SellerType = c.SellerType
 	plan.filters.MinPhotos = c.MinPhotos
 	plan.filters.HasDescription = c.HasDescription
@@ -662,6 +674,12 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		MaxKM:        c.MaxKM,
 		MinPower:     minPower,
 		MaxPower:     maxPower,
+		MinRAMGB:     c.MinRAMGB,
+		MaxRAMGB:     c.MaxRAMGB,
+		MinSSDGB:     c.MinSSDGB,
+		CPU:          c.CPU,
+		MinCPUGen:    c.MinCPUGen,
+		RAMType:      c.RAMType,
 	}, func(warn string) {
 		fmt.Fprintln(os.Stderr, warn)
 	})
@@ -1238,6 +1256,24 @@ func (c *SearchCmd) commandLine() string {
 	}
 	if c.Fuel != "" {
 		fmt.Fprintf(&b, " --fuel %s", c.Fuel)
+	}
+	if c.MinRAMGB != nil {
+		fmt.Fprintf(&b, " --min-ram %d", *c.MinRAMGB)
+	}
+	if c.MaxRAMGB != nil {
+		fmt.Fprintf(&b, " --max-ram %d", *c.MaxRAMGB)
+	}
+	if c.MinSSDGB != nil {
+		fmt.Fprintf(&b, " --min-ssd %d", *c.MinSSDGB)
+	}
+	if c.CPU != "" {
+		fmt.Fprintf(&b, " --cpu %s", c.CPU)
+	}
+	if c.MinCPUGen != nil {
+		fmt.Fprintf(&b, " --min-cpu-gen %d", *c.MinCPUGen)
+	}
+	if c.RAMType != "" {
+		fmt.Fprintf(&b, " --ram-type %s", c.RAMType)
 	}
 	if c.Transmission != "" {
 		fmt.Fprintf(&b, " --transmission %s", c.Transmission)

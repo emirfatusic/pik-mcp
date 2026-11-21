@@ -49,6 +49,12 @@ type DealsCmd struct {
 	MaxHP             *int     `name:"max-hp" help:"Maximum power in HP/KS."`
 	Fuel              string   `name:"fuel" help:"Fuel: benzin, dizel, plin, hibrid, mild hibrid, plug in hibrid, elektro (comma-separated for OR)."`
 	Transmission      string   `name:"transmission" help:"manual or automatic."`
+	MinRAMGB          *int     `name:"min-ram" help:"Minimum RAM in GB (derived from title/detail for tech listings)."`
+	MaxRAMGB          *int     `name:"max-ram" help:"Maximum RAM in GB (derived from title/detail for tech listings)."`
+	MinSSDGB          *int     `name:"min-ssd" help:"Minimum SSD capacity in GB (derived from title/detail for tech listings)."`
+	CPU               string   `name:"cpu" help:"CPU vendor/tier/model filter, e.g. i5, i7, ryzen5, ryzen7, m1 (comma-separated for OR)."`
+	MinCPUGen         *int     `name:"min-cpu-gen" help:"Minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)."`
+	RAMType           string   `name:"ram-type" help:"RAM type filter, e.g. ddr4, ddr5, lpddr5 (comma-separated for OR)."`
 	MinPhotos         int      `name:"min-photos" help:"Minimum number of photos."`
 	HasDescription    bool     `name:"has-description" help:"Only listings with a description."`
 	DescContains      []string `name:"desc-contains" help:"Description must match text, word:<term>, or /regex/ (repeatable)."`
@@ -178,6 +184,12 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		MaxKM:             c.MaxKM,
 		MinPower:          minPower,
 		MaxPower:          maxPower,
+		MinRAMGB:          c.MinRAMGB,
+		MaxRAMGB:          c.MaxRAMGB,
+		MinSSDGB:          c.MinSSDGB,
+		CPU:               c.CPU,
+		MinCPUGen:         c.MinCPUGen,
+		RAMType:           c.RAMType,
 		MinPhotos:         c.MinPhotos,
 		HasDescription:    c.HasDescription,
 		DescContains:      c.DescContains,

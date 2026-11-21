@@ -472,6 +472,39 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 			return ""
 		}
 		return trimFloat(*item.SimilarityScore)
+	case "tech.cpu":
+		if item.Tech == nil {
+			return "?"
+		}
+		if item.Tech.CPUModel != "" {
+			return item.Tech.CPUModel
+		}
+		if item.Tech.CPUTier != "" {
+			return item.Tech.CPUTier
+		}
+		if item.Tech.CPUVendor != "" {
+			return item.Tech.CPUVendor
+		}
+		return "?"
+	case "tech.ram_gb":
+		if item.Tech == nil || item.Tech.RAMGB == nil {
+			return "?"
+		}
+		return fmt.Sprintf("%dGB", *item.Tech.RAMGB)
+	case "tech.ssd_gb":
+		if item.Tech == nil || item.Tech.SSDGB == nil {
+			return "?"
+		}
+		gb := *item.Tech.SSDGB
+		if gb >= 1000 && gb%1000 == 0 {
+			return fmt.Sprintf("%dTB", gb/1000)
+		}
+		return fmt.Sprintf("%dGB", gb)
+	case "tech.display_inch":
+		if item.Tech == nil || item.Tech.DisplayInch == nil {
+			return "?"
+		}
+		return trimFloat(*item.Tech.DisplayInch) + `"`
 	case "discount":
 		if !item.Price.HasDiscount || item.Price.Regular == nil {
 			return ""
@@ -612,6 +645,21 @@ func csvField(item domain.SearchItem, field string, opts renderOptions) string {
 			return ""
 		}
 		return strconv.FormatBool(*item.Registered)
+	case "tech.ram_gb":
+		if item.Tech == nil || item.Tech.RAMGB == nil {
+			return ""
+		}
+		return strconv.Itoa(*item.Tech.RAMGB)
+	case "tech.ssd_gb":
+		if item.Tech == nil || item.Tech.SSDGB == nil {
+			return ""
+		}
+		return strconv.Itoa(*item.Tech.SSDGB)
+	case "tech.display_inch":
+		if item.Tech == nil || item.Tech.DisplayInch == nil {
+			return ""
+		}
+		return trimFloat(*item.Tech.DisplayInch)
 	}
 	v := tableField(item, field, opts)
 	if v == "?" {

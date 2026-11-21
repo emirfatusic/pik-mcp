@@ -58,11 +58,7 @@ The following OLX.ba website features are **not exposed** in the public API docu
 
 ## 3. Roadmap — Client-Side Improvements
 
-Because official API coverage is complete, future work focuses on **buyer analytics, power-seller automation, TUI ergonomics, and distribution**.
-
-### Priority 1 — Buyer Analytics & Comparison
-1. **[Derived Tech & Electronics Parsing](./03-derived-tech-parsing.md)**
-   - Title/detail spec extraction (`CPU`, `RAM`, `SSD`, `Display`, `DDR4/DDR5`) for tech categories like Laptops (`39`), plus `--min-ram`, `--min-ssd`, `--cpu`, `--min-cpu-gen`, and `--ram-type`.
+Because official API coverage is complete, future work focuses on **power-seller automation, TUI ergonomics, and distribution**.
 
 ### Priority 2 — Power-Seller & Bulk Workflows
 4. **[Bulk Listing Operations (`pik listings ...`)](./04-bulk-listing-operations.md)**
