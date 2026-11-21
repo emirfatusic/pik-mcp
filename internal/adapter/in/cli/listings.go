@@ -26,6 +26,7 @@ type ListingsCmd struct {
 	Hide         ListingsHideCmd         `cmd:"" help:"Temporarily hide an active listing."`
 	Unhide       ListingsUnhideCmd       `cmd:"" help:"Restore a hidden listing."`
 	Refresh      ListingsRefreshCmd      `cmd:"" help:"Bump a listing (uses free refresh quota first, then paid)."`
+	AutoRefresh  ListingsAutoRefreshCmd  `cmd:"" name:"auto-refresh" help:"Quota-aware auto-refresh scheduler (strictly within free refresh quota)."`
 	Image        ListingsImageCmd        `cmd:"" help:"Upload, delete, or set main cover image on a listing."`
 	Discount     ListingsDiscountCmd     `cmd:"" help:"Set or finish a listing discount."`
 	Sponsor      ListingsSponsorCmd      `cmd:"" help:"Check sponsorship price or sponsor a listing (spends real OLX credits)."`

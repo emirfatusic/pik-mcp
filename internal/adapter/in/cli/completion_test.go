@@ -146,8 +146,22 @@ func TestDynamicCompletions(t *testing.T) {
 		t.Errorf("discount --percent unexpected:\n%s", pcts)
 	}
 	listingsSubs := runComplete("bash", "listings", "")
-	if !strings.Contains(listingsSubs, "sync") {
-		t.Errorf("listings subcommands missing sync:\n%s", listingsSubs)
+	if !strings.Contains(listingsSubs, "sync") || !strings.Contains(listingsSubs, "auto-refresh") {
+		t.Errorf("listings subcommands missing sync or auto-refresh:\n%s", listingsSubs)
+	}
+	autoRefreshFlags := runComplete("bash", "listings", "auto-refresh", "--")
+	for _, want := range []string{"--once", "--interval", "--min-age", "--max-per-run", "--reserve-free", "--window", "--dry-run", "--webhook"} {
+		if !strings.Contains(autoRefreshFlags, want) {
+			t.Errorf("listings auto-refresh flags missing %q:\n%s", want, autoRefreshFlags)
+		}
+	}
+	windows := runComplete("bash", "listings", "auto-refresh", "--window", "")
+	if !strings.Contains(windows, "08:00-21:00") {
+		t.Errorf("listings auto-refresh --window unexpected:\n%s", windows)
+	}
+	intervals := runComplete("bash", "listings", "auto-refresh", "--interval", "")
+	if !strings.Contains(intervals, "6h") {
+		t.Errorf("listings auto-refresh --interval unexpected:\n%s", intervals)
 	}
 	refreshFlags := runComplete("bash", "listings", "refresh", "--")
 	for _, want := range []string{"--all", "--free-only", "--no-free-only", "--dry-run", "--report", "--min-age"} {

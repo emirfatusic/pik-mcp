@@ -353,6 +353,10 @@ func flagValueCompletions(node *kong.Node, f *kong.Flag, gateway port.OlxGateway
 			raw = valuesToItems("0", "3", "6", "8", "24")
 		case "min-age":
 			raw = valuesToItems("6h", "12h", "24h", "48h", "7d")
+		case "window":
+			raw = valuesToItems("08:00-21:00", "09:00-20:00", "07:00-22:00")
+		case "interval":
+			raw = valuesToItems("1h", "2h", "4h", "6h", "12h", "24h")
 		case "percent":
 			if strings.Contains(path, "discount") {
 				raw = valuesToItems("5", "10", "15", "20", "25", "30")

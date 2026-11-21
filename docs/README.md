@@ -60,10 +60,6 @@ The following OLX.ba website features are **not exposed** in the public API docu
 
 Because official API coverage is complete, future work focuses on **power-seller automation, TUI ergonomics, and distribution**.
 
-### Priority 2 — Power-Seller & Bulk Workflows
-6. **[Quota-Aware Auto-Refresh Scheduler](./06-auto-refresh-scheduler.md)**
-   - `pik listings auto-refresh` (`--once` / `--interval`) respecting `RefreshLimits`, `--reserve-free`, `--min-age`, and `--window` with a hard zero-paid-credits guarantee.
-
 ### Priority 3 — UX, Background Services & Distribution
 7. **[Terminal Image Preview in TUI](./07-tui-image-preview.md)**
    - Pure-Go disk-cached thumbnail preview in `detailModel` using TrueColor half-block Unicode (native Bubble Tea/`tmux`/SSH support) plus optional Kitty/Sixel lightbox.

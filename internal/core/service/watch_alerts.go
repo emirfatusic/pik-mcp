@@ -235,6 +235,13 @@ func sendWebhookAlert(ctx context.Context, rawURL, format, watchName string, eve
 		}
 	}
 
+	return postWebhookPayload(ctx, client, targetURL, contentType, headers, body)
+}
+
+func postWebhookPayload(ctx context.Context, client *http.Client, targetURL, contentType string, headers map[string]string, body []byte) error {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(body))
