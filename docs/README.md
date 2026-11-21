@@ -61,7 +61,5 @@ The following OLX.ba website features are **not exposed** in the public API docu
 Because official API coverage is complete, future work focuses on **power-seller automation, TUI ergonomics, and distribution**.
 
 ### Priority 3 — UX, Background Services & Distribution
-8. **[Managed Background Watch Service (`pik watch service`)](./08-watch-background-service.md)**
-   - User-scope `systemd` timer/service (Linux) and `launchd` LaunchAgent (macOS) management (`install`, `status`, `logs`, `remove`).
 9. **[Package Manager Distribution & Self-Update](./09-distribution-and-self-update.md)**
    - Embedded build version (`pik version`), GoReleaser automation for Homebrew/Scoop/AUR + bundled completions, and SHA-256 verified `pik update`.

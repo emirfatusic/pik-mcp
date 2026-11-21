@@ -29,6 +29,7 @@ type WatchCmd struct {
 	Rm      WatchRmCmd      `cmd:"" aliases:"remove" help:"Remove a saved search."`
 	History WatchHistoryCmd `cmd:"" help:"Show recorded price history for a listing ID/URL or market trend for a saved watch."`
 	Prune   WatchPruneCmd   `cmd:"" help:"Prune watch price history records older than a duration."`
+	Service WatchServiceCmd `cmd:"" help:"Manage a background user service (systemd / launchd) for running watches periodically."`
 }
 
 type WatchAddCmd struct {

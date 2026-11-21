@@ -173,5 +173,21 @@ func TestDynamicCompletions(t *testing.T) {
 	if !strings.Contains(minAges, "24h") || !strings.Contains(minAges, "7d") {
 		t.Errorf("listings refresh --min-age unexpected:\n%s", minAges)
 	}
+
+	// 8. Watch service subcommands and flags.
+	watchSubs := runComplete("bash", "watch", "")
+	if !strings.Contains(watchSubs, "service") {
+		t.Errorf("watch subcommands missing service:\n%s", watchSubs)
+	}
+	watchSvcSubs := runComplete("bash", "watch", "service", "")
+	for _, want := range []string{"install", "status", "logs", "remove"} {
+		if !strings.Contains(watchSvcSubs, want) {
+			t.Errorf("watch service subcommands missing %q:\n%s", want, watchSvcSubs)
+		}
+	}
+	watchSvcIntervals := runComplete("bash", "watch", "service", "install", "--interval", "")
+	if !strings.Contains(watchSvcIntervals, "15m") {
+		t.Errorf("watch service install --interval unexpected:\n%s", watchSvcIntervals)
+	}
 	_ = domain.SchemaVersion
 }
