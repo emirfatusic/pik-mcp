@@ -681,3 +681,37 @@ func TestExtractTechSpecsRegressions(t *testing.T) {
 		t.Errorf("expected ram_type=ddr4 for 8GBRAMDDR4, got %+v", gotConcat)
 	}
 }
+
+func TestMatchMinCPUGen(t *testing.T) {
+	cases := []struct {
+		name   string
+		vendor string
+		gen    int
+		minGen int
+		want   bool
+	}{
+		{"intel_8_matches_8", "intel", 8, 8, true},
+		{"intel_7_fails_8", "intel", 7, 8, false},
+		{"ryzen_2000_matches_8", "amd", 2, 8, true},
+		{"ryzen_5000_matches_8", "amd", 5, 8, true},
+		{"ryzen_2000_fails_9", "amd", 2, 9, false},
+		{"ryzen_3000_matches_9", "amd", 3, 9, true},
+		{"ryzen_4000_matches_10", "amd", 4, 10, true},
+		{"ryzen_5000_matches_5000", "amd", 5, 5000, true},
+		{"ryzen_4000_fails_5000", "amd", 4, 5000, false},
+		{"ryzen_5000_matches_5", "amd", 5, 5, true},
+		{"apple_m1_matches_8", "apple", 1, 8, true},
+		{"apple_m1_matches_11", "apple", 1, 11, true},
+		{"apple_m1_fails_12", "apple", 1, 12, false},
+		{"apple_m2_matches_2", "apple", 2, 2, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := tc.gen
+			got := MatchMinCPUGen(&TechSpecs{CPUVendor: tc.vendor, CPUGen: &g}, tc.minGen)
+			if got != tc.want {
+				t.Errorf("MatchMinCPUGen(%s gen=%d, minGen=%d) = %v, want %v", tc.vendor, tc.gen, tc.minGen, got, tc.want)
+			}
+		})
+	}
+}

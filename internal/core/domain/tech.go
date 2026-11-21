@@ -791,11 +791,12 @@ func MatchCPUFilter(tech *TechSpecs, filter string) bool {
 }
 
 // MatchMinCPUGen reports whether tech satisfies a minimum CPU generation.
-// For Intel Core, minGen compares directly (e.g. 10 -> 10th gen+).
+// For Intel Core, minGen compares directly (e.g. 8 -> 8th gen+, 10 -> 10th gen+).
 // For AMD Ryzen, minGen >= 1000 compares against series*1000 (e.g. 4000 -> Ryzen 4000+),
-// minGen in [10, 99] maps Intel-equivalent generations (10 -> Ryzen 4000+, 11 -> Ryzen 5000+),
-// and minGen < 10 compares directly against the Ryzen series digit (e.g. 5 -> Ryzen 5000+).
-// For Apple Silicon, minGen in [10, 99] maps M1->11, M2->12, M3->13, M4->14; minGen < 10 compares directly.
+// minGen in [7, 99] maps Intel-equivalent generations (8 -> Ryzen 2000+, 9 -> Ryzen 3000+,
+// 10 -> Ryzen 4000+, 11 -> Ryzen 5000+), and minGen < 7 compares directly against the Ryzen
+// series digit (e.g. 5 -> Ryzen 5000+).
+// For Apple Silicon, minGen in [7, 99] maps M1->11, M2->12, M3->13, M4->14; minGen < 7 compares directly.
 func MatchMinCPUGen(tech *TechSpecs, minGen int) bool {
 	if tech == nil || tech.CPUGen == nil {
 		return false
@@ -806,12 +807,12 @@ func MatchMinCPUGen(tech *TechSpecs, minGen int) bool {
 		if minGen >= 1000 {
 			return gen*1000 >= minGen
 		}
-		if minGen >= 10 {
+		if minGen >= 7 {
 			return gen+6 >= minGen
 		}
 		return gen >= minGen
 	case "apple":
-		if minGen >= 10 {
+		if minGen >= 7 {
 			return gen+10 >= minGen
 		}
 		return gen >= minGen
