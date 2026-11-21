@@ -28,6 +28,7 @@ type CLI struct {
 
 	Search     SearchCmd     `cmd:"" help:"Search listings."`
 	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings (use --envelope for uniform JSON)."`
+	Compare    CompareCmd    `cmd:"" help:"Compare 2 to 10 listings side by side."`
 	Similar    SimilarCmd    `cmd:"" help:"Find and rank listings similar to a listing ID or URL."`
 	Deals      DealsCmd      `cmd:"" help:"Find listings priced below the OLX market median."`
 	Attributes AttributesCmd `cmd:"" help:"List validated filter attributes of a category."`
@@ -54,7 +55,7 @@ type CLI struct {
 // commands is the set of known subcommand names, used to detect when the
 // first argument is a search keyword instead.
 var commands = map[string]bool{
-	"search": true, "show": true, "listing": true, "get": true, "similar": true, "deals": true, "attributes": true, "watch": true, "help": true,
+	"search": true, "show": true, "listing": true, "get": true, "compare": true, "similar": true, "deals": true, "attributes": true, "watch": true, "help": true,
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,

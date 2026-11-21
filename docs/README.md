@@ -26,9 +26,9 @@ internal/
 ```
 
 ### Key Surfaces
-- **CLI (`pik <command>`):** Unauthenticated search, discovery, analytics (`search`, `show`, `deals`, `similar`, `seller`, `categories`, `attributes`, `brands`, `models`, `locations`, `cities`, `watch`), plus authenticated seller management (`login`, `logout`, `auth`, `me`, `my-listings`, `limits`, `listings ...`), multi-account profiles (`--profile`), and shell completions (`bash`, `zsh`, `fish`).
+- **CLI (`pik <command>`):** Unauthenticated search, discovery, analytics (`search`, `show`, `compare`, `deals`, `similar`, `seller`, `categories`, `attributes`, `brands`, `models`, `locations`, `cities`, `watch`), plus authenticated seller management (`login`, `logout`, `auth`, `me`, `my-listings`, `limits`, `listings ...`), multi-account profiles (`--profile`), and shell completions (`bash`, `zsh`, `fish`).
 - **TUI (`pik` / `pik tui`):** Three tabs — **Search** (live filter form, category attribute editor, hydrated detail view with inline market price hint, saved watches overlay), **Account** (auth, credit/quota overview, 5-state seller inventory with quick price/discount/image/lifecycle actions), and **MCP** (configure and run the HTTP/OAuth/tunnel MCP server with live logs).
-- **MCP Server (`pik mcp`):** 26 read/discovery/watch/account tools enabled by default + 14 seller write tools gated behind `--enable-writes` / `OLX_MCP_ENABLE_WRITES=1`, OAuth `read` vs `read write` scopes, and `~/.config/olx-ba/audit.jsonl` logging.
+- **MCP Server (`pik mcp`):** 27 read/discovery/watch/account tools enabled by default + 14 seller write tools gated behind `--enable-writes` / `OLX_MCP_ENABLE_WRITES=1`, OAuth `read` vs `read write` scopes, and `~/.config/olx-ba/audit.jsonl` logging.
 
 ---
 
@@ -61,11 +61,9 @@ The following OLX.ba website features are **not exposed** in the public API docu
 Because official API coverage is complete, future work focuses on **buyer analytics, power-seller automation, TUI ergonomics, and distribution**.
 
 ### Priority 1 — Buyer Analytics & Comparison
-1. **[Side-by-Side Listing Comparison (`pik compare` & MCP `compare_listings`)](./01-listing-comparison.md)**
-   - Transposed comparison matrix for 2–10 listings (price, KM/m², city/distance, seller trust signals, aligned category attributes, `--only-diff`, best-value highlights).
-2. **[Persistent Price History in `pik watch`](./02-watch-price-history.md)**
+1. **[Persistent Price History in `pik watch`](./02-watch-price-history.md)**
    - Append-only JSONL history (`listings.jsonl` & `markets.jsonl`) alongside `watches.json`, `pik watch history` / `prune`, MCP `watch_history`, and inline TUI price-drop badge.
-3. **[Derived Tech & Electronics Parsing](./03-derived-tech-parsing.md)**
+2. **[Derived Tech & Electronics Parsing](./03-derived-tech-parsing.md)**
    - Title/detail spec extraction (`CPU`, `RAM`, `SSD`, `Display`, `DDR4/DDR5`) for tech categories like Laptops (`39`), plus `--min-ram`, `--min-ssd`, `--cpu`, `--min-cpu-gen`, and `--ram-type`.
 
 ### Priority 2 — Power-Seller & Bulk Workflows
