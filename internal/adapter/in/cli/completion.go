@@ -172,9 +172,9 @@ func completeTokens(app *kong.Application, gateway port.OlxGateway, prior []stri
 		}
 	}
 
-	// Dynamic watch name completions for `pik watch run <name>` and `pik watch rm <name>`.
+	// Dynamic watch name completions for `pik watch run <name>`, `pik watch rm <name>`, and `pik watch history <name>`.
 	cmdPath := commandPath(node)
-	if (cmdPath == "watch run" || cmdPath == "watch rm") && positionalIdx == 0 {
+	if (cmdPath == "watch run" || cmdPath == "watch rm" || cmdPath == "watch history") && positionalIdx == 0 {
 		items = append(items, watchNameCompletions(cur)...)
 	}
 

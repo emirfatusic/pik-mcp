@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -68,6 +69,12 @@ type watchRemoveArgs struct {
 type watchRemoveOutput struct {
 	SchemaVersion int    `json:"schema_version"`
 	Removed       string `json:"removed"`
+}
+
+type watchHistoryArgs struct {
+	Watch     string `json:"watch,omitempty" jsonschema:"saved watch name to query market median and volume trend"`
+	ListingID int    `json:"listing_id,omitempty" jsonschema:"listing ID to query recorded price trajectory"`
+	Since     string `json:"since,omitempty" jsonschema:"optional duration filter, e.g. '7d', '30d', or '24h'"`
 }
 
 func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
@@ -301,5 +308,54 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			SchemaVersion: domain.SchemaVersion,
 			Removed:       name,
 		}, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "watch_history",
+		Title:       "Query watch price history",
+		Description: "Inspect locally recorded price history from past watch runs. Pass listing_id for a single listing's price trajectory (first_seen, price_changed, removed, reappeared) or watch for a saved watch's market median/min/max trend and sparkline. Optional since duration (e.g. '30d', '7d').",
+		Annotations: &mcpsdk.ToolAnnotations{
+			Title:           "Query watch price history",
+			ReadOnlyHint:    true,
+			DestructiveHint: boolPtr(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   boolPtr(false),
+		},
+	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in watchHistoryArgs) (*mcpsdk.CallToolResult, any, error) {
+		watchName := strings.TrimSpace(in.Watch)
+		if watchName == "" && in.ListingID <= 0 {
+			return nil, nil, fmt.Errorf("either watch or listing_id is required")
+		}
+		if watchName != "" && in.ListingID > 0 {
+			return nil, nil, fmt.Errorf("specify either watch or listing_id, not both")
+		}
+
+		var since *time.Time
+		if s := strings.TrimSpace(in.Since); s != "" {
+			dur, err := domain.ParseAgeDuration(s)
+			if err != nil || dur <= 0 {
+				return nil, nil, fmt.Errorf("invalid since duration %q (expected e.g. '7d', '30d', '24h')", in.Since)
+			}
+			t := time.Now().UTC().Add(-dur)
+			since = &t
+		}
+
+		histStore, err := service.DefaultWatchHistoryStore()
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+
+		if in.ListingID > 0 {
+			res, err := histStore.QueryListing(in.ListingID, since)
+			if err != nil {
+				return nil, nil, formatToolError(err)
+			}
+			return nil, res, nil
+		}
+		res, err := histStore.QueryMarket(watchName, since)
+		if err != nil {
+			return nil, nil, formatToolError(err)
+		}
+		return nil, res, nil
 	})
 }

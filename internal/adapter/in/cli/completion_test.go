@@ -114,7 +114,7 @@ func TestDynamicCompletions(t *testing.T) {
 		}
 	}
 
-	// 5. Dynamic watch names under `watch run` and `watch rm`.
+	// 5. Dynamic watch names under `watch run`, `watch rm`, and `watch history`.
 	watches := runComplete("zsh", "watch", "run", "tuz")
 	if !strings.Contains(watches, "tuzla-cars\t") || strings.Contains(watches, "sarajevo-flats") {
 		t.Errorf("watch run tuz unexpected:\n%s", watches)
@@ -122,6 +122,10 @@ func TestDynamicCompletions(t *testing.T) {
 	watchesRm := runComplete("fish", "watch", "remove", "")
 	if !strings.Contains(watchesRm, "tuzla-cars") || !strings.Contains(watchesRm, "sarajevo-flats") {
 		t.Errorf("watch remove unexpected:\n%s", watchesRm)
+	}
+	watchesHistory := runComplete("bash", "watch", "history", "sar")
+	if !strings.Contains(watchesHistory, "sarajevo-flats") || strings.Contains(watchesHistory, "tuzla-cars") {
+		t.Errorf("watch history sar unexpected:\n%s", watchesHistory)
 	}
 
 	// 6. Dynamic --profile completions.

@@ -41,8 +41,9 @@ func DefaultWatchPath() (string, error) {
 
 // WatchStore persists named watches and their last-seen listing snapshots.
 type WatchStore struct {
-	mu   sync.Mutex
-	path string
+	mu      sync.Mutex
+	path    string
+	history *WatchHistoryStore
 }
 
 // NewWatchStore creates a WatchStore backed by path.
@@ -62,6 +63,16 @@ func DefaultWatchStore() (*WatchStore, error) {
 // Path returns the backing file path.
 func (s *WatchStore) Path() string {
 	return s.path
+}
+
+// HistoryStore returns the sibling WatchHistoryStore alongside watches.json.
+func (s *WatchStore) HistoryStore() *WatchHistoryStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.history == nil {
+		s.history = NewWatchHistoryStore(WatchHistoryDirForWatchPath(s.path))
+	}
+	return s.history
 }
 
 // Load reads watches.json, returning an empty WatchFile when the file does not exist.
@@ -313,6 +324,8 @@ type WatchRunOptions struct {
 	MinDiscount  *float64
 	SearchRunner WatchSearchFunc
 	Now          func() time.Time
+	HistoryStore *WatchHistoryStore
+	Verbose      bool
 }
 
 // RunWatch executes one named watch, computes diffs against its last snapshot,
@@ -428,15 +441,30 @@ func runWatchEntry(ctx context.Context, gateway port.OlxGateway, store *WatchSto
 	// resurrect a removed watch or overwrite a replaced watch's snapshot with
 	// results computed for the old search.
 	var saveErr error
+	persistedOK := false
 	if persisted, ok := file.Watches[entry.Name]; ok && sameWatchSearch(persisted, entry) {
 		persisted.Listings = nextSnap
 		persisted.LastRun = now.Format(time.RFC3339)
 		persisted.UnseenEvents = mergeUnseenEvents(persisted.UnseenEvents, events)
 		saveErr = store.saveUnlocked(file)
+		persistedOK = saveErr == nil
 	}
 	store.mu.Unlock()
 	if saveErr != nil {
 		return domain.WatchRunResult{}, saveErr
+	}
+
+	if persistedOK {
+		hist := opts.HistoryStore
+		if hist == nil {
+			hist = store.HistoryStore()
+		}
+		if opts.Verbose && hist.Warn == nil {
+			hist.Warn = os.Stderr
+		}
+		if err := hist.RecordWatchRun(entry.Name, events, ads, now); err != nil && hist.Warn != nil {
+			fmt.Fprintf(hist.Warn, "watch-history warning (%s): %v\n", entry.Name, err)
+		}
 	}
 
 	return domain.WatchRunResult{

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -176,5 +178,146 @@ func TestWatchRunIntervalAndValidation(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "NEW") || !strings.Contains(out.String(), "no changes") {
 		t.Errorf("expected at least 2 interval passes (NEW then no changes), got:\n%s", out.String())
+	}
+}
+
+func TestWatchHistoryAndPruneCLI(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	hs, err := service.DefaultWatchHistoryStore()
+	if err != nil {
+		t.Fatalf("DefaultWatchHistoryStore: %v", err)
+	}
+
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	if err := hs.AppendListing(
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 79571154,
+			Event:     domain.HistoryEventFirstSeen,
+			Price:     600,
+			Title:     "Lenovo ThinkPad L14 Gen 3",
+		},
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 79571154,
+			Event:     domain.HistoryEventPriceChanged,
+			Price:     550,
+			PrevPrice: 600,
+			Title:     "Lenovo ThinkPad L14 Gen 3",
+		},
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 79571154,
+			Event:     domain.HistoryEventPriceChanged,
+			Price:     500,
+			PrevPrice: 550,
+			Title:     "Lenovo ThinkPad L14 Gen 3",
+		},
+		domain.ListingHistoryPoint{
+			Timestamp: now.Add(-250 * 24 * time.Hour).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 11111,
+			Event:     domain.HistoryEventFirstSeen,
+			Price:     400,
+			Title:     "Old Listing",
+		},
+	); err != nil {
+		t.Fatalf("AppendListing: %v", err)
+	}
+	if _, err := hs.AppendMarket(domain.MarketHistoryPoint{
+		Timestamp: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		Watch:     "tuzla-cars", Count: 20, Min: 8000, P25: 10000, Median: 12000, Mean: 12500, P75: 15000, Max: 20000,
+	}); err != nil {
+		t.Fatalf("AppendMarket 1: %v", err)
+	}
+	if _, err := hs.AppendMarket(domain.MarketHistoryPoint{
+		Timestamp: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		Watch:     "tuzla-cars", Count: 22, Min: 7500, P25: 9500, Median: 11500, Mean: 12000, P75: 14500, Max: 19500,
+	}); err != nil {
+		t.Fatalf("AppendMarket 2: %v", err)
+	}
+
+	// 1. Listing human output by numeric ID.
+	var humanListing bytes.Buffer
+	if err := (&WatchHistoryCmd{Target: "79571154", nowFn: func() time.Time { return now }}).Run(context.Background(), &fakeGateway{}, &humanListing); err != nil {
+		t.Fatalf("history listing human: %v", err)
+	}
+	gotHuman := humanListing.String()
+	for _, want := range []string{"Listing #79571154", "Lenovo ThinkPad L14 Gen 3", "first_seen", "price_changed", "-16.7%"} {
+		if !strings.Contains(gotHuman, want) {
+			t.Errorf("listing human output missing %q:\n%s", want, gotHuman)
+		}
+	}
+
+	// 2. Listing JSON output by OLX.ba URL.
+	var jsonListing bytes.Buffer
+	if err := (&WatchHistoryCmd{
+		Target:      "https://olx.ba/artikal/79571154",
+		OutputFlags: OutputFlags{JSON: true},
+		nowFn:       func() time.Time { return now },
+	}).Run(context.Background(), &fakeGateway{}, &jsonListing); err != nil {
+		t.Fatalf("history listing json: %v", err)
+	}
+	var parsedListing domain.ListingPriceHistory
+	if err := json.Unmarshal(jsonListing.Bytes(), &parsedListing); err != nil {
+		t.Fatalf("unmarshal listing json: %v\n%s", err, jsonListing.String())
+	}
+	if parsedListing.ListingID != 79571154 || parsedListing.TotalDeltaKM != -100 || len(parsedListing.Points) != 3 {
+		t.Errorf("parsed listing = %+v", parsedListing)
+	}
+
+	// 3. Watch market human output with --since 30d.
+	var humanWatch bytes.Buffer
+	if err := (&WatchHistoryCmd{
+		Target: "tuzla-cars",
+		Since:  "30d",
+		nowFn:  func() time.Time { return now },
+	}).Run(context.Background(), &fakeGateway{}, &humanWatch); err != nil {
+		t.Fatalf("history watch human: %v", err)
+	}
+	gotWatch := humanWatch.String()
+	for _, want := range []string{"Watch: tuzla-cars", "Runs: 2", "Sparkline:", "30d Delta:"} {
+		if !strings.Contains(gotWatch, want) {
+			t.Errorf("watch human output missing %q:\n%s", want, gotWatch)
+		}
+	}
+
+	// 4. Watch market CSV export via --out trend.csv.
+	csvPath := filepath.Join(t.TempDir(), "trend.csv")
+	if err := (&WatchHistoryCmd{
+		Target:      "tuzla-cars",
+		OutputFlags: OutputFlags{Out: csvPath},
+		nowFn:       func() time.Time { return now },
+	}).Run(context.Background(), &fakeGateway{}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("history watch csv: %v", err)
+	}
+	rawCSV, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatalf("read csv: %v", err)
+	}
+	if !strings.Contains(string(rawCSV), "ts,watch,count,min,p25,median,mean,p75,max") || !strings.Contains(string(rawCSV), "tuzla-cars,22,7500") {
+		t.Errorf("unexpected csv:\n%s", string(rawCSV))
+	}
+
+	// 5. Prune --older-than 180d --json.
+	var pruneOut bytes.Buffer
+	if err := (&WatchPruneCmd{
+		OlderThan:   "180d",
+		OutputFlags: OutputFlags{JSON: true},
+		nowFn:       func() time.Time { return now },
+	}).Run(context.Background(), &fakeGateway{}, &pruneOut); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	var pruneRes domain.WatchHistoryPruneResult
+	if err := json.Unmarshal(pruneOut.Bytes(), &pruneRes); err != nil {
+		t.Fatalf("unmarshal prune: %v\n%s", err, pruneOut.String())
+	}
+	if pruneRes.ListingsRemoved != 1 || pruneRes.ListingsKept != 3 || pruneRes.MarketsRemoved != 0 || pruneRes.MarketsKept != 2 {
+		t.Errorf("prune result = %+v", pruneRes)
 	}
 }

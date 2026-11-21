@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // detailModel is the single-ad detail view. It starts with the search card,
@@ -25,13 +27,27 @@ type detailModel struct {
 	priceLoading bool
 	priceErr     string
 
+	priceHistory *domain.ListingPriceHistory
+
 	width  int
 	height int
 	offset int
 }
 
 func newDetail(ad domain.Ad, width, height int) detailModel {
-	return detailModel{ad: ad, width: max(width, 1), height: max(height, 1)}
+	m := detailModel{ad: ad, width: max(width, 1), height: max(height, 1)}
+	if ad.ID > 0 {
+		if hs, err := service.DefaultWatchHistoryStore(); err == nil {
+			if h, err := hs.QueryListing(ad.ID, nil); err == nil && len(h.Points) >= 2 {
+				m.priceHistory = &h
+			}
+		}
+	}
+	return m
+}
+
+func (m *detailModel) setPriceHistory(h domain.ListingPriceHistory) {
+	m.priceHistory = &h
 }
 
 func (m *detailModel) setDetail(d domain.ListingDetail) {
@@ -141,6 +157,11 @@ func (m detailModel) contentLines() []string {
 		addStyled(styleDim, "was "+domain.FormatMoney(*item.Price.Regular, domain.CurrencyKM))
 		if item.Price.DiscountEndsAt != nil {
 			addStyled(styleDim, "discount ends "+shortDateTime(*item.Price.DiscountEndsAt))
+		}
+	}
+	if m.priceHistory != nil {
+		if badge := formatPriceHistoryBadge(*m.priceHistory); badge != "" {
+			addStyled(styleAccent, badge)
 		}
 	}
 	if m.priceLoading {
@@ -539,4 +560,48 @@ func attrLabel(code string) string {
 		return "airbag"
 	}
 	return code
+}
+
+func formatPriceHistoryBadge(h domain.ListingPriceHistory) string {
+	var prices []float64
+	for _, p := range h.Points {
+		if p.Event == domain.HistoryEventRemoved || p.Price <= 0 {
+			continue
+		}
+		if len(prices) > 0 && prices[len(prices)-1] == p.Price {
+			continue
+		}
+		prices = append(prices, p.Price)
+	}
+	if len(prices) < 2 {
+		return ""
+	}
+
+	var parts []string
+	if len(prices) <= 5 {
+		for _, v := range prices {
+			parts = append(parts, trimNumber(v))
+		}
+	} else {
+		parts = append(parts, trimNumber(prices[0]), "…", trimNumber(prices[len(prices)-2]), trimNumber(prices[len(prices)-1]))
+	}
+
+	first, last := prices[0], prices[len(prices)-1]
+	pct := ((last - first) / first) * 100
+	pctStr := fmt.Sprintf("%+.1f%%", pct)
+
+	spanStr := ""
+	tFirst, errFirst := time.Parse(time.RFC3339, h.FirstSeen)
+	tLast, errLast := time.Parse(time.RFC3339, h.LastSeen)
+	if errFirst == nil && errLast == nil && tLast.After(tFirst) {
+		dur := tLast.Sub(tFirst)
+		days := int(math.Round(dur.Hours() / 24))
+		if days >= 1 {
+			spanStr = fmt.Sprintf(" over %dd", days)
+		} else if hours := int(math.Round(dur.Hours())); hours >= 1 {
+			spanStr = fmt.Sprintf(" over %dh", hours)
+		}
+	}
+
+	return fmt.Sprintf("History: %s KM (%s%s)", strings.Join(parts, " → "), pctStr, spanStr)
 }

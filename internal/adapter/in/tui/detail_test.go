@@ -5,10 +5,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // detailGateway serves one canned listing and counts fetches so the detail
@@ -226,5 +228,62 @@ func TestStaleDetailMessageIgnored(t *testing.T) {
 	m, _ = m.Update(detailLoadedMsg{id: 999, detail: testListingDetail()})
 	if m.detail.detail != nil {
 		t.Fatal("a detail message for another id must be ignored")
+	}
+}
+
+func TestDetailPriceHistoryBadge(t *testing.T) {
+	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+
+	hs, err := service.DefaultWatchHistoryStore()
+	if err != nil {
+		t.Fatalf("DefaultWatchHistoryStore: %v", err)
+	}
+	if err := hs.AppendListing(
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 79571154,
+			Event:     domain.HistoryEventFirstSeen,
+			Price:     600,
+			Title:     "ThinkPad L14",
+		},
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 79571154,
+			Event:     domain.HistoryEventPriceChanged,
+			Price:     550,
+			PrevPrice: 600,
+		},
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 79571154,
+			Event:     domain.HistoryEventPriceChanged,
+			Price:     500,
+			PrevPrice: 550,
+		},
+		domain.ListingHistoryPoint{
+			Timestamp: time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC).Format(time.RFC3339),
+			Watch:     "laptops",
+			ListingID: 88888,
+			Event:     domain.HistoryEventFirstSeen,
+			Price:     300,
+		},
+	); err != nil {
+		t.Fatalf("AppendListing: %v", err)
+	}
+
+	d := newDetail(domain.Ad{ID: 79571154, Title: "ThinkPad L14", Price: 500}, 100, 30)
+	view := d.View()
+	want := "History: 600 → 550 → 500 KM (-16.7% over 18d)"
+	if !strings.Contains(view, want) {
+		t.Errorf("detail view missing price history badge %q:\n%s", want, view)
+	}
+
+	// Listing with only 1 price point should not show a History badge.
+	dSingle := newDetail(domain.Ad{ID: 88888, Title: "Single Point", Price: 300}, 100, 30)
+	if strings.Contains(dSingle.View(), "History:") {
+		t.Errorf("single-point listing should not display History badge:\n%s", dSingle.View())
 	}
 }

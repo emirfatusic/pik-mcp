@@ -436,8 +436,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 27 {
-		t.Fatalf("expected 27 default tools (23 read-only + 4 watch tools), got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 28 {
+		t.Fatalf("expected 28 default tools (23 read-only + 5 watch tools), got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -450,15 +450,15 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 			t.Fatalf("tool %s missing Annotations", tool.Name)
 		}
 		switch tool.Name {
-		case "watch_list":
+		case "watch_list", "watch_history":
 			if !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
-				t.Errorf("watch_list expected ReadOnlyHint+IdempotentHint: %+v", tool.Annotations)
+				t.Errorf("%s expected ReadOnlyHint+IdempotentHint: %+v", tool.Name, tool.Annotations)
 			}
 			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
-				t.Errorf("watch_list expected DestructiveHint=false: %+v", tool.Annotations)
+				t.Errorf("%s expected DestructiveHint=false: %+v", tool.Name, tool.Annotations)
 			}
 			if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
-				t.Errorf("watch_list expected OpenWorldHint=false: %+v", tool.Annotations)
+				t.Errorf("%s expected OpenWorldHint=false: %+v", tool.Name, tool.Annotations)
 			}
 		case "watch_add":
 			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
@@ -693,8 +693,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stdio ListTools: %v", err)
 		}
-		if len(toolsRes.Tools) != 27 {
-			t.Fatalf("expected 27 tools over stdio, got %d", len(toolsRes.Tools))
+		if len(toolsRes.Tools) != 28 {
+			t.Fatalf("expected 28 tools over stdio, got %d", len(toolsRes.Tools))
 		}
 
 		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -762,8 +762,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 				if err != nil {
 					t.Fatalf("stdio ListTools (%s): %v", tc.name, err)
 				}
-				if len(toolsRes.Tools) != 41 {
-					t.Fatalf("expected 41 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
+				if len(toolsRes.Tools) != 42 {
+					t.Fatalf("expected 42 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
 				}
 
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
