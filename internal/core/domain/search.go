@@ -154,12 +154,13 @@ type PriceStats struct {
 
 // PageStats is the extended pagination metadata printed by --stats.
 type PageStats struct {
-	Total       int         `json:"total"`
-	Pages       int         `json:"pages"`
-	CurrentPage int         `json:"current_page,omitempty"`
-	Fetched     int         `json:"fetched"`
-	PerPage     int         `json:"per_page,omitempty"`
-	PriceStats  *PriceStats `json:"price_stats,omitempty"`
+	Total        int         `json:"total"`
+	Pages        int         `json:"pages"`
+	CurrentPage  int         `json:"current_page,omitempty"`
+	PagesFetched int         `json:"pages_fetched,omitempty"`
+	Fetched      int         `json:"fetched"`
+	PerPage      int         `json:"per_page,omitempty"`
+	PriceStats   *PriceStats `json:"price_stats,omitempty"`
 }
 
 // FilterSource says where a filter was applied.

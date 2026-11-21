@@ -170,8 +170,19 @@ func printAds(w io.Writer, items []domain.SearchItem, stats domain.PageStats, cm
 }
 
 func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
+	startPage := stats.CurrentPage
+	if stats.PagesFetched > 1 {
+		startPage = max(1, stats.CurrentPage-stats.PagesFetched+1)
+	}
 	if stats.Pages > 0 {
-		fmt.Fprintf(w, "\npage %d/%d — %d results", stats.CurrentPage, stats.Pages, stats.Total)
+		switch {
+		case stats.PagesFetched > 1 && startPage == 1 && stats.CurrentPage >= stats.Pages:
+			fmt.Fprintf(w, "\nall %d pages — %d results", stats.Pages, stats.Total)
+		case stats.PagesFetched > 1:
+			fmt.Fprintf(w, "\npages %d–%d/%d — %d results", startPage, stats.CurrentPage, stats.Pages, stats.Total)
+		default:
+			fmt.Fprintf(w, "\npage %d/%d — %d results", stats.CurrentPage, stats.Pages, stats.Total)
+		}
 		if stats.Fetched > 0 && stats.Fetched != stats.Total {
 			fmt.Fprintf(w, " (%d fetched)", stats.Fetched)
 		}
@@ -180,8 +191,8 @@ func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
 	if stats.Pages > 0 && stats.CurrentPage < stats.Pages {
 		fmt.Fprintf(w, "next page: %s -p %d\n", cmdLine, stats.CurrentPage+1)
 	}
-	if stats.CurrentPage > 1 {
-		fmt.Fprintf(w, "prev page: %s -p %d\n", cmdLine, stats.CurrentPage-1)
+	if startPage > 1 {
+		fmt.Fprintf(w, "prev page: %s -p %d\n", cmdLine, startPage-1)
 	}
 }
 

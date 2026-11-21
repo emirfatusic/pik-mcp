@@ -614,6 +614,12 @@ func TestExtractTechSpecsRegressions(t *testing.T) {
 			wantRAM: intPtr(32),
 			wantSSD: intPtr(256),
 		},
+		{
+			name:    "Concatenated 8GBRAMDDR4 parses 8GB RAM",
+			title:   "HP 255 G8 Ryzen 5 5500U 8GBRAMDDR4//SSD 256GB",
+			wantRAM: intPtr(8),
+			wantSSD: intPtr(256),
+		},
 	}
 
 	for _, tc := range tests {
@@ -629,5 +635,29 @@ func TestExtractTechSpecsRegressions(t *testing.T) {
 				t.Errorf("SSDGB = %v, want %v (title: %q)", fmtIntPtr(got.SSDGB), fmtIntPtr(tc.wantSSD), tc.title)
 			}
 		})
+	}
+
+	// Verify ordinal Intel generations without "gen" (e.g. "i5 11th", "i5-11th", "i3 10TH").
+	genCases := []struct {
+		title    string
+		wantTier string
+		wantGen  int
+	}{
+		{"Laptop Dell latitude 5520 i5 11th", "i5", 11},
+		{"LENOVO THINKBOOK G2 i5-11th", "i5", 11},
+		{"ThinkPad L14 i5 10th 8GB 256GB", "i5", 10},
+		{"LAPTOP LENOVO IP C340-14IML TOUCH I3 10TH REF", "i3", 10},
+	}
+	for _, tc := range genCases {
+		got := ExtractTechSpecs(Ad{ID: 1, CategoryID: 39, Title: tc.title}, nil)
+		if got == nil || got.CPUTier != tc.wantTier || got.CPUGen == nil || *got.CPUGen != tc.wantGen {
+			t.Errorf("ExtractTechSpecs(%q) = %+v, want tier=%s gen=%d", tc.title, got, tc.wantTier, tc.wantGen)
+		}
+	}
+
+	// Verify RAMType also extracted from concatenated 8GBRAMDDR4.
+	gotConcat := ExtractTechSpecs(Ad{ID: 1, CategoryID: 39, Title: "HP 255 G8 Ryzen 5 5500U 8GBRAMDDR4//SSD 256GB"}, nil)
+	if gotConcat == nil || gotConcat.RAMType != "ddr4" {
+		t.Errorf("expected ram_type=ddr4 for 8GBRAMDDR4, got %+v", gotConcat)
 	}
 }

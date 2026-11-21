@@ -192,3 +192,32 @@ func TestSearchFlatTechFieldsAndORTotalDedup(t *testing.T) {
 		t.Fatalf("expected deduplicated meta.total=1 fetched=1 for OR search, got total=%d fetched=%d", doc.Meta.Total, doc.Meta.Fetched)
 	}
 }
+
+func TestPrintPaginationMultiPageAllAndPartial(t *testing.T) {
+	var allBuf bytes.Buffer
+	printPagination(&allBuf, domain.PageStats{
+		Total: 111, Pages: 3, CurrentPage: 3, PagesFetched: 3, Fetched: 111,
+	}, "olx search Lenovo -c 39")
+	gotAll := allBuf.String()
+	if !strings.Contains(gotAll, "all 3 pages — 111 results") {
+		t.Errorf("expected 'all 3 pages' summary, got:\n%s", gotAll)
+	}
+	if strings.Contains(gotAll, "next page:") || strings.Contains(gotAll, "prev page:") {
+		t.Errorf("expected no next/prev page hints when all pages fetched, got:\n%s", gotAll)
+	}
+
+	var partialBuf bytes.Buffer
+	printPagination(&partialBuf, domain.PageStats{
+		Total: 200, Pages: 5, CurrentPage: 2, PagesFetched: 2, Fetched: 80,
+	}, "olx search Lenovo -c 39")
+	gotPartial := partialBuf.String()
+	if !strings.Contains(gotPartial, "pages 1–2/5 — 200 results (80 fetched)") {
+		t.Errorf("expected partial multi-page summary, got:\n%s", gotPartial)
+	}
+	if !strings.Contains(gotPartial, "next page: olx search Lenovo -c 39 -p 3") {
+		t.Errorf("expected next page hint -p 3, got:\n%s", gotPartial)
+	}
+	if strings.Contains(gotPartial, "prev page:") {
+		t.Errorf("expected no prev page hint starting from page 1, got:\n%s", gotPartial)
+	}
+}

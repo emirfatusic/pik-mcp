@@ -87,8 +87,8 @@ var (
 
 	// CPU patterns
 	intelFullRe      = regexp.MustCompile(`(?i)\bi([3579])[-\s]?(\d{4,5}[a-z]{0,2}\d?)\b`)
-	intelGenAfterRe  = regexp.MustCompile(`(?i)\bi([3579])[-\s]+(\d{1,2})\.?\s*(?:th|nd|rd|st)?\s*gen(?:eracij[ae])?\b`)
-	intelGenBeforeRe = regexp.MustCompile(`(?i)\b(\d{1,2})\.?\s*(?:th|nd|rd|st)?\s*gen(?:eracij[ae])?\s+(?:core\s+)?i([3579])\b`)
+	intelGenAfterRe  = regexp.MustCompile(`(?i)\bi([3579])[-\s]+(\d{1,2})(?:\.?\s*gen(?:eracij[ae])?|\s*(?:th|nd|rd|st)(?:\s*gen(?:eracij[ae])?)?)\b`)
+	intelGenBeforeRe = regexp.MustCompile(`(?i)\b(\d{1,2})(?:\.?\s*gen(?:eracij[ae])?|\s*(?:th|nd|rd|st)(?:\s*gen(?:eracij[ae])?)?)\s+(?:core\s+)?i([3579])\b`)
 	intelBareRe      = regexp.MustCompile(`(?i)\b(?:core\s+)?i([3579])\b`)
 
 	amdRyzenRe      = regexp.MustCompile(`(?i)\b(?:amd\s+)?ryzen\s*([3579])(?:\s*(pro))?(?:[-\s]+(\d{4}[a-z]{0,2}))?\b`)
@@ -97,8 +97,8 @@ var (
 	leadingDigitsRe = regexp.MustCompile(`^\d+`)
 
 	// RAM & storage patterns
-	ramTypeRe       = regexp.MustCompile(`(?i)\b(lpddr5x?|lpddr4x?|ddr[345])\b`)
-	ramAfterRe      = regexp.MustCompile(`(?i)\b(\d{1,3})\s*(?:gb\s*)?(?:ram|ddr[345]|lpddr[45]x?)\b`)
+	ramTypeRe       = regexp.MustCompile(`(?i)(?:\b|ram)(lpddr5x?|lpddr4x?|ddr[345])\b`)
+	ramAfterRe      = regexp.MustCompile(`(?i)\b(\d{1,3})\s*(?:gb\s*)?(?:ram(?:\s*(?:ddr[345]|lpddr[45]x?))?|ddr[345]|lpddr[45]x?)\b`)
 	ramBeforeRe     = regexp.MustCompile(`(?i)\bram\s*[:=-]?\s*(\d{1,3})\s*(?:gb)?\b`)
 	storageNVMeRe   = regexp.MustCompile(`(?i)(?:\b|\d)(?:nvme|pcie\s*ssd)\b`)
 	storageSSDRe    = regexp.MustCompile(`(?i)(?:\b|\d)(?:ssd|m\.?2)\b`)

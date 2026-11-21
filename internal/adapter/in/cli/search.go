@@ -827,6 +827,10 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 	if all && !c.Quiet {
 		fmt.Fprintln(os.Stderr)
 	}
+	stats.CurrentPage = page
+	if pages > 1 {
+		stats.PagesFetched = pages
+	}
 	stats.Fetched = len(ads)
 	return ads, stats, nil
 }
