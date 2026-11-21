@@ -166,19 +166,38 @@ func TestWatchRunIntervalAndValidation(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var out bytes.Buffer
+	watchOut := &cancelOnSubstringWriter{
+		buf:    &out,
+		substr: "no changes",
+		cancel: cancel,
+	}
 	cmd := &WatchRunCmd{
 		Name:     "mon",
 		Interval: 15 * time.Millisecond,
 	}
-	if err := cmd.Run(ctx, gw, &out); err != nil {
+	if err := cmd.Run(ctx, gw, watchOut); err != nil {
 		t.Fatalf("watch run --interval: %v", err)
 	}
 	if !strings.Contains(out.String(), "NEW") || !strings.Contains(out.String(), "no changes") {
 		t.Errorf("expected at least 2 interval passes (NEW then no changes), got:\n%s", out.String())
 	}
+}
+
+type cancelOnSubstringWriter struct {
+	buf    *bytes.Buffer
+	substr string
+	cancel context.CancelFunc
+}
+
+func (w *cancelOnSubstringWriter) Write(p []byte) (int, error) {
+	n, err := w.buf.Write(p)
+	if strings.Contains(w.buf.String(), w.substr) {
+		w.cancel()
+	}
+	return n, err
 }
 
 func TestWatchHistoryAndPruneCLI(t *testing.T) {
