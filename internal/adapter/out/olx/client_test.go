@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,6 +106,42 @@ func TestClientRetries429And5xx(t *testing.T) {
 	}
 	if got := attempts.Load(); got != 3 {
 		t.Fatalf("expected 3 attempts (429 -> 502 -> 200), got %d", got)
+	}
+}
+
+func TestClientFailsFastOnLongRetryAfter(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After", "600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"type":"too_many_requests"}}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("OLX_BASE_URL", srv.URL)
+	opts := port.DefaultHTTPOptions()
+	opts.NoCache = true
+	opts.RPS = 100
+	opts.Concurrency = 4
+	opts.MaxRetries = 5
+	opts.Timeout = 2 * time.Second
+
+	client := NewClientWithOptions(opts)
+	start := time.Now()
+	_, err := client.Categories(context.Background())
+	elapsed := time.Since(start)
+	if !errors.Is(err, port.ErrRateLimited) {
+		t.Fatalf("expected ErrRateLimited, got %v", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("expected 1 attempt (fail fast on long Retry-After), got %d", got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("fail-fast took %s, want < 2s", elapsed)
+	}
+	if !strings.Contains(err.Error(), "retry after 10m0s") {
+		t.Fatalf("expected retry-after hint in error, got %q", err.Error())
 	}
 }
 

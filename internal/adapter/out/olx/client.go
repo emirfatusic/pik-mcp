@@ -449,6 +449,8 @@ func (c *Client) doWithRetries(ctx context.Context, method, rawURL string, paylo
 	return c.doWithRetriesContentType(ctx, method, rawURL, payload, "application/json", creds)
 }
 
+const maxRetryAfterWait = 15 * time.Second
+
 func (c *Client) doWithRetriesContentType(ctx context.Context, method, rawURL string, payload []byte, contentType string, creds resolvedCreds) ([]byte, error) {
 	cfg := c.options()
 	var lastErr error
@@ -465,6 +467,16 @@ func (c *Client) doWithRetriesContentType(ctx context.Context, method, rawURL st
 			return body, nil
 		}
 		lastErr = err
+		if status == http.StatusTooManyRequests && retryAfter > maxRetryAfterWait {
+			var apiErr *port.APIError
+			if errors.As(err, &apiErr) && apiErr.Message == "" {
+				apiErr.Message = fmt.Sprintf("retry after %s", retryAfter.Round(time.Second))
+				if apiErr.Body != "" {
+					apiErr.Message += " — " + apiErr.Body
+				}
+			}
+			return nil, err
+		}
 		if !retryable(method, status, err) {
 			return nil, err
 		}
