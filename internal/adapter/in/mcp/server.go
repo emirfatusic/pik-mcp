@@ -447,7 +447,27 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	if in.StrictCity && q.CityID != nil {
 		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, []int{*q.CityID}, nil)
 	}
+	for i := range ads {
+		ads[i].Enrich()
+	}
 	ads = domain.ApplyFilters(ads, nil, filters).Ads
+	if sortField == domain.SortByPricePerM2 {
+		const maxAutoAreaHydrate = 100
+		var missing []domain.Ad
+		for _, ad := range ads {
+			if ad.Price > 0 && domain.IsRealEstateCategory(ad.CategoryID) {
+				if area, _ := domain.ExtractAreaM2(ad, nil); area == nil {
+					missing = append(missing, ad)
+				}
+			}
+		}
+		if len(missing) > 0 && len(missing) <= maxAutoAreaHydrate {
+			extra := service.HydrateDetails(ctx, gateway, missing, 2, nil, nil)
+			if len(extra) > 0 {
+				ads = domain.ApplyFilters(ads, extra, filters).Ads
+			}
+		}
+	}
 
 	if sortField != "" {
 		order := sortOrder

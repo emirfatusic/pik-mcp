@@ -296,6 +296,32 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	ads = fres.Ads
 	totalRemoved := preRemoved + fres.Removed
 	stats.Fetched = rawFetched
+
+	// When sorting by price_per_m2 without --details, selectively hydrate only
+	// real-estate listings whose area wasn't present in the title so they don't
+	// sink to the bottom with null area_m2 / price_per_m2.
+	if !plan.needDetails && c.SortBy != nil && *c.SortBy == domain.SortByPricePerM2 {
+		const maxAutoAreaHydrate = 100
+		var missing []domain.Ad
+		for _, ad := range ads {
+			if ad.Price > 0 && domain.IsRealEstateCategory(ad.CategoryID) {
+				if area, _ := domain.ExtractAreaM2(ad, nil); area == nil {
+					missing = append(missing, ad)
+				}
+			}
+		}
+		if len(missing) > 0 && len(missing) <= maxAutoAreaHydrate {
+			extra := hydrateTo(ctx, gateway, missing, c.HTTPFlags.Verbose, c.errOut())
+			if len(extra) > 0 {
+				fres2 := domain.ApplyFilters(ads, extra, plan.filters)
+				ads = fres2.Ads
+				totalRemoved += fres2.Removed
+			}
+		} else if len(missing) > maxAutoAreaHydrate && !c.Quiet {
+			fmt.Fprintf(c.errOut(), "note: %d listings missing area in title; pass --details or narrow search to hydrate kvadrata for price_per_m2 sorting\n", len(missing))
+		}
+	}
+
 	if rawFetched > 0 && totalRemoved > 0 && !c.Quiet {
 		fmt.Fprintf(c.errOut(), "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, totalRemoved)
 	}
@@ -345,8 +371,8 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		}
 		return c.renderCount(out, count, stats, plan.reports, facetResults)
 	}
+	stats.Matched = count
 	if c.Limit > 0 {
-		stats.Matched = count
 		stats.Limit = c.Limit
 		if len(ads) > c.Limit {
 			ads = ads[:c.Limit]
@@ -355,8 +381,8 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 				fmt.Fprintln(c.errOut(), formatLimitTruncation(len(ads), count, c.Limit))
 			}
 		}
-		stats.Returned = len(ads)
 	}
+	stats.Returned = len(ads)
 	if c.collectedAds != nil {
 		*c.collectedAds = ads
 		return nil
@@ -790,12 +816,11 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 func enrichPageAds(res *resolver, categoryID *int, ads []domain.Ad) {
 	res.Enrich(ads)
 	res.EnrichBrands(categoryID, ads)
-	if categoryID != nil {
-		for i := range ads {
-			if ads[i].CategoryID == 0 {
-				ads[i].CategoryID = *categoryID
-			}
+	for i := range ads {
+		if categoryID != nil && ads[i].CategoryID == 0 {
+			ads[i].CategoryID = *categoryID
 		}
+		ads[i].Enrich()
 	}
 }
 
@@ -1080,9 +1105,9 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 	if rawTotal > 0 && removedTotal > 0 && !c.Quiet {
 		fmt.Fprintf(c.errOut(), "kept %d/%d ads (%d filtered out)\n", matchedTotal, rawTotal, removedTotal)
 	}
+	stats.Matched = matchedTotal
+	stats.Returned = keptTotal
 	if c.Limit > 0 {
-		stats.Matched = matchedTotal
-		stats.Returned = keptTotal
 		stats.Limit = c.Limit
 		if matchedTotal > keptTotal {
 			stats.Limited = true

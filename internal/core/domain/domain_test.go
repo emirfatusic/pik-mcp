@@ -1189,3 +1189,45 @@ func TestApplyFiltersExcludeBrandAndModel(t *testing.T) {
 		t.Fatalf("ExcludeModels kept IDs = %v, want [22 25]", keptModelIDs)
 	}
 }
+
+func TestExcludeNoisePhoneListingsAndNegations(t *testing.T) {
+	titleCases := []struct {
+		title    string
+		wantKeep bool
+	}{
+		{title: "IPHONE 14 PRO MAX 128GB ZAKLJUČAN NA RATE", wantKeep: false},
+		{title: "iPhone 13 iCloud locked 128GB", wantKeep: false},
+		{title: "iPhone 14 128GB nije zaključan, otključan na sve mreže", wantKeep: true},
+	}
+	for _, tc := range titleCases {
+		res := ApplyFilters([]Ad{{ID: 1, CategoryID: 31, Title: tc.title, Price: 499, Available: true, Status: "active"}}, nil, ListingFilters{ExcludeNoise: true})
+		if gotKeep := len(res.Ads) == 1; gotKeep != tc.wantKeep {
+			t.Errorf("title %q: gotKeep=%v, want %v", tc.title, gotKeep, tc.wantKeep)
+		}
+	}
+
+	descCases := []struct {
+		name     string
+		desc     string
+		wantKeep bool
+	}{
+		{name: "black spot", desc: "Galaxy s24 dobro očuvan. Ima u donjem lijevom ćošku crnu tačku.", wantKeep: false},
+		{name: "cracked glass", desc: "Napuklo zadnje staklo, napuklo prednje staklo, displej radi.", wantKeep: false},
+		{name: "shattered rear glass", desc: "Zadnje staklo razbijeno, ostalo ispravno.", wantKeep: false},
+		{name: "broken ultrawide", desc: "Mjenjana kamera ne radi na 0.5 ostalo sve ispravno.", wantKeep: false},
+		{name: "broken face id", desc: "Sve radi osim Face ID ne radi.", wantKeep: false},
+		{name: "negated razbijeno", desc: "Mobitel kao nov, ima zaštitno staklo, nije ništa razbijeno, sve ispravno.", wantKeep: true},
+		{name: "clean phone", desc: "Telefon u perfektnom stanju, bez tragova oštećenja, sve radi.", wantKeep: true},
+	}
+	for i, tc := range descCases {
+		id := 500 + i
+		ads := []Ad{{ID: id, CategoryID: 31, Title: "Samsung Galaxy S24", Price: 500, Available: true, Status: "active"}}
+		details := map[int]*ListingDetail{
+			id: {ID: id, CategoryID: 31, Available: true, Status: "active", Additional: Additional{Description: tc.desc}},
+		}
+		res := ApplyFilters(ads, details, ListingFilters{ExcludeNoise: true})
+		if gotKeep := len(res.Ads) == 1; gotKeep != tc.wantKeep {
+			t.Errorf("%s (%q): gotKeep=%v, want %v", tc.name, tc.desc, gotKeep, tc.wantKeep)
+		}
+	}
+}

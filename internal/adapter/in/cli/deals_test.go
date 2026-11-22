@@ -277,6 +277,56 @@ func TestSearchRealEstatePreFilterStrictCitySortAndFields(t *testing.T) {
 	}
 }
 
+func TestSearchSortByPricePerM2HydratesMissingArea(t *testing.T) {
+	gw := &realEstateGateway{
+		details: map[int]domain.ListingDetail{
+			2: {ID: 2, CategoryID: 23, Available: false, Status: "active", Price: 300000, Attributes: []domain.Attribute{
+				{Code: "kvadrata", Type: "number", Value: float64(100)}, // 3000 KM/m2
+			}},
+		},
+		searchFn: func(_ domain.SearchQuery) domain.SearchResult {
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					// Already has area in title -> must NOT trigger Listing() call.
+					{ID: 1, Title: "Stan Tuzla 50 m2", CategoryID: 23, CityID: 120, Price: 200000, Available: false, Status: "active"}, // 4000 KM/m2
+					// Missing area in title -> MUST be hydrated to populate kvadrata=100 (3000 KM/m2) and sort first!
+					{ID: 2, Title: "Stan Tuzla", CategoryID: 23, CityID: 120, Price: 300000, Available: false, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 2, LastPage: 1},
+			}
+		},
+	}
+
+	sortField := "price_per_m2"
+	cmd := &SearchCmd{
+		Category:    []string{"23"},
+		City:        []string{"120"},
+		HasPrice:    true,
+		SortBy:      &sortField,
+		OutputFlags: OutputFlags{JSON: true, Quiet: true},
+	}
+	var out bytes.Buffer
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("SearchCmd.Run: %v", err)
+	}
+	if len(gw.listingCalls) != 1 || gw.listingCalls[0] != 2 {
+		t.Fatalf("expected selective hydration only for ID 2, got calls=%v", gw.listingCalls)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	if len(doc.Items) != 2 || doc.Items[0].ID != 2 || doc.Items[1].ID != 1 {
+		t.Fatalf("expected ID 2 (3000 KM/m2) before ID 1 (4000 KM/m2), got %+v", doc.Items)
+	}
+	if doc.Items[0].PricePerM2 == nil || *doc.Items[0].PricePerM2 != 3000 {
+		t.Fatalf("expected ID 2 PricePerM2=3000, got %v", doc.Items[0].PricePerM2)
+	}
+	if doc.Items[0].Detail != nil {
+		t.Fatalf("expected Detail to stay nil when --details was not requested")
+	}
+}
+
 func TestDealsCmdRealEstateUnitBenchmark(t *testing.T) {
 	gw := &realEstateGateway{
 		attrs: []domain.CategoryAttribute{

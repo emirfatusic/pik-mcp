@@ -73,6 +73,12 @@ type Ad struct {
 	AreaM2          *float64   `json:"-"`
 	PricePerM2      *float64   `json:"-"`
 	AreaMismatch    bool       `json:"-"`
+	BalconyAreaM2   *float64   `json:"-"`
+	Address         string     `json:"-"`
+	Rooms           string     `json:"-"`
+	Floor           string     `json:"-"`
+	Furnished       string     `json:"-"`
+	Condition       string     `json:"-"`
 	Tech            *TechSpecs `json:"-"`
 	DuplicateOf     *int       `json:"-"`
 }

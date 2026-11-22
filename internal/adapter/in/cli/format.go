@@ -183,8 +183,15 @@ func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
 		default:
 			fmt.Fprintf(w, "\npage %d/%d — %d results", stats.CurrentPage, stats.Pages, stats.Total)
 		}
+		hasFiltered := !stats.Limited && stats.Matched > 0 && stats.Fetched > 0 && stats.Matched < stats.Fetched
 		if stats.Fetched > 0 && stats.Fetched != stats.Total {
-			fmt.Fprintf(w, " (%d fetched)", stats.Fetched)
+			if hasFiltered {
+				fmt.Fprintf(w, " (%d fetched, %d matched)", stats.Fetched, stats.Matched)
+			} else {
+				fmt.Fprintf(w, " (%d fetched)", stats.Fetched)
+			}
+		} else if hasFiltered {
+			fmt.Fprintf(w, " (%d matched)", stats.Matched)
 		}
 		if stats.Limited && stats.Matched > stats.Returned {
 			fmt.Fprint(w, " — "+formatLimitTruncation(stats.Returned, stats.Matched, stats.Limit))

@@ -119,6 +119,47 @@ func ExtractAreaM2(ad Ad, detail *ListingDetail) (*float64, bool) {
 	return titleArea, false
 }
 
+// ExtractBalconyAreaM2 returns the declared balcony/terrace area in m² when
+// present on the hydrated detail or enriched Ad.
+func ExtractBalconyAreaM2(ad Ad, detail *ListingDetail) *float64 {
+	if !shouldExtractAreaM2(effectiveCategoryID(ad, detail)) {
+		return nil
+	}
+	if detail != nil {
+		attrs := detail.TriStateAttributes()
+		if v, ok := attrs["kvadratura-balkona"]; ok {
+			if b := floatFromAny(v); b != nil && *b > 0 {
+				return b
+			}
+		}
+	}
+	if ad.BalconyAreaM2 != nil && *ad.BalconyAreaM2 > 0 {
+		return ad.BalconyAreaM2
+	}
+	return nil
+}
+
+// HasLargeTerraceInArea reports whether the declared balcony/terrace area is
+// disproportionately large relative to total reported kvadrata (>=35% and >=15m²),
+// indicating the terrace is included inside kvadrata and skews per-m² pricing.
+func HasLargeTerraceInArea(area, balcony float64) bool {
+	return balcony >= 15 && area > balcony && area-balcony >= 15 && balcony/area >= 0.35
+}
+
+// EffectiveDealAreaM2 returns the area in m² to benchmark in unit-price deals.
+// When a large terrace is folded into kvadrata (e.g. a 140m² penthouse with a
+// 78m² terrace), it benchmarks against indoor living area (area - balcony) so
+// terrace-inflated listings are not misclassified as below-market deals.
+func EffectiveDealAreaM2(ad Ad, detail *ListingDetail) (area *float64, mismatch bool, terraceAdjusted bool, balcony *float64) {
+	area, mismatch = ExtractAreaM2(ad, detail)
+	balcony = ExtractBalconyAreaM2(ad, detail)
+	if area != nil && balcony != nil && HasLargeTerraceInArea(*area, *balcony) {
+		indoor := round2(*area - *balcony)
+		return &indoor, mismatch, true, balcony
+	}
+	return area, mismatch, false, balcony
+}
+
 // PricePerM2 computes price per square metre when both price and area exist.
 func PricePerM2(ad Ad, detail *ListingDetail) *float64 {
 	if ad.Price <= 0 {
@@ -132,13 +173,12 @@ func PricePerM2(ad Ad, detail *ListingDetail) *float64 {
 	return &v
 }
 
-// ListingCondition extracts the structured "stanje" attribute from a detail.
-func ListingCondition(detail *ListingDetail) string {
+func listingStringAttr(detail *ListingDetail, code string) string {
 	if detail == nil {
 		return ""
 	}
 	attrs := detail.TriStateAttributes()
-	if v, ok := attrs["stanje"]; ok {
+	if v, ok := attrs[code]; ok {
 		if s := stringFromAny(v); s != nil {
 			return strings.TrimSpace(*s)
 		}
@@ -146,18 +186,29 @@ func ListingCondition(detail *ListingDetail) string {
 	return ""
 }
 
+// ListingCondition extracts the structured "stanje" attribute from a detail.
+func ListingCondition(detail *ListingDetail) string {
+	return listingStringAttr(detail, "stanje")
+}
+
 // ListingAddress extracts the structured "adresa" attribute from a detail.
 func ListingAddress(detail *ListingDetail) string {
-	if detail == nil {
-		return ""
-	}
-	attrs := detail.TriStateAttributes()
-	if v, ok := attrs["adresa"]; ok {
-		if s := stringFromAny(v); s != nil {
-			return strings.TrimSpace(*s)
-		}
-	}
-	return ""
+	return listingStringAttr(detail, "adresa")
+}
+
+// ListingRooms extracts the structured "broj-soba" attribute from a detail.
+func ListingRooms(detail *ListingDetail) string {
+	return listingStringAttr(detail, "broj-soba")
+}
+
+// ListingFloor extracts the structured "sprat" attribute from a detail.
+func ListingFloor(detail *ListingDetail) string {
+	return listingStringAttr(detail, "sprat")
+}
+
+// ListingFurnished extracts the structured "namjesten" attribute from a detail.
+func ListingFurnished(detail *ListingDetail) string {
+	return listingStringAttr(detail, "namjesten")
 }
 
 // ambiguousCityTokens are valid OLX city/municipality names that also appear as

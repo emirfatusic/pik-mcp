@@ -164,3 +164,111 @@ func TestDedupeCrossSellerAndUnitDeals(t *testing.T) {
 		t.Fatalf("expected Ad 1 conditioned on Renovirano as 2nd deal, got %+v", deals)
 	}
 }
+
+func TestDedupeCrossSellerDoesNotCollapseDistinctProperties(t *testing.T) {
+	// Different properties in the same city with close area (43 vs 43.55 m2)
+	// and close price (200k vs 195,975) must NOT collapse when address/rooms/floor/furnishing disagree.
+	ads := []Ad{
+		{ID: 1, CategoryID: 23, CityID: 37, CityName: "Tuzla", UserID: 10, Title: "Dvosoban stan 43,55 m2 Tuzla", Price: 195975, Status: "active"},
+		{ID: 2, CategoryID: 23, CityID: 37, CityName: "Tuzla", UserID: 20, Title: "Stan novogradnjaTuzla", Price: 200000, Status: "active"},
+		{ID: 3, CategoryID: 23, CityID: 37, CityName: "Tuzla", UserID: 30, Title: "Dvosoban stan Mosnik 43,55 m2", Price: 197000, Status: "active"},
+	}
+	details := map[int]*ListingDetail{
+		1: {ID: 1, CategoryID: 23, Attributes: []Attribute{
+			{Code: "kvadrata", Value: 43.55},
+			{Code: "adresa", Value: "Amalije Lebeničnik bb, Mosnik"},
+			{Code: "broj-soba", Value: "Dvosoban (2)"},
+			{Code: "sprat", Value: "7"},
+			{Code: "namjesten", Value: "Nenamješten"},
+		}},
+		2: {ID: 2, CategoryID: 23, Attributes: []Attribute{
+			{Code: "kvadrata", Value: 43.0},
+			{Code: "adresa", Value: "Brčanska Malta"},
+			{Code: "broj-soba", Value: "Jednoiposoban (1.5)"},
+			{Code: "sprat", Value: "3"},
+			{Code: "namjesten", Value: "Namješten"},
+		}},
+		// True cross-seller duplicate of #1 (same Mosnik address, rooms, floor, furnishing).
+		3: {ID: 3, CategoryID: 23, Attributes: []Attribute{
+			{Code: "kvadrata", Value: 43.55},
+			{Code: "adresa", Value: "Mosnik, Tuzla"},
+			{Code: "broj-soba", Value: "Dvosoban (2)"},
+			{Code: "sprat", Value: "7"},
+			{Code: "namjesten", Value: "Nenamješten"},
+		}},
+	}
+
+	filtered := ApplyFilters(ads, details, ListingFilters{})
+	res := DedupeWithOptions(filtered.Ads, false, DedupeOptions{CrossSeller: true})
+	if len(res.Ads) != 2 || res.Hidden != 1 {
+		t.Fatalf("expected #3 collapsed into #1 and #2 kept separate, got len=%d hidden=%d", len(res.Ads), res.Hidden)
+	}
+	ids := map[int]bool{res.Ads[0].ID: true, res.Ads[1].ID: true}
+	if !ids[1] || !ids[2] {
+		t.Fatalf("expected IDs 1 and 2 to remain, got %+v", res.Ads)
+	}
+
+	// Card-only titles with explicit conflicting room types must not collapse either.
+	cardOnly := []Ad{
+		{ID: 10, CategoryID: 23, CityID: 37, UserID: 1, Title: "Garsonjera Tuzla 32 m2", Price: 140000},
+		{ID: 11, CategoryID: 23, CityID: 37, UserID: 2, Title: "Dvosoban stan Tuzla 32 m2", Price: 141000},
+	}
+	for i := range cardOnly {
+		cardOnly[i].Enrich()
+	}
+	cardRes := DedupeWithOptions(cardOnly, false, DedupeOptions{CrossSeller: true})
+	if len(cardRes.Ads) != 2 {
+		t.Fatalf("expected card-only garsonjera vs dvosoban not to collapse, got %d", len(cardRes.Ads))
+	}
+
+	// Mixed: one card-only ad with room count in title ("Dvosoban") and one selectively hydrated ad with conflicting Rooms ("Jednoiposoban (1.5)").
+	a43 := 43.0
+	mixed := []Ad{
+		{ID: 20, CategoryID: 23, CityID: 37, UserID: 1, Title: "Dvosoban stan 43,55 m2 Tuzla", Price: 195975},
+		{ID: 21, CategoryID: 23, CityID: 37, UserID: 2, Title: "Stan novogradnjaTuzla", Price: 200000, Rooms: "Jednoiposoban (1.5)", AreaM2: &a43},
+	}
+	mixed[0].Enrich()
+	mixed[1].Enrich()
+	mixedRes := DedupeWithOptions(mixed, false, DedupeOptions{CrossSeller: true})
+	if len(mixedRes.Ads) != 2 {
+		t.Fatalf("expected mixed card room title vs hydrated Rooms not to collapse, got %d", len(mixedRes.Ads))
+	}
+}
+
+func TestEvaluateUnitDealsAdjustsLargeTerrace(t *testing.T) {
+	ads := []Ad{
+		// Penthouse: 140m2 total includes 78m2 terrace -> indoor 62m2 -> ~5161 KM/m2 (NOT a deal!).
+		{ID: 1, CategoryID: 23, CityID: 37, Title: "Penthouse 140 m2", Price: 320000, Status: "active"},
+		// Normal flat with small 9m2 balcony (excluded from 71m2) -> 4450 KM/m2.
+		{ID: 2, CategoryID: 23, CityID: 37, Title: "Trosoban stan 71 m2", Price: 316000, Status: "active"},
+		{ID: 3, CategoryID: 23, CityID: 37, Title: "Stan 80 m2", Price: 360000, Status: "active"},
+		{ID: 4, CategoryID: 23, CityID: 37, Title: "Stan 70 m2", Price: 350000, Status: "active"},
+		// Genuine deal: 60 m2 at 210000 KM = 3500 KM/m2 (vs median ~4805 -> ~27% below market).
+		{ID: 5, CategoryID: 23, CityID: 37, Title: "Stan 60 m2", Price: 210000, Status: "active"},
+	}
+	details := map[int]*ListingDetail{
+		1: {ID: 1, CategoryID: 23, Attributes: []Attribute{
+			{Code: "kvadrata", Value: 140.0},
+			{Code: "kvadratura-balkona", Value: 78.0},
+			{Code: "stanje", Value: "Novogradnja"},
+		}},
+		2: {ID: 2, CategoryID: 23, Attributes: []Attribute{
+			{Code: "kvadrata", Value: 71.0},
+			{Code: "kvadratura-balkona", Value: 9.0},
+			{Code: "stanje", Value: "Novogradnja"},
+		}},
+		3: {ID: 3, CategoryID: 23, Attributes: []Attribute{{Code: "kvadrata", Value: 80.0}, {Code: "stanje", Value: "Novogradnja"}}},
+		4: {ID: 4, CategoryID: 23, Attributes: []Attribute{{Code: "kvadrata", Value: 70.0}, {Code: "stanje", Value: "Novogradnja"}}},
+		5: {ID: 5, CategoryID: 23, Attributes: []Attribute{{Code: "kvadrata", Value: 60.0}, {Code: "stanje", Value: "Novogradnja"}}},
+	}
+
+	deals := EvaluateUnitDeals(ads, details, 10, 10)
+	for _, d := range deals {
+		if d.ID == 1 {
+			t.Fatalf("terrace-inflated penthouse (ID 1) must not appear as a below-market deal: %+v", d)
+		}
+	}
+	if len(deals) == 0 || deals[0].ID != 5 {
+		t.Fatalf("expected genuine deal ID 5 to rank first, got %+v", deals)
+	}
+}

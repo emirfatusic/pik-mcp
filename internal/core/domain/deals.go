@@ -18,9 +18,10 @@ type DealItem struct {
 	VsMarketPct    float64 `json:"vs_market_pct"`
 	BenchmarkQuery string  `json:"benchmark_query"`
 	BenchmarkUnit  string  `json:"benchmark_unit,omitempty"`
-	Condition      string  `json:"condition,omitempty"`
-	AreaMismatch   bool    `json:"area_mismatch,omitempty"`
-	BudgetRange    string  `json:"budget_range,omitempty"`
+	Condition       string  `json:"condition,omitempty"`
+	AreaMismatch    bool    `json:"area_mismatch,omitempty"`
+	TerraceAdjusted bool    `json:"terrace_adjusted,omitempty"`
+	BudgetRange     string  `json:"budget_range,omitempty"`
 }
 
 // BudgetBucket is an inclusive KM price range [Min, Max] used to stratify deal
@@ -187,12 +188,14 @@ func ComputeFloatStats(vals []float64) *PriceStats {
 // (and condition bucket when >= 3 peers share the same condition).
 func EvaluateUnitDeals(ads []Ad, details map[int]*ListingDetail, minDiscount float64, limit int) []DealItem {
 	type entry struct {
-		ad        Ad
-		detail    *ListingDetail
-		area      float64
-		mismatch  bool
-		unitPrice float64
-		condition string
+		ad              Ad
+		detail          *ListingDetail
+		area            float64
+		mismatch        bool
+		terraceAdjusted bool
+		balcony         *float64
+		unitPrice       float64
+		condition       string
 	}
 
 	var entries []entry
@@ -211,7 +214,7 @@ func EvaluateUnitDeals(ads []Ad, details map[int]*ListingDetail, minDiscount flo
 			continue
 		}
 		d := details[ad.ID]
-		area, mismatch := ExtractAreaM2(ad, d)
+		area, mismatch, terraceAdjusted, balcony := EffectiveDealAreaM2(ad, d)
 		if area == nil || *area <= 0 {
 			continue
 		}
@@ -221,12 +224,14 @@ func EvaluateUnitDeals(ads []Ad, details map[int]*ListingDetail, minDiscount flo
 		}
 		cond := ListingCondition(d)
 		entries = append(entries, entry{
-			ad:        ad,
-			detail:    d,
-			area:      *area,
-			mismatch:  mismatch,
-			unitPrice: up,
-			condition: cond,
+			ad:              ad,
+			detail:          d,
+			area:            *area,
+			mismatch:        mismatch,
+			terraceAdjusted: terraceAdjusted,
+			balcony:         balcony,
+			unitPrice:       up,
+			condition:       cond,
 		})
 		byCat[ad.CategoryID] = append(byCat[ad.CategoryID], up)
 		if cond != "" {
@@ -259,17 +264,22 @@ func EvaluateUnitDeals(ads []Ad, details map[int]*ListingDetail, minDiscount flo
 		upVal := round2(e.unitPrice)
 		item.AreaM2 = &areaVal
 		item.PricePerM2 = &upVal
+		if e.balcony != nil {
+			balVal := round2(*e.balcony)
+			item.BalconyAreaM2 = &balVal
+		}
 		deals = append(deals, DealItem{
-			SearchItem:     item,
-			MarketMedian:   ps.Median,
-			MarketMin:      ps.Min,
-			MarketMax:      ps.Max,
-			MarketSamples:  ps.Count,
-			VsMarketPct:    math.Round(pct*100) / 100,
-			BenchmarkQuery: benchLabel,
-			BenchmarkUnit:  "KM/m2",
-			Condition:      e.condition,
-			AreaMismatch:   e.mismatch,
+			SearchItem:      item,
+			MarketMedian:    ps.Median,
+			MarketMin:       ps.Min,
+			MarketMax:       ps.Max,
+			MarketSamples:   ps.Count,
+			VsMarketPct:     math.Round(pct*100) / 100,
+			BenchmarkQuery:  benchLabel,
+			BenchmarkUnit:   "KM/m2",
+			Condition:       e.condition,
+			AreaMismatch:    e.mismatch,
+			TerraceAdjusted: e.terraceAdjusted,
 		})
 	}
 

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
@@ -703,6 +705,32 @@ func benchmarkPriceCandidates(
 	}
 
 	results := make([]dealBenchResult, len(candidates))
+	benchTotal := 0
+	for _, ad := range candidates {
+		if ad.Price > 0 {
+			benchTotal++
+		}
+	}
+	var completed atomic.Int64
+	var matchedCount atomic.Int64
+	var progressMu sync.Mutex
+	lastProgress := time.Now()
+	reportProgress := func() {
+		if req.OnProgress == nil || benchTotal == 0 {
+			return
+		}
+		done := int(completed.Add(1))
+		progressMu.Lock()
+		shouldReport := done == benchTotal || done%25 == 0 || time.Since(lastProgress) >= 3*time.Second
+		if shouldReport {
+			lastProgress = time.Now()
+		}
+		progressMu.Unlock()
+		if shouldReport {
+			req.OnProgress(fmt.Sprintf("benchmarking %d/%d candidates (%d deals)...", done, benchTotal, matchedCount.Load()))
+		}
+	}
+
 	conc := req.Concurrency
 	if conc <= 0 {
 		conc = defaultHydrateConcurrency
@@ -717,6 +745,7 @@ func benchmarkPriceCandidates(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer reportProgress()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
@@ -830,6 +859,7 @@ func benchmarkPriceCandidates(
 				return
 			}
 			item := domain.NewSearchItem(ad, details[ad.ID])
+			matchedCount.Add(1)
 			results[i] = dealBenchResult{
 				ad: ad,
 				deal: &domain.DealItem{

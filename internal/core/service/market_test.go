@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -15,9 +17,13 @@ type discoveryMock struct {
 	allCitiesCalls int
 	locationsCalls int
 	citiesCalls    int
+	searchFn       func(context.Context, domain.SearchQuery) (domain.SearchResult, error)
 }
 
-func (m *discoveryMock) SearchAds(context.Context, domain.SearchQuery) (domain.SearchResult, error) {
+func (m *discoveryMock) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	if m.searchFn != nil {
+		return m.searchFn(ctx, q)
+	}
 	return domain.SearchResult{}, nil
 }
 func (m *discoveryMock) Listing(context.Context, int) (domain.ListingDetail, error) {
@@ -101,5 +107,61 @@ func TestLoadCityHierarchyFallsBackOnError(t *testing.T) {
 	if gw.locationsCalls != 1 || gw.citiesCalls != 1 || byID[120].City.Name != "Tuzla" {
 		t.Fatalf("expected fallback to Locations+Cities, got loc=%d cities=%d byID=%+v",
 			gw.locationsCalls, gw.citiesCalls, byID)
+	}
+}
+
+func TestFindDealsEmitsBenchmarkCompletionProgress(t *testing.T) {
+	cat := 31
+	gw := &discoveryMock{
+		searchFn: func(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+			if q.Keyword != "" {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 1, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 500, State: "used", Available: true, Status: "active"},
+						{ID: 2, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 700, State: "used", Available: true, Status: "active"},
+						{ID: 3, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 720, State: "used", Available: true, Status: "active"},
+						{ID: 4, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 750, State: "used", Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 1, Total: 4, PerPage: 40},
+				}, nil
+			}
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 1, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 500, State: "used", Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 1, Total: 1, PerPage: 40},
+			}, nil
+		},
+	}
+
+	var mu sync.Mutex
+	var progress []string
+	deals, err := FindDeals(context.Background(), gw, DealsRequest{
+		CategoryIDs:   []int{cat},
+		HasPrice:      true,
+		ExcludeNoise:  true,
+		VerifyDetails: false,
+		MinDiscount:   15,
+		MaxPages:      1,
+		OnProgress: func(msg string) {
+			mu.Lock()
+			progress = append(progress, msg)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("FindDeals: %v", err)
+	}
+	if len(deals) != 1 || deals[0].ID != 1 {
+		t.Fatalf("expected deal id 1, got %+v", deals)
+	}
+	sawCompletion := false
+	for _, msg := range progress {
+		if strings.Contains(msg, "benchmarking 1/1 candidates (1 deals)...") {
+			sawCompletion = true
+		}
+	}
+	if !sawCompletion {
+		t.Fatalf("expected benchmark completion progress message, got %v", progress)
 	}
 }

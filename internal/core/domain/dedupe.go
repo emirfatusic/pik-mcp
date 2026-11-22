@@ -132,7 +132,107 @@ func sameRealEstateCrossSeller(a, b Ad) bool {
 		return false
 	}
 	maxPrice := math.Max(a.Price, b.Price)
-	return math.Abs(a.Price-b.Price)/maxPrice <= 0.03
+	if math.Abs(a.Price-b.Price)/maxPrice > 0.03 {
+		return false
+	}
+	if a.Address != "" && b.Address != "" && addressesConflict(a.Address, b.Address, a.CityName, b.CityName) {
+		return false
+	}
+	if a.Floor != "" && b.Floor != "" && normaliseFloor(a.Floor) != normaliseFloor(b.Floor) {
+		return false
+	}
+	if a.Rooms != "" && b.Rooms != "" && NormaliseText(a.Rooms) != NormaliseText(b.Rooms) {
+		return false
+	}
+	if a.Furnished != "" && b.Furnished != "" && NormaliseText(a.Furnished) != NormaliseText(b.Furnished) {
+		return false
+	}
+	if a.Condition != "" && b.Condition != "" && NormaliseText(a.Condition) != NormaliseText(b.Condition) {
+		return false
+	}
+	if rA, rB := effectiveRoomBucket(a), effectiveRoomBucket(b); rA != "" && rB != "" && rA != rB {
+		return false
+	}
+	return true
+}
+
+var addressStopWords = map[string]bool{
+	"bb": true, "ul": true, "ulica": true, "br": true, "broj": true,
+	"bih": true, "grad": true, "bosna": true, "hercegovina": true, "naselje": true,
+}
+
+func addressTokens(addr string, cityNames ...string) []string {
+	citySet := make(map[string]bool)
+	for _, c := range cityNames {
+		for _, tok := range strings.Fields(NormaliseText(c)) {
+			citySet[tok] = true
+		}
+	}
+	norm := NormaliseText(addr)
+	norm = strings.NewReplacer(",", " ", ".", " ", "-", " ", "/", " ", "(", " ", ")", " ").Replace(norm)
+	var out []string
+	for _, tok := range strings.Fields(norm) {
+		if len([]rune(tok)) < 2 || addressStopWords[tok] || citySet[tok] {
+			continue
+		}
+		if _, err := strconv.Atoi(tok); err == nil {
+			continue
+		}
+		out = append(out, tok)
+	}
+	return out
+}
+
+func addressesConflict(a, b, cityA, cityB string) bool {
+	ta := addressTokens(a, cityA, cityB)
+	tb := addressTokens(b, cityA, cityB)
+	if len(ta) == 0 || len(tb) == 0 {
+		return false
+	}
+	setA := make(map[string]bool, len(ta))
+	for _, tok := range ta {
+		setA[tok] = true
+	}
+	for _, tok := range tb {
+		if setA[tok] {
+			return false
+		}
+	}
+	return true
+}
+
+func normaliseFloor(s string) string {
+	return strings.TrimRight(strings.TrimSpace(NormaliseText(s)), ".")
+}
+
+var roomBucketWords = []string{
+	"garsonjera", "jednosoban", "jednoiposoban", "dvosoban", "dvoiposoban",
+	"trosoban", "cetverosoban", "cetvorosoban", "petosoban",
+}
+
+func effectiveRoomBucket(ad Ad) string {
+	if ad.Rooms != "" {
+		if b := titleRoomBucket(ad.Rooms); b != "" {
+			return b
+		}
+		return NormaliseText(ad.Rooms)
+	}
+	return titleRoomBucket(ad.Title)
+}
+
+func titleRoomBucket(title string) string {
+	norm := NormaliseText(title)
+	for _, tok := range strings.Fields(strings.NewReplacer(",", " ", ".", " ", "-", " ", "/", " ").Replace(norm)) {
+		for _, rw := range roomBucketWords {
+			if tok == rw {
+				if rw == "cetvorosoban" {
+					return "cetverosoban"
+				}
+				return rw
+			}
+		}
+	}
+	return ""
 }
 
 func sameVehicle(a, b Ad) bool {

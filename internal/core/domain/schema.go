@@ -63,6 +63,7 @@ type SearchItem struct {
 	City            *CityInfo  `json:"city"`
 	DistanceKM      *float64   `json:"distance_km"`
 	AreaM2          *float64   `json:"area_m2,omitempty"`
+	BalconyAreaM2   *float64   `json:"balcony_area_m2,omitempty"`
 	PricePerM2      *float64   `json:"price_per_m2,omitempty"`
 	Tech            *TechSpecs `json:"tech,omitempty"`
 	Available       bool       `json:"available"`
@@ -275,6 +276,9 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	item.DistanceKM = a.DistanceKM
 	if area, _ := ExtractAreaM2(a, d); area != nil {
 		item.AreaM2 = area
+	}
+	if bal := ExtractBalconyAreaM2(a, d); bal != nil {
+		item.BalconyAreaM2 = bal
 	}
 	if pm2 := PricePerM2(a, d); pm2 != nil {
 		item.PricePerM2 = pm2

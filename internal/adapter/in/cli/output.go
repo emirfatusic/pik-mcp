@@ -372,6 +372,11 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 			return "?"
 		}
 		return trimFloat(*item.AreaM2) + " m2"
+	case "balcony_area_m2":
+		if item.BalconyAreaM2 == nil {
+			return "—"
+		}
+		return trimFloat(*item.BalconyAreaM2) + " m2"
 	case "price_per_m2":
 		if item.PricePerM2 == nil {
 			return "?"
@@ -641,6 +646,11 @@ func csvField(item domain.SearchItem, field string, opts renderOptions) string {
 			return ""
 		}
 		return trimFloat(*item.AreaM2)
+	case "balcony_area_m2":
+		if item.BalconyAreaM2 == nil {
+			return ""
+		}
+		return trimFloat(*item.BalconyAreaM2)
 	case "price_per_m2":
 		if item.PricePerM2 == nil {
 			return ""

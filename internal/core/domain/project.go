@@ -22,6 +22,7 @@ var fieldAliases = map[string]string{
 	"score": "similarity_score",
 	"desc":  "description", "snippet": "description",
 	"area": "area_m2", "kvadrata": "area_m2", "m2": "area_m2",
+	"balcony": "balcony_area_m2", "balcony_area": "balcony_area_m2",
 	"pm2": "price_per_m2", "price_m2": "price_per_m2", "km_m2": "price_per_m2",
 	"cpu": "tech.cpu", "cpu_vendor": "tech.cpu_vendor", "cpu_tier": "tech.cpu_tier",
 	"cpu_model": "tech.cpu_model", "cpu_gen": "tech.cpu_gen",

@@ -245,3 +245,21 @@ func TestSearchORPaginationAndSortByHint(t *testing.T) {
 		t.Errorf("expected next page hint with '--sort-by created', got:\n%s", got)
 	}
 }
+
+func TestPrintPaginationShowsMatchedCountWhenFiltered(t *testing.T) {
+	var singleBuf bytes.Buffer
+	printPagination(&singleBuf, domain.PageStats{
+		Total: 5, Pages: 1, CurrentPage: 1, Fetched: 5, Matched: 1, Returned: 1,
+	}, "olx search OnePlus -c 31 --exclude-noise")
+	if got := singleBuf.String(); !strings.Contains(got, "page 1/1 — 5 results (1 matched)") {
+		t.Errorf("expected '(1 matched)' on filtered single-page footer, got:\n%s", got)
+	}
+
+	var multiBuf bytes.Buffer
+	printPagination(&multiBuf, domain.PageStats{
+		Total: 200, Pages: 5, CurrentPage: 2, PagesFetched: 2, Fetched: 80, Matched: 35, Returned: 35,
+	}, "olx search Lenovo -c 39 --exclude-noise")
+	if got := multiBuf.String(); !strings.Contains(got, "pages 1–2/5 — 200 results (80 fetched, 35 matched)") {
+		t.Errorf("expected '(80 fetched, 35 matched)' on filtered multi-page footer, got:\n%s", got)
+	}
+}

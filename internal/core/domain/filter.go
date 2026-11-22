@@ -588,6 +588,7 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 		ad.AreaM2 = nil
 		ad.AreaMismatch = false
 		ad.PricePerM2 = nil
+		ad.BalconyAreaM2 = nil
 	} else {
 		if area, mismatch := ExtractAreaM2(*ad, d); area != nil {
 			ad.AreaM2 = area
@@ -595,6 +596,24 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 		}
 		if pm2 := PricePerM2(*ad, d); pm2 != nil {
 			ad.PricePerM2 = pm2
+		}
+		if bal := ExtractBalconyAreaM2(*ad, d); bal != nil {
+			ad.BalconyAreaM2 = bal
+		}
+		if addr := ListingAddress(d); addr != "" {
+			ad.Address = addr
+		}
+		if rooms := ListingRooms(d); rooms != "" {
+			ad.Rooms = rooms
+		}
+		if floor := ListingFloor(d); floor != "" {
+			ad.Floor = floor
+		}
+		if furn := ListingFurnished(d); furn != "" {
+			ad.Furnished = furn
+		}
+		if cond := ListingCondition(d); cond != "" {
+			ad.Condition = cond
 		}
 	}
 	techCatID := ad.CategoryID
@@ -939,6 +958,7 @@ var noiseTitleTerms = concatTermRules(
 	exactTerms(
 		"replika", "kopija", "klon",
 		"ne radi", "crkao", "crko",
+		"zakljucan", "zakljucana", "zakljucano", "icloud locked",
 		"kupujem", "trazim stan", "trazim kucu",
 		"rezervisano", "reserved", "prodato", "prodano",
 	),
@@ -985,8 +1005,16 @@ var generalDetailNoiseTerms = concatTermRules(
 		"za delove", "u delovima", "u delove", "samo za delove",
 		"ne pali", "ne moze da se upali", "nisam uspio da ga upalim", "ne mogu da ga upalim",
 		"pukao ekran", "slomljen ekran", "napukao ekran", "razbijen ekran",
+		"puklo staklo", "puklo zadnje staklo", "puklo prednje staklo",
+		"pukao displej", "pukao display",
+		"slomljeno staklo", "slomljen displej", "slomljen display",
+		"crna tacka", "crnu tacku", "crne tacke",
+		"mrtvi piksel", "mrtvi pikseli", "mrtvih piksela",
+		"face id ne radi", "faceid ne radi", "ne radi face id", "ne radi faceid",
+		"kamera ne radi", "ne radi kamera", "ne radi na 0 , 5", "0 , 5 ne radi",
+		"zakljucan", "zakljucana", "zakljucano", "icloud locked",
 	),
-	prefixTerms("neispravn", "pokvaren"),
+	prefixTerms("neispravn", "pokvaren", "razbijen", "polomljen", "napuk"),
 )
 
 var (
@@ -1146,7 +1174,8 @@ func isPrecededByNegation(prefix string) bool {
 			"nije u", "nije na",
 			"bez ikakvih", "bez ikakvog", "bez ikakve", "bez skrivenih", "bez mehanickih", "bez ijednog", "bez nijednog",
 			"nema nikakvih", "nema nikakav", "nema nikakvog", "nema nikakve", "nema skrivenih", "nema mehanickih",
-			"nema ni", "nije ni", "nije niti", "nema nijednog", "nema nijedan":
+			"nema ni", "nije ni", "nije niti", "nema nijednog", "nema nijedan",
+			"nije nista", "nista nije", "nigdje nije", "nigde nije":
 			return true
 		}
 	}
