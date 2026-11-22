@@ -564,7 +564,7 @@ func adFromDetail(d domain.ListingDetail) domain.Ad {
 		Price:       d.Price,
 		State:       d.State,
 		Status:      d.Status,
-		Available:   d.Available,
+		Available:   d.IsAvailable(),
 		ListingType: d.ListingType,
 		Images:      d.Images,
 		UserType:    d.User.Type,

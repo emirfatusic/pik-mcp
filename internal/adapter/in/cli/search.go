@@ -52,7 +52,7 @@ type SearchCmd struct {
 	Summary     bool `name:"summary" help:"Compact summary view with description snippet and delivery (implies --details)."`
 	Delivery    bool `name:"delivery" help:"Only listings with delivery/shipping enabled (implies --details)."`
 	Available   bool `name:"available" help:"Only available=true (the default)."`
-	IncludeSold bool `name:"include-sold" help:"Include sold/reserved listings, flagged."`
+	IncludeSold bool `name:"include-sold" aliases:"all-statuses" help:"Include sold/reserved/inactive listings, flagged."`
 	OnlySold    bool `name:"only-sold" help:"Only sold/reserved listings (QC/debug)."`
 
 	MinYear      *int   `name:"min-year" help:"Minimum year."`

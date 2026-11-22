@@ -360,7 +360,7 @@ func ComputeWatchDiff(watchName string, prev map[string]WatchSnapshot, ads []Ad,
 			Title:     ad.Title,
 			Price:     ad.Price,
 			URL:       ad.URL(),
-			Available: ad.Available,
+			Available: ad.IsAvailable(),
 		}
 	}
 

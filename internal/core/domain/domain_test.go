@@ -835,3 +835,76 @@ func TestExcludeNoiseLaptopAccessoriesAndTablets(t *testing.T) {
 		t.Fatalf("expected only real laptops (IDs 4, 5), got %+v", fres.Ads)
 	}
 }
+
+func TestAvailableTrueWithInactiveStatusIsUnavailable(t *testing.T) {
+	statuses := []string{"inactive", "finished", "expired", "hidden", "sold"}
+	ads := []Ad{
+		{ID: 1, CategoryID: 18, Title: "Active Car", Price: 12000, Available: true, Status: "active"},
+	}
+	for i, st := range statuses {
+		ad := Ad{
+			ID:         10 + i,
+			CategoryID: 18,
+			Title:      "Stale " + st,
+			Price:      12500,
+			Available:  true,
+			Status:     st,
+		}
+		if ad.IsAvailable() {
+			t.Errorf("Ad{Available: true, Status: %q}.IsAvailable() = true, want false", st)
+		}
+		det := ListingDetail{
+			ID:         ad.ID,
+			CategoryID: 18,
+			Title:      ad.Title,
+			Price:      ad.Price,
+			Available:  true,
+			Status:     st,
+		}
+		if det.IsAvailable() {
+			t.Errorf("ListingDetail{Available: true, Status: %q}.IsAvailable() = true, want false", st)
+		}
+		if doc := NewDetailDoc(det); doc.Available {
+			t.Errorf("NewDetailDoc(%q).Available = true, want false", st)
+		}
+		if item := NewSearchItem(ad, &det); item.Available || item.Status != st {
+			t.Errorf("NewSearchItem(%q) = {Available:%v, Status:%q}, want {false, %q}", st, item.Available, item.Status, st)
+		}
+		ads = append(ads, ad)
+	}
+
+	// Default AvailabilityAvailable excludes every non-active status even when Available==true.
+	availRes := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilityAvailable})
+	if len(availRes.Ads) != 1 || availRes.Ads[0].ID != 1 {
+		t.Fatalf("AvailabilityAvailable kept %+v, want only ID 1", availRes.Ads)
+	}
+
+	// AvailabilityAll keeps all of them, and NewSearchItem emits available: false for non-active ones.
+	allRes := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilityAll})
+	if len(allRes.Ads) != 1+len(statuses) {
+		t.Fatalf("AvailabilityAll kept %d, want %d", len(allRes.Ads), 1+len(statuses))
+	}
+	for _, ad := range allRes.Ads[1:] {
+		if item := NewSearchItem(ad, nil); item.Available {
+			t.Errorf("NewSearchItem for %+v had Available=true, want false", ad)
+		}
+	}
+
+	// AvailabilitySold captures non-active listings even when raw Available==true.
+	soldRes := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilitySold})
+	if len(soldRes.Ads) != len(statuses) {
+		t.Fatalf("AvailabilitySold kept %d, want %d", len(soldRes.Ads), len(statuses))
+	}
+
+	// Post-detail hydration also excludes listings whose detail flips status to inactive.
+	cardAds := []Ad{
+		{ID: 78811920, CategoryID: 18, Title: "Mercedes-Benz B 180", Price: 12500, Available: true, Status: "active"},
+	}
+	details := map[int]*ListingDetail{
+		78811920: {ID: 78811920, CategoryID: 18, Title: "Mercedes-Benz B 180", Price: 12500, Available: true, Status: "inactive"},
+	}
+	hydrated := ApplyFilters(cardAds, details, ListingFilters{Availability: AvailabilityAvailable})
+	if len(hydrated.Ads) != 0 {
+		t.Fatalf("expected hydrated inactive listing to be excluded, got %+v", hydrated.Ads)
+	}
+}

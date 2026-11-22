@@ -310,6 +310,56 @@ func TestSearchCmdJSONDefaultsToAvailable(t *testing.T) {
 	}
 }
 
+func TestSearchCmdExcludesInactiveAvailableTrueAndSurfacesWithIncludeSold(t *testing.T) {
+	gw := &fakeGateway{result: domain.SearchResult{
+		Ads: []domain.Ad{
+			{ID: 1, Title: "Active Car", CategoryID: 18, Price: 12000, Available: true, Status: "active"},
+			{ID: 78811920, Title: "Mercedes-Benz B 180", CategoryID: 18, Price: 12500, Available: true, Status: "inactive"},
+		},
+		Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 40},
+	}}
+
+	// Default search excludes available:true + status:"inactive".
+	var defaultJSON bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "search", "mercedes", "--json"}, gw, &defaultJSON); code != 0 {
+		t.Fatalf("default search exit code = %d", code)
+	}
+	var defDoc domain.SearchDocument
+	if err := json.Unmarshal(defaultJSON.Bytes(), &defDoc); err != nil {
+		t.Fatalf("unmarshal default: %v", err)
+	}
+	if len(defDoc.Items) != 1 || defDoc.Items[0].ID != 1 {
+		t.Fatalf("default search kept %+v, want only ID 1", defDoc.Items)
+	}
+
+	// --include-sold / --all-statuses surfaces it with available:false and STATUS=inactive.
+	for _, flag := range []string{"--include-sold", "--all-statuses"} {
+		var jsonOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "mercedes", flag, "--json"}, gw, &jsonOut); code != 0 {
+			t.Fatalf("%s JSON exit code = %d", flag, code)
+		}
+		var doc domain.SearchDocument
+		if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+			t.Fatalf("unmarshal %s: %v", flag, err)
+		}
+		if len(doc.Items) != 2 {
+			t.Fatalf("%s kept %d items, want 2", flag, len(doc.Items))
+		}
+		if doc.Items[1].ID != 78811920 || doc.Items[1].Available || doc.Items[1].Status != "inactive" {
+			t.Fatalf("%s item[1] = %+v, want ID=78811920 Available=false Status=inactive", flag, doc.Items[1])
+		}
+
+		var tableOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "mercedes", flag}, gw, &tableOut); code != 0 {
+			t.Fatalf("%s table exit code = %d", flag, code)
+		}
+		table := tableOut.String()
+		if !strings.Contains(table, "STATUS") || !strings.Contains(table, "inactive") {
+			t.Fatalf("%s table missing STATUS/inactive:\n%s", flag, table)
+		}
+	}
+}
+
 func TestSearchCmdDottedFieldsInHumanOutput(t *testing.T) {
 	gw := &fakeGateway{result: domain.SearchResult{
 		Ads:  []domain.Ad{{ID: 1, Title: "nested", Price: 6999, Available: true, Status: "active"}},

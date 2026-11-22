@@ -546,10 +546,17 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	if d.Model.Name != "" {
 		ad.ModelName = d.Model.Name
 	}
-	ad.Available = d.Available
+	if ad.CategoryID == 0 {
+		if d.CategoryID != 0 {
+			ad.CategoryID = d.CategoryID
+		} else if d.Category.ID != 0 {
+			ad.CategoryID = d.Category.ID
+		}
+	}
 	if d.Status != "" {
 		ad.Status = d.Status
 	}
+	ad.Available = d.IsAvailable()
 	if len(d.Images) > 0 {
 		ad.Images = d.Images
 	}

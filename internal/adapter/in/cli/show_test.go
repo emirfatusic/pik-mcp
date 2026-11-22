@@ -245,3 +245,49 @@ func TestPrintDetailHidesVehicleSummaryForNonVehicles(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintDetailAndJSONContradictoryInactiveStatus(t *testing.T) {
+	for _, status := range []string{"inactive", "finished", "expired"} {
+		t.Run(status, func(t *testing.T) {
+			d := domain.ListingDetail{
+				ID:          78811920,
+				CategoryID:  18,
+				Title:       "Mercedes-Benz B 180",
+				Price:       12500,
+				Available:   true,
+				Status:      status,
+				ListingType: "sell",
+				Views:       4549,
+				Cities:      []domain.City{{ID: 1, Name: "Banja Luka", CantonID: 11}},
+			}
+
+			var buf bytes.Buffer
+			printDetail(&buf, d, false, false, domain.CurrencyKM)
+			got := buf.String()
+			header := strings.Split(got, "\n")[1]
+			if strings.Contains(header, "available") {
+				t.Errorf("header must not say available when status=%s: %q", status, header)
+			}
+			if !strings.Contains(header, "· "+status) {
+				t.Errorf("header = %q, want %q", header, "· "+status)
+			}
+
+			gw := &fakeGateway{listing: map[int]domain.ListingDetail{d.ID: d}}
+			var jsonOut bytes.Buffer
+			cmd := &ShowCmd{IDs: []string{"78811920"}, OutputFlags: OutputFlags{JSON: true}}
+			if err := cmd.Run(context.Background(), gw, &jsonOut); err != nil {
+				t.Fatalf("ShowCmd JSON: %v", err)
+			}
+			var doc domain.DetailDoc
+			if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if doc.Available {
+				t.Errorf("DetailDoc.Available = true for status=%s, want false", status)
+			}
+			if doc.Status != status {
+				t.Errorf("DetailDoc.Status = %q, want %q", doc.Status, status)
+			}
+		})
+	}
+}

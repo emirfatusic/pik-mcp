@@ -227,7 +227,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		Fuel:          stringPtr(a.Fuel),
 		EngineCC:      a.EngineCC,
 		PowerKW:       a.PowerKW,
-		Available:     a.Available,
+		Available:     a.IsAvailable(),
 		Status:        a.Status,
 		ListingType:   a.ListingKind(),
 		State:         a.State,
@@ -277,7 +277,10 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	}
 	techCatID := a.CategoryID
 	if techCatID == 0 && d != nil {
-		techCatID = d.Category.ID
+		techCatID = d.CategoryID
+		if techCatID == 0 {
+			techCatID = d.Category.ID
+		}
 	}
 	if IsTechCategory(techCatID) {
 		if d != nil {
@@ -354,8 +357,10 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			v := round2(item.Price.Amount / *item.AreaM2)
 			item.PricePerM2 = &v
 		}
-		item.Available = d.Available
-		item.Status = d.Status
+		if d.Status != "" {
+			item.Status = d.Status
+		}
+		item.Available = IsEffectivelyAvailable(techCatID, d.Available, item.Status)
 		if d.ListingType != "" {
 			item.ListingType = d.ListingType
 		}
@@ -417,7 +422,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 		CreatedAt:    timeString(d.CreatedAt),
 		UpdatedAt:    timeString(d.Additional.UpdatedAt),
 		Date:         timeString(d.Date),
-		Available:    d.Available,
+		Available:    d.IsAvailable(),
 		Status:       d.Status,
 		ListingType:  d.ListingType,
 		State:        d.State,

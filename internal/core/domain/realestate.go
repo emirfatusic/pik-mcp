@@ -28,15 +28,12 @@ func IsRealEstateCategory(categoryID int) bool {
 	return realEstateCategoryIDs[categoryID]
 }
 
-// IsInactiveStatus reports whether an OLX listing status marks it as no
-// longer active (sold, reserved, expired, deleted, or inactive).
+// IsInactiveStatus reports whether an OLX listing status is non-empty and
+// not "active" (e.g. inactive, finished, expired, hidden, sold, reserved,
+// deleted, or draft).
 func IsInactiveStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "sold", "reserved", "inactive", "expired", "deleted":
-		return true
-	default:
-		return false
-	}
+	s := strings.ToLower(strings.TrimSpace(status))
+	return s != "" && s != "active"
 }
 
 // IsEffectivelyAvailable reports whether a listing is active/available,

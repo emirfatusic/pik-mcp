@@ -95,6 +95,19 @@ func (d ListingDetail) URL() string {
 	return fmt.Sprintf("https://olx.ba/artikal/%d", d.ID)
 }
 
+// IsAvailable reports whether the listing is effectively available, returning
+// false whenever Status is non-empty and not "active" (e.g. inactive,
+// finished, expired, hidden, sold, reserved) regardless of the raw Available
+// boolean, while honoring active real-estate listings where OLX emits
+// available=false.
+func (d ListingDetail) IsAvailable() bool {
+	catID := d.CategoryID
+	if catID == 0 {
+		catID = d.Category.ID
+	}
+	return IsEffectivelyAvailable(catID, d.Available, d.Status)
+}
+
 // HasDelivery reports whether the listing or its seller has delivery enabled.
 func (d ListingDetail) HasDelivery() bool {
 	if d.FreeDelivery || d.User.DeliveryEnabled {

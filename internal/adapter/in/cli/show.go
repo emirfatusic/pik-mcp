@@ -467,7 +467,7 @@ func writeDetailsCSV(t outputTarget, raws []domain.ListingDetail, fields []strin
 	// Reuse the search CSV renderer through schema rows.
 	items := make([]domain.SearchItem, 0, len(raws))
 	for _, d := range raws {
-		ad := domain.Ad{ID: d.ID, Title: d.Title, Price: d.Price, Available: d.Available, Status: d.Status, Images: d.Images}
+		ad := domain.Ad{ID: d.ID, CategoryID: d.CategoryID, Title: d.Title, Price: d.Price, Available: d.Available, Status: d.Status, Images: d.Images}
 		if c := d.MainCity(); c != nil {
 			ad.CityID, ad.CityName, ad.CantonID = c.ID, c.Name, c.CantonID
 		}
@@ -490,7 +490,7 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, 
 	if d.DistanceKM != nil {
 		loc += fmt.Sprintf(" · %.0f km away", *d.DistanceKM)
 	}
-	fmt.Fprintf(w, "%s · %s%s\n\n", domain.FormatMoney(d.Price, currency), loc, statusLabel(d.Available, d.Status))
+	fmt.Fprintf(w, "%s · %s%s\n\n", domain.FormatMoney(d.Price, currency), loc, statusLabel(d.IsAvailable(), d.Status))
 
 	if hasVehicleSummary(d, attrs) {
 		fmt.Fprintf(w, "Vehicle      fuel %s · %s · %s kW (%s hp) · %s · %s doors · %s\n",
@@ -580,10 +580,15 @@ func statusLabel(available bool, status string) string {
 	if available {
 		return " · available"
 	}
-	if status == "reserved" {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch s {
+	case "reserved":
 		return " · RESERVED"
+	case "", "active", "sold":
+		return " · SOLD"
+	default:
+		return " · " + s
 	}
-	return " · SOLD"
 }
 
 func attrString(attrs map[string]any, code string) string {

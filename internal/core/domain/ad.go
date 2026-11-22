@@ -116,6 +116,14 @@ func (a Ad) AvailabilityKnown() bool {
 	return a.Status != "" || a.Available
 }
 
+// IsAvailable reports whether the ad is effectively available, returning false
+// whenever Status is non-empty and not "active" (e.g. inactive, finished,
+// expired, hidden, sold, reserved) regardless of the raw Available boolean,
+// while honoring active real-estate listings where OLX emits available=false.
+func (a Ad) IsAvailable() bool {
+	return IsEffectivelyAvailable(a.CategoryID, a.Available, a.Status)
+}
+
 // Enrich derives the decision fields the search card already carries inside
 // special_labels/labels: year, mileage and fuel.
 func (a *Ad) Enrich() {
