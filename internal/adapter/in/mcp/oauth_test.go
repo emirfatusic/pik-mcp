@@ -332,3 +332,44 @@ func TestOAuthClientStoreCapsRegistrations(t *testing.T) {
 		t.Fatalf("expected errTooManyClients, got %v", err)
 	}
 }
+
+func TestOAuthStaticBearerTokenFallback(t *testing.T) {
+	ts, oa := newOAuthTestServer(t)
+	oa.bearerToken = "cli-bearer-secret"
+
+	// Static Bearer token works via Authorization header.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer cli-bearer-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("bearer token: status %d, want 204", resp.StatusCode)
+	}
+
+	// Static Bearer token also works via X-MCP-Token header.
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("X-MCP-Token", "cli-bearer-secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("X-MCP-Token: status %d, want 204", resp.StatusCode)
+	}
+
+	// Gate token alone is NOT accepted as a bearer token on /.
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer gate-token")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("gate token on /: status %d, want 401", resp.StatusCode)
+	}
+}

@@ -1,0 +1,61 @@
+services:
+  pik-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_CLOUDFLARED: ${INSTALL_CLOUDFLARED:-false}
+    container_name: pik-mcp
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-Europe/Sarajevo}
+      OLX_PROFILE: ${OLX_PROFILE:-}
+      OLX_TOKEN: ${OLX_TOKEN:-}
+      OLX_USERNAME: ${OLX_USERNAME:-}
+      OLX_PASSWORD: ${OLX_PASSWORD:-}
+      OLX_MCP_ENABLE_WRITES: ${OLX_MCP_ENABLE_WRITES:-0}
+      OLX_MCP_PUBLIC_URL: ${OLX_MCP_PUBLIC_URL:-}
+      OLX_MCP_BEARER_TOKEN: ${OLX_MCP_BEARER_TOKEN:-}
+      OLX_NO_ELICIT: ${OLX_NO_ELICIT:-}
+      OLX_ELICIT_TIMEOUT_MS: ${OLX_ELICIT_TIMEOUT_MS:-}
+    command:
+      - mcp
+      - --http
+      - ":8080"
+      - --oauth
+      - --token
+      - "${MCP_TOKEN:-}"
+      # If you don't use a named Cloudflare tunnel (CLOUDFLARE_TUNNEL_TOKEN),
+      # add "--tunnel" above (with INSTALL_CLOUDFLARED=true) for an ephemeral trycloudflare.com URL.
+    volumes:
+      - olx-data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: pik-mcp-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  olx-data:

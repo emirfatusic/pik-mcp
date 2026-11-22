@@ -46,6 +46,7 @@ type oauthServer struct {
 	srv          *oauthserver.Server
 	issuer       string
 	gateToken    string
+	bearerToken  string
 	clients      *fileClientStore
 	enableWrites bool
 }
@@ -140,12 +141,17 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 	// The middleware and PRM are built per request so they always reflect the
 	// current issuer (known only once the tunnel URL or test server exists).
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" && o.bearerToken != "" && constEqual(r.Header.Get("X-MCP-Token"), o.bearerToken) {
+			clone := r.Clone(r.Context())
+			clone.Header.Set("Authorization", "Bearer "+o.bearerToken)
+			r = clone
+		}
 		auth.RequireBearerToken(o.verifier, &auth.RequireBearerTokenOptions{
 			ResourceMetadataURL: o.issuer + "/oauth/resource_metadata",
 		})(mcpHandler).ServeHTTP(w, r)
 	}))
 
-	mux.Handle("/oauth/resource_metadata", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	prmHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 			Resource:               o.issuer + "/",
 			AuthorizationServers:   []string{o.issuer},
@@ -153,7 +159,9 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 			ScopesSupported:        []string{scopeRead, scopeWrite},
 			BearerMethodsSupported: []string{"header"},
 		}).ServeHTTP(w, r)
-	}))
+	})
+	mux.Handle("/oauth/resource_metadata", prmHandler)
+	mux.Handle("/.well-known/oauth-protected-resource", prmHandler)
 
 	mux.HandleFunc("/.well-known/oauth-authorization-server", o.handleDiscovery)
 	mux.HandleFunc("/oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
@@ -200,8 +208,23 @@ func (o *oauthServer) checkRedirectURI(r *http.Request) error {
 	return oauth2errors.ErrInvalidRedirectURI
 }
 
-// verifier validates an OAuth bearer token against the authorization server.
+// verifier validates an OAuth bearer token against the authorization server,
+// or falls back to the optional static bearer token when configured.
 func (o *oauthServer) verifier(ctx context.Context, token string, req *http.Request) (*auth.TokenInfo, error) {
+	if o.bearerToken != "" && constEqual(token, o.bearerToken) {
+		scopes := []string{scopeRead}
+		if o.enableWrites {
+			scopes = append(scopes, scopeWrite)
+		}
+		return &auth.TokenInfo{
+			Scopes:     scopes,
+			Expiration: time.Now().Add(time.Hour),
+			UserID:     "owner",
+			Extra: map[string]any{
+				"client_id": "bearer-token",
+			},
+		}, nil
+	}
 	clone := req.Clone(ctx)
 	clone.Header.Set("Authorization", "Bearer "+token)
 	ti, err := o.srv.ValidationBearerToken(clone)

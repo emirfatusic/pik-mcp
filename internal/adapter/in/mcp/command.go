@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +30,9 @@ import (
 type McpCmd struct {
 	HTTP         string `name:"http" help:"Serve streamable HTTP on this address (e.g. :8080) instead of stdio."`
 	Tunnel       bool   `name:"tunnel" help:"Expose --http via a cloudflared quick tunnel (requires cloudflared in PATH)."`
+	PublicURL    string `name:"public-url" env:"OLX_MCP_PUBLIC_URL" help:"External base URL (e.g. https://mcp.example.com) used as the OAuth issuer when running behind a named tunnel or reverse proxy."`
 	Token        string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
+	BearerToken  string `name:"bearer-token" env:"OLX_MCP_BEARER_TOKEN" help:"Optional static bearer token accepted alongside --oauth (via Authorization: Bearer <token> or X-MCP-Token) for clients without interactive OAuth."`
 	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; clients authorize in the browser."`
 	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by OLX_MCP_ENABLE_WRITES=1."`
 }
@@ -52,7 +55,19 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		if c.Token != "" {
 			return errors.New("--token requires --http")
 		}
+		if c.BearerToken != "" {
+			return errors.New("--bearer-token requires --http")
+		}
+		if c.PublicURL != "" {
+			return errors.New("--public-url requires --http")
+		}
 		return server.Run(ctx, &mcpsdk.StdioTransport{})
+	}
+
+	bearerToken := strings.TrimSpace(c.BearerToken)
+	publicURL, err := normalizePublicURL(c.PublicURL)
+	if err != nil {
+		return err
 	}
 
 	// A public tunnel, an OAuth consent gate, or a listener reachable from
@@ -60,7 +75,7 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 	// anyone use the server and the logged-in OLX account. Auto-generate one
 	// when the user did not set --token.
 	token := c.Token
-	if (c.Tunnel || c.OAuth || !isLoopbackListenAddr(c.HTTP)) && token == "" {
+	if (c.Tunnel || publicURL != "" || c.OAuth || !isLoopbackListenAddr(c.HTTP)) && token == "" && (c.OAuth || bearerToken == "") {
 		var err error
 		token, err = randomToken()
 		if err != nil {
@@ -72,17 +87,19 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 	// Resolve the public base URL before building the handler: OAuth clients
 	// discover the server through it, and the tunnel URL is only known once
 	// cloudflared reports it.
-	publicURL := ""
 	if c.Tunnel {
 		target, err := localTarget(c.HTTP)
 		if err != nil {
 			return fmt.Errorf("--http %q is not a listen address: %w", c.HTTP, err)
 		}
-		publicURL, err = startQuickTunnel(ctx, target)
+		tunnelURL, err := startQuickTunnel(ctx, target)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "mcp: tunnel URL: %s\n", publicURL)
+		if publicURL == "" {
+			publicURL = tunnelURL
+		}
+		fmt.Fprintf(os.Stderr, "mcp: tunnel URL: %s\n", tunnelURL)
 	}
 
 	// Stateless: no Mcp-Session-Id bookkeeping; the gateway holds no
@@ -91,10 +108,10 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		func(*http.Request) *mcpsdk.Server { return server },
 		&mcpsdk.StreamableHTTPOptions{
 			Stateless: true,
-			// Tunneled requests arrive via loopback with the tunnel's public
-			// Host header, which the SDK's DNS rebinding protection would 403.
+			// Tunneled / proxied requests can arrive via loopback with the
+			// public Host header, which DNS rebinding protection would 403.
 			// The OAuth/token check is the access control instead.
-			DisableLocalhostProtection: c.Tunnel,
+			DisableLocalhostProtection: c.Tunnel || publicURL != "",
 		},
 	)
 
@@ -115,10 +132,14 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		if err != nil {
 			return fmt.Errorf("oauth: %w", err)
 		}
+		oa.bearerToken = bearerToken
 		handler = oa.Handler(handler)
 		fmt.Fprintf(os.Stderr, "mcp: OAuth enabled, discovery at %s/.well-known/oauth-authorization-server\n", issuer)
-	} else if token != "" {
-		handler = requireToken(handler, token)
+		if bearerToken != "" {
+			fmt.Fprintln(os.Stderr, "mcp: static bearer token enabled alongside OAuth")
+		}
+	} else if token != "" || bearerToken != "" {
+		handler = requireToken(handler, token, bearerToken)
 	}
 
 	srv := &http.Server{
@@ -153,11 +174,11 @@ func oauthDataDir() (string, error) {
 	return dir, nil
 }
 
-// requireToken wraps h and rejects requests that do not carry the token via
-// Authorization: Bearer <token> or the X-MCP-Token header.
-func requireToken(h http.Handler, token string) http.Handler {
+// requireToken wraps h and rejects requests that do not carry one of the
+// accepted tokens via Authorization: Bearer <token> or the X-MCP-Token header.
+func requireToken(h http.Handler, tokens ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !tokenOK(r, token) {
+		if !tokenOK(r, tokens...) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pik-mcp"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -166,14 +187,22 @@ func requireToken(h http.Handler, token string) http.Handler {
 	})
 }
 
-func tokenOK(r *http.Request, want string) bool {
+func tokenOK(r *http.Request, wants ...string) bool {
 	var got string
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		got = strings.TrimSpace(auth[len("Bearer "):])
 	} else {
 		got = r.Header.Get("X-MCP-Token")
 	}
-	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	if got == "" {
+		return false
+	}
+	for _, want := range wants {
+		if want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func randomToken() (string, error) {
@@ -182,6 +211,18 @@ func randomToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+func normalizePublicURL(raw string) (string, error) {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("--public-url %q must be an http:// or https:// URL with a host", raw)
+	}
+	return s, nil
 }
 
 // isLoopbackListenAddr reports whether addr only accepts connections from the

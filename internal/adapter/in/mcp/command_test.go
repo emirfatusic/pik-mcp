@@ -138,3 +138,28 @@ func TestIsLoopbackListenAddr(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizePublicURL(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+		err  bool
+	}{
+		{"", "", false},
+		{"  ", "", false},
+		{"https://pik-mcp.example.com/", "https://pik-mcp.example.com", false},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:8080", false},
+		{"ftp://example.com", "", true},
+		{"pik-mcp.example.com", "", true},
+		{"https://", "", true},
+	}
+	for _, tc := range cases {
+		got, err := normalizePublicURL(tc.raw)
+		if (err != nil) != tc.err {
+			t.Errorf("normalizePublicURL(%q) err = %v, want err=%v", tc.raw, err, tc.err)
+		}
+		if err == nil && got != tc.want {
+			t.Errorf("normalizePublicURL(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

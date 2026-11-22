@@ -1,0 +1,13 @@
+.git
+.github
+bin/
+dist/
+completions/
+.env
+.env.*
+!.env.example
+*.out
+*.test
+*.coverprofile
+coverage.*
+profile.cov
