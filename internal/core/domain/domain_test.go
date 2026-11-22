@@ -1109,3 +1109,77 @@ func TestNewSearchItemCityHandling(t *testing.T) {
 		t.Fatalf("expected hydrated City to preserve canton name, got %+v", hydrated.City)
 	}
 }
+
+func TestApplyFiltersExcludeBrandAndModel(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, Title: "2014 automatik full oprema", BrandID: 55, Status: "active", Available: true},
+		{ID: 2, Title: "Prodajem auto hitno", BrandID: 99, BrandName: "Škoda", Status: "active", Available: true},
+		{ID: 3, Title: "Smart ForTwo 2015 automatik", BrandID: 0, BrandName: "", Status: "active", Available: true},
+		{ID: 4, Title: "Smartwatch Apple Ultra", BrandID: 0, BrandName: "", Status: "active", Available: true},
+		{ID: 5, Title: "Audi A4 smart key", BrandID: 9, BrandName: "Audi", Status: "active", Available: true},
+		{ID: 6, Title: "Audi A6 2.0 TDI", BrandID: 9, BrandName: "", Status: "active", Available: true},
+	}
+	res := ApplyFilters(ads, nil, ListingFilters{
+		ExcludeBrandIDs: []int{55},
+		ExcludeBrands:   []string{"Smart", "skoda"},
+	})
+	if !res.Verified["exclude_brand"] {
+		t.Errorf("expected verified[exclude_brand] = true")
+	}
+	var keptIDs []int
+	for _, a := range res.Ads {
+		keptIDs = append(keptIDs, a.ID)
+	}
+	// 1 excluded by BrandID=55 despite generic title;
+	// 2 excluded by BrandName="Škoda" matching "skoda" (diacritic + case insensitivity);
+	// 3 excluded by title word-boundary fallback when brand metadata is missing;
+	// 4 kept ("Smartwatch" does not match word boundary "smart");
+	// 5 kept ("Audi" BrandName present -> no title fallback on "smart key");
+	// 6 kept (BrandID=9 checked against resolved IDs -> no title fallback).
+	if len(keptIDs) != 3 || keptIDs[0] != 4 || keptIDs[1] != 5 || keptIDs[2] != 6 {
+		t.Fatalf("ExcludeBrands kept IDs = %v, want [4 5 6]", keptIDs)
+	}
+
+	// Brand ID passed via ExcludeBrands string slice (without ExcludeBrandIDs).
+	resIDStr := ApplyFilters([]Ad{
+		{ID: 10, Title: "2014 automatik", BrandID: 55},
+		{ID: 11, Title: "2014 automatik 55 kW", BrandID: 9},
+	}, nil, ListingFilters{ExcludeBrands: []string{"55"}})
+	if len(resIDStr.Ads) != 1 || resIDStr.Ads[0].ID != 11 {
+		t.Fatalf("ExcludeBrands numeric ID string kept = %+v, want [11]", resIDStr.Ads)
+	}
+
+	// Model exclusions: ID match, hydrated detail Brand/Model match, diacritic/case insensitivity, and title fallback.
+	modelAds := []Ad{
+		{ID: 20, Title: "Auto bez modela u naslovu", ModelID: 1599, Status: "active", Available: true},
+		{ID: 21, Title: "Peugeot 3008 1.6 HDi", Status: "active", Available: true},
+		{ID: 22, Title: "Peugeot 308 1.6 HDi", Status: "active", Available: true},
+		{ID: 23, Title: "Smart ForTwo 1.0", Status: "active", Available: true},
+		{ID: 24, Title: "Gradski auto", Status: "active", Available: true},
+		{ID: 25, Title: "Peugeot 208 zamjena za 3008", Status: "active", Available: true},
+	}
+	modelDetails := map[int]*ListingDetail{
+		24: {ID: 24, ModelID: 777, Model: Ref{ID: 777, Name: "ForTwo"}, Brand: Ref{ID: 55, Name: "Smart"}, Status: "active", Available: true},
+		25: {ID: 25, ModelID: 888, Model: Ref{ID: 888, Name: "208"}, Brand: Ref{ID: 23, Name: "Peugeot"}, Status: "active", Available: true},
+	}
+	resModel := ApplyFilters(modelAds, modelDetails, ListingFilters{
+		ExcludeModelIDs: []int{1599},
+		ExcludeModels:   []string{"fortwo", "3008"},
+	})
+	if !resModel.Verified["exclude_model"] {
+		t.Errorf("expected verified[exclude_model] = true")
+	}
+	var keptModelIDs []int
+	for _, a := range resModel.Ads {
+		keptModelIDs = append(keptModelIDs, a.ID)
+	}
+	// 20 excluded by ModelID=1599;
+	// 21 excluded by title fallback "3008";
+	// 22 kept ("308" != "3008");
+	// 23 excluded by title fallback "ForTwo" (case-insensitive);
+	// 24 excluded by hydrated d.Model.Name="ForTwo";
+	// 25 kept (hydrated d.Model.Name="208" -> no title fallback on "zamjena za 3008").
+	if len(keptModelIDs) != 2 || keptModelIDs[0] != 22 || keptModelIDs[1] != 25 {
+		t.Fatalf("ExcludeModels kept IDs = %v, want [22 25]", keptModelIDs)
+	}
+}

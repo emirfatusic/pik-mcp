@@ -494,18 +494,102 @@ func (r *resolver) ResolveModels(categoryID *int, brandIDs []int, values []strin
 	return dedupeInts(out), nil
 }
 
+// ResolveExcludeBrands resolves --exclude-brand values. When categories are
+// given and expose brand lists, names resolve to IDs + canonical names; when
+// no category is set, names are kept for BrandName and title fallback matching.
+func (r *resolver) ResolveExcludeBrands(categoryIDs []*int, values []string) ([]int, []string, error) {
+	raw := domain.SplitCommaValues(values)
+	if len(raw) == 0 {
+		return nil, nil, nil
+	}
+	var catIDs []int
+	var catBrandSlices [][]domain.Brand
+	for _, ptr := range categoryIDs {
+		if ptr == nil {
+			continue
+		}
+		m, err := r.brandsOf(*ptr)
+		if err != nil {
+			return nil, nil, err
+		}
+		catIDs = append(catIDs, *ptr)
+		list := make([]domain.Brand, 0, len(m))
+		for _, b := range m {
+			list = append(list, b)
+		}
+		catBrandSlices = append(catBrandSlices, list)
+	}
+	if len(catIDs) == 0 {
+		return domain.ResolveBrandExclusions(nil, 0, values)
+	}
+	if len(catIDs) == 1 {
+		return domain.ResolveBrandExclusions(catBrandSlices[0], catIDs[0], values)
+	}
+
+	var ids []int
+	var names []string
+	for _, p := range raw {
+		matched := 0
+		nonEmptyCats := 0
+		for i, list := range catBrandSlices {
+			if len(list) > 0 {
+				nonEmptyCats++
+			}
+			cIDs, cNames, err := domain.ResolveBrandExclusions(list, catIDs[i], []string{p})
+			if err != nil {
+				continue
+			}
+			ids = append(ids, cIDs...)
+			names = append(names, cNames...)
+			matched++
+		}
+		if nonEmptyCats > 0 && matched == 0 {
+			return nil, nil, fmt.Errorf("unknown brand %q", p)
+		}
+	}
+	return domain.DedupeInts(ids), domain.DedupeStrings(names), nil
+}
+
+// ResolveExcludeModels resolves --exclude-model values. When a single category
+// and brand(s) are set, names resolve to model IDs + canonical names; otherwise
+// values are kept for ModelID, ModelName, and title fallback matching.
+func (r *resolver) ResolveExcludeModels(categoryID *int, brandIDs []int, values []string) ([]int, []string, error) {
+	if categoryID == nil || len(brandIDs) == 0 {
+		return domain.ResolveModelExclusions(nil, values)
+	}
+	var allModels []domain.Model
+	for _, brandID := range brandIDs {
+		models, err := r.gateway.Models(r.ctx, *categoryID, brandID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("loading models of brand %d: %w", brandID, err)
+		}
+		allModels = append(allModels, models...)
+	}
+	return domain.ResolveModelExclusions(allModels, values)
+}
+
 // EnrichBrands fills brand names for a category using one API call.
 func (r *resolver) EnrichBrands(categoryID *int, ads []domain.Ad) {
-	if categoryID == nil {
-		return
-	}
-	brands, err := r.brandsOf(*categoryID)
-	if err != nil {
+	if categoryID != nil {
+		brands, err := r.brandsOf(*categoryID)
+		if err != nil {
+			return
+		}
+		for i := range ads {
+			if b, ok := brands[ads[i].BrandID]; ok {
+				ads[i].BrandName = b.Name
+			}
+		}
 		return
 	}
 	for i := range ads {
-		if b, ok := brands[ads[i].BrandID]; ok {
-			ads[i].BrandName = b.Name
+		if ads[i].BrandID == 0 || ads[i].BrandName != "" || ads[i].CategoryID == 0 {
+			continue
+		}
+		if brands, ok := r.brands[ads[i].CategoryID]; ok {
+			if b, ok := brands[ads[i].BrandID]; ok {
+				ads[i].BrandName = b.Name
+			}
 		}
 	}
 }
@@ -606,13 +690,5 @@ func (r *resolver) cantonName(id int) string {
 }
 
 func dedupeInts(in []int) []int {
-	seen := map[int]bool{}
-	out := make([]int, 0, len(in))
-	for _, v := range in {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
-	}
-	return out
+	return domain.DedupeInts(in)
 }

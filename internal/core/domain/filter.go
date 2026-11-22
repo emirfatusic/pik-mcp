@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -128,12 +129,16 @@ type ListingFilters struct {
 	StrictCity     bool
 	TargetCities   []string
 	OtherCities    []string
-	DescContains   []string
-	DescExcludes   []string
-	TitleContains  []string
-	ExcludeTitle   []string
-	Require        []string
-	Delivery       bool
+	DescContains    []string
+	DescExcludes    []string
+	TitleContains   []string
+	ExcludeTitle    []string
+	ExcludeBrandIDs []int
+	ExcludeBrands   []string
+	ExcludeModelIDs []int
+	ExcludeModels   []string
+	Require         []string
+	Delivery        bool
 
 	Near         *GeoPoint
 	RadiusKM     float64
@@ -157,13 +162,15 @@ type FilterResult struct {
 func ApplyFilters(ads []Ad, details map[int]*ListingDetail, f ListingFilters) FilterResult {
 	out := make([]Ad, 0, len(ads))
 	verified := map[string]bool{}
+	brandSpec := compileExclusionSpec(f.ExcludeBrandIDs, f.ExcludeBrands, false)
+	modelSpec := compileExclusionSpec(f.ExcludeModelIDs, f.ExcludeModels, true)
 	for i := range ads {
 		ad := ads[i]
 		d := details[ad.ID]
 		if d != nil {
 			mergeDetail(&ad, d)
 		}
-		if !keepAd(&ad, d, f, verified) {
+		if !keepAd(&ad, d, f, brandSpec, modelSpec, verified) {
 			continue
 		}
 		out = append(out, ad)
@@ -187,7 +194,7 @@ func ApplyPreDetailFilters(ads []Ad, f ListingFilters) FilterResult {
 	return ApplyFilters(ads, nil, pre)
 }
 
-func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool) bool {
+func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, brandSpec, modelSpec entityExclusionSpec, verified map[string]bool) bool {
 	switch f.Availability {
 	case AvailabilityAvailable:
 		if IsInactiveStatus(ad.Status) {
@@ -395,6 +402,18 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, verified map[string]bool
 	for _, s := range f.ExcludeTitle {
 		verified["exclude_title"] = true
 		if matchTextPattern(title, s) {
+			return false
+		}
+	}
+	if brandSpec.active() {
+		verified["exclude_brand"] = true
+		if matchesEntityExclusion(ad.BrandID, ad.BrandName, ad.Title, brandSpec) {
+			return false
+		}
+	}
+	if modelSpec.active() {
+		verified["exclude_model"] = true
+		if matchesEntityExclusion(ad.ModelID, ad.ModelName, ad.Title, modelSpec) {
 			return false
 		}
 	}
@@ -625,6 +644,151 @@ func SortAds(ads []Ad, field, order string) {
 }
 
 func sameText(a, b string) bool { return NormaliseText(a) == NormaliseText(b) }
+
+// DedupeInts returns unique integers preserving order.
+func DedupeInts(in []int) []int {
+	seen := map[int]bool{}
+	out := make([]int, 0, len(in))
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// DedupeStrings returns unique non-empty strings preserving order.
+func DedupeStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// SplitCommaValues splits repeatable/comma-separated CLI or MCP flag values
+// into trimmed, non-empty tokens.
+func SplitCommaValues(values []string) []string {
+	var out []string
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+type entityExclusionSpec struct {
+	ids            []int
+	names          []string
+	hasExplicitIDs bool
+}
+
+func (s entityExclusionSpec) active() bool {
+	return len(s.ids) > 0 || len(s.names) > 0
+}
+
+func compileExclusionSpec(explicitIDs []int, values []string, numericIsAlsoName bool) entityExclusionSpec {
+	var spec entityExclusionSpec
+	if len(explicitIDs) > 0 {
+		spec.ids = append(spec.ids, explicitIDs...)
+		spec.hasExplicitIDs = true
+	}
+	for _, raw := range SplitCommaValues(values) {
+		if id, err := strconv.Atoi(raw); err == nil {
+			spec.ids = append(spec.ids, id)
+			if !numericIsAlsoName {
+				continue
+			}
+		}
+		if norm := normaliseWords(raw); norm != "" {
+			spec.names = append(spec.names, norm)
+		}
+	}
+	return spec
+}
+
+func matchesEntityExclusion(entityID int, entityName, title string, spec entityExclusionSpec) bool {
+	if !spec.active() {
+		return false
+	}
+	if entityID != 0 {
+		for _, id := range spec.ids {
+			if entityID == id {
+				return true
+			}
+		}
+	}
+	if entityName != "" {
+		normName := normaliseWords(entityName)
+		for _, want := range spec.names {
+			if matchWordPhrase(normName, want) {
+				return true
+			}
+		}
+		return false
+	}
+	if entityID != 0 && spec.hasExplicitIDs {
+		return false
+	}
+	normTitle := normaliseWords(title)
+	for _, want := range spec.names {
+		if matchWordPhrase(normTitle, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// normaliseWords lowercases s, folds Bosnian diacritics, and collapses
+// non-alphanumeric runs to single spaces for word-boundary matching.
+func normaliseWords(s string) string {
+	s = foldDiacritics(strings.ToLower(strings.TrimSpace(s)))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	prevSpace := true
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevSpace = false
+		} else if !prevSpace {
+			b.WriteByte(' ')
+			prevSpace = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func matchWordPhrase(normHaystack, normNeedle string) bool {
+	if normHaystack == "" || normNeedle == "" {
+		return false
+	}
+	offset := 0
+	for {
+		idx := strings.Index(normHaystack[offset:], normNeedle)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		end := pos + len(normNeedle)
+		startOK := pos == 0 || normHaystack[pos-1] == ' '
+		endOK := end == len(normHaystack) || normHaystack[end] == ' '
+		if startOK && endOK {
+			return true
+		}
+		offset = pos + 1
+	}
+}
 
 // ValidateTextPattern validates a plain substring, word:<term>, or /regex/ / re:regex pattern.
 func ValidateTextPattern(pattern string) error {

@@ -865,3 +865,92 @@ func TestSearchLimitStreamJSONLEarlyStopAndFooter(t *testing.T) {
 		t.Errorf("stderr missing truncation notice:\n%s", errBuf.String())
 	}
 }
+
+func TestSearchExcludeBrandAndModel(t *testing.T) {
+	gw := &fakeGateway{
+		brands: []domain.Brand{
+			{ID: 55, Name: "Smart"},
+			{ID: 11, Name: "BMW"},
+			{ID: 23, Name: "Peugeot"},
+			{ID: 9, Name: "Audi"},
+		},
+		result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 1, Title: "2014 automatik full oprema", CategoryID: 18, BrandID: 55, Price: 9000, Status: "active", Available: true},
+				{ID: 2, Title: "2016 automatik dizel", CategoryID: 18, BrandID: 11, Price: 22000, Status: "active", Available: true},
+				{ID: 3, Title: "Peugeot 3008 1.6 HDi", CategoryID: 18, BrandID: 23, Price: 18000, Status: "active", Available: true},
+				{ID: 4, Title: "Audi A4 smart oprema", CategoryID: 18, BrandID: 9, Price: 19000, Status: "active", Available: true},
+				{ID: 5, Title: "Smart ForTwo cabrio", CategoryID: 18, BrandID: 0, Price: 8500, Status: "active", Available: true},
+			},
+			Meta: domain.SearchMeta{Total: 5, LastPage: 1},
+		},
+	}
+
+	// 1. Comma-separated --exclude-brand Smart,BMW + --explain + --json filters
+	var out, errBuf bytes.Buffer
+	cmd := &SearchCmd{
+		Category:     []string{"18"},
+		ExcludeBrand: []string{"Smart,BMW"},
+		Explain:      true,
+		OutputFlags:  OutputFlags{JSON: true},
+		errWriter:    &errBuf,
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal JSON: %v", err)
+	}
+	// ID 1 (BrandID 55), ID 2 (BrandID 11), ID 5 (missing BrandID, title fallback "Smart") excluded.
+	// ID 3 (Peugeot) and ID 4 (Audi, "smart oprema" does not false-positive because BrandID=9/BrandName="Audi") kept.
+	if len(doc.Items) != 2 || doc.Items[0].ID != 3 || doc.Items[1].ID != 4 {
+		t.Fatalf("comma-separated ExcludeBrand items = %+v, want IDs [3, 4]", doc.Items)
+	}
+	foundReport := false
+	for _, r := range doc.Filters {
+		if r.Name == "exclude_brand" && r.Source == domain.FilterClient && r.Applied {
+			foundReport = true
+			if r.Value != "Smart,BMW" {
+				t.Errorf("exclude_brand report Value = %q, want Smart,BMW", r.Value)
+			}
+		}
+	}
+	if !foundReport {
+		t.Errorf("missing exclude_brand FilterReport in JSON filters: %+v", doc.Filters)
+	}
+	if !strings.Contains(errBuf.String(), "exclude_brand=Smart,BMW") {
+		t.Errorf("expected --explain stderr to include exclude_brand=Smart,BMW, got:\n%s", errBuf.String())
+	}
+
+	// 2. Repeated --exclude-brand flags + --exclude-model "ForTwo,3008"
+	out.Reset()
+	errBuf.Reset()
+	cmd2 := &SearchCmd{
+		Category:     []string{"18"},
+		ExcludeBrand: []string{"Smart", "BMW"},
+		ExcludeModel: []string{"ForTwo,3008"},
+		OutputFlags:  OutputFlags{JSON: true, Quiet: true},
+		errWriter:    &errBuf,
+	}
+	if err := cmd2.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run 2: %v", err)
+	}
+	var doc2 domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc2); err != nil {
+		t.Fatalf("unmarshal JSON 2: %v", err)
+	}
+	if len(doc2.Items) != 1 || doc2.Items[0].ID != 4 {
+		t.Fatalf("repeated ExcludeBrand + ExcludeModel items = %+v, want only ID 4", doc2.Items)
+	}
+
+	// 3. Unknown brand name with -c returns an error
+	cmdBad := &SearchCmd{
+		Category:     []string{"18"},
+		ExcludeBrand: []string{"NonExistentBrand"},
+		OutputFlags:  OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmdBad.Run(context.Background(), gw, &out); err == nil || !strings.Contains(err.Error(), "unknown brand") {
+		t.Fatalf("expected unknown brand error, got %v", err)
+	}
+}

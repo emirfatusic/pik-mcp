@@ -41,7 +41,7 @@ Search defaults to available listings (`--include-sold` adds sold/reserved rows 
 ### General & Vehicle Filters
 - `--min-year` / `--max-year`, `--min-km` / `--max-km`, `--min-power` / `--max-power`
 - `--fuel`, `--transmission`, `--seller-type`, `--min-photos`
-- `--desc-contains`, `--desc-excludes`, `--exclude-title`, `--require`
+- `--desc-contains`, `--desc-excludes`, `--exclude-title`, `--exclude-brand`, `--exclude-model`, `--require`
 - `--near <city|lat,lon>` + `--radius <km>` + `--sort-by distance`
 - `--budget-eur <amount>` + `--currency EUR`, `--show-discounts`, `--facets brand,fuel,year`, `--count`, `--explain`
 - `--dedupe=off --show-duplicates` (disable default deduplication)

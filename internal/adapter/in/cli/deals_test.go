@@ -809,3 +809,53 @@ func TestDealsStructuredBrandAndExactModelBenchmark(t *testing.T) {
 		t.Fatalf("unexpected fallback Golf benchmark: %+v", byID[2])
 	}
 }
+
+func TestDealsExcludeBrandAndModel(t *testing.T) {
+	y2014 := 2014
+	gw := &realEstateGateway{
+		fakeGateway: fakeGateway{
+			brands: []domain.Brand{
+				{ID: 55, Name: "Smart"},
+				{ID: 23, Name: "Peugeot"},
+			},
+		},
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			if q.Keyword == "" && len(q.BrandIDs) == 0 {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 1, Title: "2014 automatik", CategoryID: 18, BrandID: 55, Price: 6000, Year: &y2014, Status: "active", Available: true},
+						{ID: 2, Title: "Peugeot 3008 1.6 HDi", CategoryID: 18, BrandID: 23, Price: 9000, Year: &y2014, Status: "active", Available: true},
+						{ID: 3, Title: "Peugeot 208 1.4 HDi", CategoryID: 18, BrandID: 23, Price: 7000, Year: &y2014, Status: "active", Available: true},
+					},
+				}
+			}
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 101, Title: "Peer 1", CategoryID: 18, BrandID: q.BrandIDs[0], Price: 11000, Year: &y2014, Status: "active", Available: true},
+					{ID: 102, Title: "Peer 2", CategoryID: 18, BrandID: q.BrandIDs[0], Price: 12000, Year: &y2014, Status: "active", Available: true},
+					{ID: 103, Title: "Peer 3", CategoryID: 18, BrandID: q.BrandIDs[0], Price: 13000, Year: &y2014, Status: "active", Available: true},
+				},
+			}
+		},
+	}
+
+	var out bytes.Buffer
+	cmd := &DealsCmd{
+		Category:     []string{"18"},
+		ExcludeBrand: []string{"Smart"},
+		ExcludeModel: []string{"3008"},
+		Verify:       false,
+		MinDiscount:  20,
+		OutputFlags:  OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("DealsCmd Run: %v", err)
+	}
+	var doc DealsDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 3 {
+		t.Fatalf("expected only Peugeot 208 (ID 3) after excluding Smart and 3008, got %+v", doc.Items)
+	}
+}

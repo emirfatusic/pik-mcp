@@ -80,6 +80,8 @@ type SearchCmd struct {
 	DescExcludes   []string `name:"desc-excludes" help:"Description must not match text, word:<term>, or /regex/ (repeatable; implies --details)."`
 	TitleContains  []string `name:"title-contains" aliases:"title-regex" help:"Title must match text, word:<term>, or /regex/ (repeatable)."`
 	ExcludeTitle   []string `name:"exclude-title" help:"Title must not match text, word:<term>, or /regex/ (repeatable)."`
+	ExcludeBrand   []string `name:"exclude-brand" help:"Exclude brand ID or name (repeatable/comma-separated; names resolved when -c is set)."`
+	ExcludeModel   []string `name:"exclude-model" help:"Exclude model ID or name (repeatable/comma-separated)."`
 	Require        []string `name:"require" help:"Require explicitly true equipment, e.g. abs,esp,ac (implies --details)."`
 	NewerThan      string   `name:"newer-than" help:"Only ads created within this age, e.g. 7d."`
 	UpdatedSince   string   `name:"updated-since" help:"Only ads updated since YYYY-MM-DD (implies --details)."`
@@ -181,6 +183,36 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	if len(models) > 0 {
 		plan.reports = append(plan.reports, domain.FilterReport{Name: "model", Value: joinInts(models), Kind: "id", Source: domain.FilterServer, Applied: true})
+	}
+	if rawBrands := domain.SplitCommaValues(c.ExcludeBrand); len(rawBrands) > 0 {
+		exBrandIDs, exBrandNames, err := res.ResolveExcludeBrands(plan.categoryIDs, c.ExcludeBrand)
+		if err != nil {
+			return err
+		}
+		plan.filters.ExcludeBrandIDs = exBrandIDs
+		plan.filters.ExcludeBrands = exBrandNames
+		note := ""
+		if len(exBrandIDs) > 0 {
+			note = "ids: " + joinInts(exBrandIDs)
+		}
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: "exclude_brand", Value: strings.Join(rawBrands, ","), Kind: "brand", Source: domain.FilterClient, Applied: true, Note: note,
+		})
+	}
+	if rawModels := domain.SplitCommaValues(c.ExcludeModel); len(rawModels) > 0 {
+		exModelIDs, exModelNames, err := res.ResolveExcludeModels(plan.q.CategoryID, brandIDsOr(brands, c.Brand), c.ExcludeModel)
+		if err != nil {
+			return err
+		}
+		plan.filters.ExcludeModelIDs = exModelIDs
+		plan.filters.ExcludeModels = exModelNames
+		note := ""
+		if len(exModelIDs) > 0 {
+			note = "ids: " + joinInts(exModelIDs)
+		}
+		plan.reports = append(plan.reports, domain.FilterReport{
+			Name: "exclude_model", Value: strings.Join(rawModels, ","), Kind: "model", Source: domain.FilterClient, Applied: true, Note: note,
+		})
 	}
 	if c.Near != "" {
 		near, err := res.ResolveNear(c.Near)
@@ -1484,6 +1516,12 @@ func (c *SearchCmd) commandLine() string {
 	}
 	for _, v := range c.ExcludeTitle {
 		fmt.Fprintf(&b, " --exclude-title %q", v)
+	}
+	for _, v := range c.ExcludeBrand {
+		fmt.Fprintf(&b, " --exclude-brand %q", v)
+	}
+	for _, v := range c.ExcludeModel {
+		fmt.Fprintf(&b, " --exclude-model %q", v)
 	}
 	for _, v := range c.Require {
 		fmt.Fprintf(&b, " --require %s", v)

@@ -1055,3 +1055,62 @@ func TestMCPSuggestListingPrice(t *testing.T) {
 		t.Fatalf("expected competitive comparison for 1120 vs 1150, got %+v", doc2.Comparison)
 	}
 }
+
+type brandStubGateway struct {
+	stubGateway
+	brands []domain.Brand
+	models map[int][]domain.Model
+}
+
+func (g *brandStubGateway) Brands(context.Context, int) ([]domain.Brand, domain.BrandMeta, error) {
+	return g.brands, domain.BrandMeta{}, nil
+}
+
+func (g *brandStubGateway) Models(_ context.Context, _, brandID int) ([]domain.Model, error) {
+	return g.models[brandID], nil
+}
+
+func TestRunMCPSearchExcludeBrandAndModel(t *testing.T) {
+	gw := &brandStubGateway{
+		brands: []domain.Brand{
+			{ID: 55, Name: "Smart"},
+			{ID: 23, Name: "Peugeot"},
+			{ID: 9, Name: "Audi"},
+		},
+		stubGateway: stubGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 1, Title: "2015 automatik full", CategoryID: 18, BrandID: 55, Price: 9000, Available: true, Status: "active"},
+					{ID: 2, Title: "Peugeot 3008 1.6 HDi", CategoryID: 18, BrandID: 23, Price: 18000, Available: true, Status: "active"},
+					{ID: 3, Title: "Audi A4 smart oprema", CategoryID: 18, BrandID: 9, Price: 21000, Available: true, Status: "active"},
+					{ID: 4, Title: "Smart ForTwo cabrio", CategoryID: 18, BrandID: 0, Price: 8000, Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 4, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			},
+		},
+	}
+
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryID:   18,
+		ExcludeBrand: []string{"Smart"},
+		ExcludeModel: []string{"ForTwo,3008"},
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch: %v", err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 3 {
+		t.Fatalf("expected only Audi A4 (ID 3), got %+v", doc.Items)
+	}
+	var hasBrandReport, hasModelReport bool
+	for _, f := range doc.Filters {
+		if f.Name == "exclude_brand" && f.Source == domain.FilterClient && f.Applied {
+			hasBrandReport = true
+		}
+		if f.Name == "exclude_model" && f.Source == domain.FilterClient && f.Applied {
+			hasModelReport = true
+		}
+	}
+	if !hasBrandReport || !hasModelReport {
+		t.Fatalf("expected exclude_brand and exclude_model reports in Filters, got %+v", doc.Filters)
+	}
+}

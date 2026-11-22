@@ -67,6 +67,8 @@ type DealsCmd struct {
 	ExcludeNoise      bool     `name:"exclude-noise" default:"true" negatable:"" help:"Exclude likely replicas, broken, wanted, or reserved listings (use --no-exclude-noise to disable)."`
 	ExcludeForeign    bool     `name:"exclude-foreign" help:"Exclude foreign-plate / un-customs-cleared vehicles ('stranac')."`
 	ExcludeTitle      []string `name:"exclude-title" help:"Title must not match text, word:<term>, or /regex/ (repeatable)."`
+	ExcludeBrand      []string `name:"exclude-brand" help:"Exclude brand ID or name (repeatable/comma-separated; names resolved when -c is set)."`
+	ExcludeModel      []string `name:"exclude-model" help:"Exclude model ID or name (repeatable/comma-separated)."`
 	DedupeCrossSeller bool     `name:"dedupe-cross-seller" help:"Also collapse cross-seller/agency real-estate duplicates matching area and price."`
 	PerUnit           string   `name:"per-unit" default:"auto" enum:"auto,price,m2,kvadrata" help:"Benchmark metric: auto (KM/m2 for real estate), price, or m2."`
 	MinDiscount       float64  `name:"min-discount" default:"15" help:"Minimum percentage below market median (-99 to 99; negative includes near-market listings)."`
@@ -119,6 +121,19 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		return err
 	}
 	models, err := res.ResolveModels(singleCat, brandIDsOr(brands, c.Brand), c.Model)
+	if err != nil {
+		return err
+	}
+	var catPtrs []*int
+	for _, id := range catIDs {
+		v := id
+		catPtrs = append(catPtrs, &v)
+	}
+	exBrandIDs, exBrandNames, err := res.ResolveExcludeBrands(catPtrs, c.ExcludeBrand)
+	if err != nil {
+		return err
+	}
+	exModelIDs, exModelNames, err := res.ResolveExcludeModels(singleCat, brandIDsOr(brands, c.Brand), c.ExcludeModel)
 	if err != nil {
 		return err
 	}
@@ -210,6 +225,10 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 		ExcludeNoise:      c.ExcludeNoise,
 		ExcludeForeign:    c.ExcludeForeign,
 		ExcludeTitle:      c.ExcludeTitle,
+		ExcludeBrandIDs:   exBrandIDs,
+		ExcludeBrands:     exBrandNames,
+		ExcludeModelIDs:   exModelIDs,
+		ExcludeModels:     exModelNames,
 		DedupeCrossSeller: c.DedupeCrossSeller,
 		Details:           c.Details || fieldsNeedDetails(fields),
 		VerifyDetails:     c.Verify,

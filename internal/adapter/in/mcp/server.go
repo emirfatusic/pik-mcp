@@ -40,6 +40,8 @@ type searchArgs struct {
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
 	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
+	ExcludeBrand      []string `json:"exclude_brand,omitempty" jsonschema:"exclude brands by ID or name (e.g. ['Smart', 'BMW'])"`
+	ExcludeModel      []string `json:"exclude_model,omitempty" jsonschema:"exclude models by ID or name (e.g. ['ForTwo', '3008'])"`
 	MinRAMGB          int      `json:"min_ram_gb,omitempty" jsonschema:"minimum RAM in GB (derived from title/detail for tech listings)"`
 	MaxRAMGB          int      `json:"max_ram_gb,omitempty" jsonschema:"maximum RAM in GB (derived from title/detail for tech listings)"`
 	MinSSDGB          int      `json:"min_ssd_gb,omitempty" jsonschema:"minimum SSD capacity in GB (derived from title/detail for tech listings)"`
@@ -87,6 +89,8 @@ type dealsArgs struct {
 	ExcludeNoise      *bool    `json:"exclude_noise,omitempty" jsonschema:"exclude wanted/reserved/broken noise (default true)"`
 	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
 	ExcludeTitle      []string `json:"exclude_title,omitempty" jsonschema:"exclude titles matching text, word:<term>, or /regex/"`
+	ExcludeBrand      []string `json:"exclude_brand,omitempty" jsonschema:"exclude brands by ID or name (e.g. ['Smart', 'BMW'])"`
+	ExcludeModel      []string `json:"exclude_model,omitempty" jsonschema:"exclude models by ID or name (e.g. ['ForTwo', '3008'])"`
 	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"collapse cross-seller real-estate agency duplicates"`
 	PerUnit           string   `json:"per_unit,omitempty" jsonschema:"benchmark metric: 'auto' (KM/m2 on real estate), 'price', or 'm2'"`
 	MinDiscount       float64  `json:"min_discount,omitempty" jsonschema:"minimum discount percentage below median (default 15)"`
@@ -382,16 +386,39 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 			}
 		}
 	}
-	enrichSearchResults(ctx, gateway, ads, categoryID)
+	categoryBrands := enrichSearchResults(ctx, gateway, ads, categoryID)
+
+	exBrandIDs, exBrandNames, err := domain.ResolveBrandExclusions(categoryBrands, categoryID, in.ExcludeBrand)
+	if err != nil {
+		return domain.SearchDocument{}, err
+	}
+	exModelIDs, exModelNames, err := resolveMCPExcludeModels(ctx, gateway, categoryID, in.BrandID, in.ExcludeModel)
+	if err != nil {
+		return domain.SearchDocument{}, err
+	}
 
 	filters := domain.ListingFilters{
-		Availability:   availability,
-		HasPrice:       in.HasPrice,
-		StrictCity:     in.StrictCity,
-		ExcludeNoise:   in.ExcludeNoise,
-		ExcludeForeign: in.ExcludeForeign,
-		CPU:            in.CPU,
-		RAMType:        in.RAMType,
+		Availability:    availability,
+		HasPrice:        in.HasPrice,
+		StrictCity:      in.StrictCity,
+		ExcludeNoise:    in.ExcludeNoise,
+		ExcludeForeign:  in.ExcludeForeign,
+		ExcludeBrandIDs: exBrandIDs,
+		ExcludeBrands:   exBrandNames,
+		ExcludeModelIDs: exModelIDs,
+		ExcludeModels:   exModelNames,
+		CPU:             in.CPU,
+		RAMType:         in.RAMType,
+	}
+	if rawBrands := domain.SplitCommaValues(in.ExcludeBrand); len(rawBrands) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "exclude_brand", Value: strings.Join(rawBrands, ","), Kind: "brand", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if rawModels := domain.SplitCommaValues(in.ExcludeModel); len(rawModels) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "exclude_model", Value: strings.Join(rawModels, ","), Kind: "model", Source: domain.FilterClient, Applied: true,
+		})
 	}
 	if in.MinRAMGB > 0 {
 		v := in.MinRAMGB
@@ -560,6 +587,26 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		minCPUGen = &v
 	}
 
+	var exBrandIDs []int
+	exBrandNames := domain.SplitCommaValues(in.ExcludeBrand)
+	if len(catIDs) == 1 && len(exBrandNames) > 0 {
+		if brands, _, bErr := gateway.Brands(ctx, catIDs[0]); bErr == nil && len(brands) > 0 {
+			ids, names, rErr := domain.ResolveBrandExclusions(brands, catIDs[0], in.ExcludeBrand)
+			if rErr != nil {
+				return domain.DealsDocument{}, rErr
+			}
+			exBrandIDs, exBrandNames = ids, names
+		}
+	}
+	singleCatID := 0
+	if len(catIDs) == 1 {
+		singleCatID = catIDs[0]
+	}
+	exModelIDs, exModelNames, err := resolveMCPExcludeModels(ctx, gateway, singleCatID, in.BrandID, in.ExcludeModel)
+	if err != nil {
+		return domain.DealsDocument{}, err
+	}
+
 	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
 		Keyword:           in.Keyword,
 		CategoryIDs:       catIDs,
@@ -597,6 +644,10 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		ExcludeNoise:      excludeNoise,
 		ExcludeForeign:    in.ExcludeForeign,
 		ExcludeTitle:      in.ExcludeTitle,
+		ExcludeBrandIDs:   exBrandIDs,
+		ExcludeBrands:     exBrandNames,
+		ExcludeModelIDs:   exModelIDs,
+		ExcludeModels:     exModelNames,
 		DedupeCrossSeller: in.DedupeCrossSeller,
 		Details:           in.Details,
 		VerifyDetails:     verifyDetails,
@@ -610,6 +661,17 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		SchemaVersion: domain.SchemaVersion,
 		Items:         deals,
 	}, nil
+}
+
+func resolveMCPExcludeModels(ctx context.Context, gateway port.OlxGateway, categoryID, brandID int, values []string) ([]int, []string, error) {
+	if categoryID <= 0 || brandID <= 0 {
+		return domain.ResolveModelExclusions(nil, values)
+	}
+	models, err := gateway.Models(ctx, categoryID, brandID)
+	if err != nil {
+		return domain.ResolveModelExclusions(nil, values)
+	}
+	return domain.ResolveModelExclusions(models, values)
 }
 
 func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs) (service.SimilarDocument, error) {

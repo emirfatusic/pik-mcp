@@ -12,18 +12,19 @@ import (
 // search cards. The CLI does the same before rendering, so both surfaces
 // return the same schema with the same decision fields. Enrichment is best
 // effort: a taxonomy failure must not turn a successful search into an error.
-func enrichSearchResults(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, categoryID int) {
-	enrichBrandNames(ctx, gateway, ads, categoryID)
+func enrichSearchResults(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, categoryID int) []domain.Brand {
+	brands := enrichBrandNames(ctx, gateway, ads, categoryID)
 	enrichCityNames(ctx, gateway, ads)
+	return brands
 }
 
-func enrichBrandNames(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, categoryID int) {
+func enrichBrandNames(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, categoryID int) []domain.Brand {
 	if categoryID <= 0 {
-		return
+		return nil
 	}
 	brands, _, err := gateway.Brands(ctx, categoryID)
 	if err != nil {
-		return
+		return nil
 	}
 	names := make(map[int]string, len(brands))
 	for _, b := range brands {
@@ -34,6 +35,7 @@ func enrichBrandNames(ctx context.Context, gateway port.OlxGateway, ads []domain
 			ads[i].BrandName = name
 		}
 	}
+	return brands
 }
 
 func enrichCityNames(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad) {

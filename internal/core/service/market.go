@@ -305,6 +305,10 @@ type DealsRequest struct {
 	ExcludeNoise      bool
 	ExcludeForeign    bool
 	ExcludeTitle      []string
+	ExcludeBrandIDs   []int
+	ExcludeBrands     []string
+	ExcludeModelIDs   []int
+	ExcludeModels     []string
 	DedupeCrossSeller bool
 	Details           bool
 	VerifyDetails     bool
@@ -444,10 +448,14 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		MinPhotos:      req.MinPhotos,
 		HasPrice:       req.HasPrice,
 		HasDescription: req.HasDescription,
-		ExcludeNoise:   req.ExcludeNoise,
-		ExcludeForeign: req.ExcludeForeign,
-		ExcludeTitle:   req.ExcludeTitle,
-		TitleContains:  req.TitleContains,
+		ExcludeNoise:    req.ExcludeNoise,
+		ExcludeForeign:  req.ExcludeForeign,
+		ExcludeTitle:    req.ExcludeTitle,
+		ExcludeBrandIDs: req.ExcludeBrandIDs,
+		ExcludeBrands:   req.ExcludeBrands,
+		ExcludeModelIDs: req.ExcludeModelIDs,
+		ExcludeModels:   req.ExcludeModels,
+		TitleContains:   req.TitleContains,
 		DescContains:   req.DescContains,
 		DescExcludes:   req.DescExcludes,
 		Require:        req.Require,
