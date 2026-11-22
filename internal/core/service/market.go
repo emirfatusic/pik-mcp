@@ -666,6 +666,7 @@ func benchmarkPriceCandidates(
 		query    string
 		yearFrom int
 		yearTo   int
+		state    string
 	}
 	type benchEntry struct {
 		done chan struct{}
@@ -751,13 +752,18 @@ func benchmarkPriceCandidates(
 				}
 			}
 
+			benchState := req.State
+			if benchState == "" {
+				benchState = ad.State
+			}
 			peers, err := fetchBenchmarkPeers(
-				benchKey{catID: ad.CategoryID, brandID: brandID, modelID: modelID, query: query, yearFrom: yFrom, yearTo: yTo},
+				benchKey{catID: ad.CategoryID, brandID: brandID, modelID: modelID, query: query, yearFrom: yFrom, yearTo: yTo, state: benchState},
 				domain.SearchQuery{
 					Keyword:          query,
 					CategoryID:       catPtr,
 					BrandIDs:         benchBrandIDs,
 					ModelIDs:         benchModelIDs,
+					State:            benchState,
 					ServerAttributes: benchServerAttrs,
 					PerPage:          domain.MaxPerPage,
 					Page:             1,
@@ -779,6 +785,9 @@ func benchmarkPriceCandidates(
 				if m.Price <= 0 || m.Price < ad.Price*0.35 {
 					continue
 				}
+				if ad.State != "" && m.State != "" && !strings.EqualFold(ad.State, m.State) {
+					continue
+				}
 				if yFrom > 0 && m.Year != nil && (*m.Year < yFrom || *m.Year > yTo) {
 					continue
 				}
@@ -789,6 +798,23 @@ func benchmarkPriceCandidates(
 					if ad.PowerKW != nil && *ad.PowerKW > 0 && m.PowerKW != nil && *m.PowerKW > 0 {
 						diff := math.Abs(float64(*m.PowerKW-*ad.PowerKW)) / float64(*ad.PowerKW)
 						if diff > 0.20 {
+							continue
+						}
+					}
+				}
+				if domain.IsTechCategory(ad.CategoryID) && ad.Tech != nil && m.Tech != nil {
+					if ad.Tech.CPUVendor != "" && m.Tech.CPUVendor != "" && ad.Tech.CPUVendor != m.Tech.CPUVendor {
+						continue
+					}
+					if ad.Tech.CPUTier != "" && m.Tech.CPUTier != "" && ad.Tech.CPUTier != m.Tech.CPUTier {
+						continue
+					}
+					if ad.Tech.CPUGen != nil && m.Tech.CPUGen != nil {
+						diff := *ad.Tech.CPUGen - *m.Tech.CPUGen
+						if diff < 0 {
+							diff = -diff
+						}
+						if diff > 1 {
 							continue
 						}
 					}

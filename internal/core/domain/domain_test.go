@@ -530,6 +530,12 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 	if q := ExtractDealBenchmarkQuery("Aku set bušilica Graphite 58G000+punjač i baterija 2Ah 58GE131", "Graphite"); q != "Graphite 58G000 punjač" {
 		t.Fatalf("ExtractDealBenchmarkQuery drill = %q", q)
 	}
+	if q := ExtractDealBenchmarkQuery(`HP 17.3" , i7-6700HQ; 16GB DDR4`, ""); q != "HP i7 6700HQ" {
+		t.Fatalf("ExtractDealBenchmarkQuery laptop display size = %q", q)
+	}
+	if q := ExtractDealBenchmarkQuery(`Lenovo IdeaPad 15,6"FHD Ryzen 5 5500U`, ""); q != "Lenovo IdeaPad Ryzen" {
+		t.Fatalf("ExtractDealBenchmarkQuery comma display size = %q", q)
+	}
 	vehCases := []struct {
 		title, brand, want string
 	}{

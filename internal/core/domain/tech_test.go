@@ -755,3 +755,62 @@ func TestMatchMinCPUGen(t *testing.T) {
 		})
 	}
 }
+
+func TestTechBugs_M2NotAreaM2_InvalidRAMTypo_FullDescriptionExtraction(t *testing.T) {
+	// 1. Non-real-estate listing containing "256 M2 SSD" must never emit AreaM2 or PricePerM2.
+	laptop := Ad{
+		ID:         79165915,
+		CategoryID: 39,
+		Title:      "Dell Latitude 5320 FHD i5-1145G7; 16 GB DDR4 256 M2 SSD",
+		Price:      499,
+		Available:  true,
+		Status:     "active",
+	}
+	laptop.Enrich()
+	if laptop.AreaM2 != nil || laptop.PricePerM2 != nil {
+		t.Fatalf("laptop must not get AreaM2/PricePerM2, got area=%v pm2=%v", laptop.AreaM2, laptop.PricePerM2)
+	}
+	item := NewSearchItem(laptop, nil)
+	if item.AreaM2 != nil || item.PricePerM2 != nil {
+		t.Fatalf("SearchItem for laptop must not get AreaM2/PricePerM2, got area=%v pm2=%v", item.AreaM2, item.PricePerM2)
+	}
+	if a := ExtractTitleAreaM2("Dell Latitude 5320 256 M2 SSD"); a != nil {
+		t.Fatalf("ExtractTitleAreaM2 must ignore M.2 SSD even when category is unknown, got %v", *a)
+	}
+
+	// 2. Hydrated detail attributes + full description take precedence over a title typo
+	// ("15GB RAM") and enrich TechSpecs (including RAMType from description) in ApplyFilters.
+	typoAd := Ad{
+		ID:         81308805,
+		CategoryID: 39,
+		Title:      "Dell Latitude 5420 | i5-1145G7 | 15GB RAM | 256GB SSD | FHD IPS",
+		Price:      549,
+		Available:  true,
+		Status:     "active",
+	}
+	typoAd.Enrich()
+	if typoAd.Tech == nil {
+		t.Fatal("expected TechSpecs for laptop")
+	}
+	if typoAd.Tech.RAMType != "" {
+		t.Fatalf("expected empty RAMType from title alone, got %q", typoAd.Tech.RAMType)
+	}
+
+	detail := &ListingDetail{
+		ID:         81308805,
+		CategoryID: 39,
+		Available:  true,
+		Status:     "active",
+		Additional: Additional{Description: "<p>Memorija: 16GB DDR4 3200MHz</p>"},
+		Attributes: []Attribute{{Code: "ram", Name: "RAM", Value: "16 GB"}},
+	}
+	minRAM := 16
+	fres := ApplyFilters([]Ad{typoAd}, map[int]*ListingDetail{81308805: detail}, ListingFilters{
+		Availability: AvailabilityAvailable,
+		MinRAMGB:     &minRAM,
+		RAMType:      "ddr4",
+	})
+	if len(fres.Ads) != 1 || fres.Ads[0].Tech == nil || fres.Ads[0].Tech.RAMGB == nil || *fres.Ads[0].Tech.RAMGB != 16 || fres.Ads[0].Tech.RAMType != "ddr4" {
+		t.Fatalf("expected hydrated detail description + attrs to satisfy MinRAMGB=16 and RAMType=ddr4, got %+v", fres.Ads)
+	}
+}

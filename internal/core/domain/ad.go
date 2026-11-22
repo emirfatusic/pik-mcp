@@ -179,7 +179,7 @@ func (a *Ad) Enrich() {
 			}
 		}
 	}
-	if a.AreaM2 == nil {
+	if a.AreaM2 == nil && shouldExtractAreaM2(a.CategoryID) {
 		if area := ExtractTitleAreaM2(a.Title); area != nil {
 			a.AreaM2 = area
 		}

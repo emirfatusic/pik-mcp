@@ -176,8 +176,13 @@ func ExtractTechSpecs(ad Ad, detail *ListingDetail) *TechSpecs {
 	if ad.Title != "" {
 		applyTechText(&out, ad.Title)
 	}
-	if detail != nil && detail.ShortDescription != "" {
-		applyTechText(&out, StripHTML(detail.ShortDescription))
+	if detail != nil {
+		if detail.ShortDescription != "" {
+			applyTechText(&out, StripHTML(detail.ShortDescription))
+		}
+		if desc := detail.DescriptionText(); desc != "" {
+			applyTechText(&out, desc)
+		}
 	}
 
 	if out.IsEmpty() {

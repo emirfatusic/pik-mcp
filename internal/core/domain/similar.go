@@ -410,6 +410,12 @@ func extractDealQuery(title, brand string, includeBrand bool) string {
 			i++
 			continue
 		}
+		// Skip decimal display diagonals (e.g. "15.6\"", "17,3\"") so they are not
+		// emitted as standalone model tokens like "HP 17 3".
+		if isDisplayInchPair(title, titleTokens, i) {
+			i++
+			continue
+		}
 		if len(tok) == 1 && !hasDigit(tok) {
 			// Preserve single-letter vehicle class/series codes (e.g. "A 160", "B 180",
 			// "C 200", "E 220", "S 350", "X 5", "Q 5") when followed by a numeric token,
@@ -453,6 +459,20 @@ func isDisplacementPart(title string, tokens []string, i int) bool {
 	// Match literal "X.Y" engine displacements like "2.0", "1.6", "2.7tdi".
 	needle := tok + "." + next[:1]
 	return strings.Contains(title, needle)
+}
+
+func isDisplayInchPair(title string, tokens []string, i int) bool {
+	if i+1 >= len(tokens) {
+		return false
+	}
+	tok, next := tokens[i], tokens[i+1]
+	if len(tok) != 2 || tok[0] != '1' || tok[1] < '0' || tok[1] > '8' {
+		return false
+	}
+	if len(next) != 1 || next[0] < '0' || next[0] > '9' {
+		return false
+	}
+	return strings.Contains(title, tok+"."+next) || strings.Contains(title, tok+","+next)
 }
 
 func isLikelyYearOrPhoneToken(tok string) bool {

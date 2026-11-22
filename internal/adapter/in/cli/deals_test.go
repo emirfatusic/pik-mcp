@@ -859,3 +859,50 @@ func TestDealsExcludeBrandAndModel(t *testing.T) {
 		t.Fatalf("expected only Peugeot 208 (ID 3) after excluding Smart and 3008, got %+v", doc.Items)
 	}
 }
+
+func TestDealsTechStateAndCPUGenerationIsolation(t *testing.T) {
+	// Used i7-6700HQ (600 KM) must not be falsely benchmarked against new i7-13700H
+	// laptops or much newer i7-13th gen peers.
+	gw := &multiQueryGateway{
+		cats: []domain.Category{{ID: 39, Name: "Laptopi"}},
+		searchFn: func(q domain.SearchQuery) domain.SearchResult {
+			if q.Keyword == "" {
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 1, Title: `HP 17.3" i7-6700HQ 16GB DDR4`, CategoryID: 39, Price: 600, State: "used", Status: "active", Available: true},
+					},
+					Meta: domain.SearchMeta{Total: 1, LastPage: 1},
+				}
+			}
+			// Simulate search returning mixed used/new and 6th-gen/13th-gen peers.
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 1, Title: `HP i7-6700HQ 16GB`, CategoryID: 39, Price: 600, State: "used", Status: "active", Available: true},
+					{ID: 2, Title: `HP i7-6700HQ 16GB`, CategoryID: 39, Price: 620, State: "used", Status: "active", Available: true},
+					{ID: 3, Title: `HP i7-6700HQ 16GB`, CategoryID: 39, Price: 650, State: "used", Status: "active", Available: true},
+					{ID: 4, Title: `HP i7-13700H 16GB`, CategoryID: 39, Price: 2200, State: "used", Status: "active", Available: true},
+					{ID: 5, Title: `HP i7-6700HQ 16GB NOVO`, CategoryID: 39, Price: 1900, State: "new", Status: "active", Available: true},
+				},
+			}
+		},
+	}
+
+	var out bytes.Buffer
+	cmd := &DealsCmd{
+		Category:      []string{"39"},
+		MinDiscount:   15,
+		MaxCandidates: 10,
+		OutputFlags:   OutputFlags{JSON: true, Quiet: true},
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("DealsCmd.Run: %v", err)
+	}
+	var doc DealsDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("JSON: %v\n%s", err, out.String())
+	}
+	// True peer median for used i7-6700HQ is 620 KM -> discount is only ~3.2%, below 15%.
+	if len(doc.Items) != 0 {
+		t.Fatalf("expected 0 false deals when isolating state and CPU generation, got %+v", doc.Items)
+	}
+}

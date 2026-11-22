@@ -273,8 +273,13 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, brandSpec, modelSpec ent
 
 	if f.MinRAMGB != nil || f.MaxRAMGB != nil || f.MinSSDGB != nil || f.CPU != "" || f.MinCPUGen != nil || f.RAMType != "" {
 		tech := ad.Tech
-		if tech == nil {
+		if d != nil {
 			tech = ExtractTechSpecs(*ad, d)
+			if tech != nil {
+				ad.Tech = tech
+			}
+		} else if tech == nil {
+			tech = ExtractTechSpecs(*ad, nil)
 			if tech != nil {
 				ad.Tech = tech
 			}
@@ -579,12 +584,18 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 	if len(d.Images) > 0 {
 		ad.Images = d.Images
 	}
-	if area, mismatch := ExtractAreaM2(*ad, d); area != nil {
-		ad.AreaM2 = area
-		ad.AreaMismatch = mismatch
-	}
-	if pm2 := PricePerM2(*ad, d); pm2 != nil {
-		ad.PricePerM2 = pm2
+	if !shouldExtractAreaM2(effectiveCategoryID(*ad, d)) {
+		ad.AreaM2 = nil
+		ad.AreaMismatch = false
+		ad.PricePerM2 = nil
+	} else {
+		if area, mismatch := ExtractAreaM2(*ad, d); area != nil {
+			ad.AreaM2 = area
+			ad.AreaMismatch = mismatch
+		}
+		if pm2 := PricePerM2(*ad, d); pm2 != nil {
+			ad.PricePerM2 = pm2
+		}
 	}
 	techCatID := ad.CategoryID
 	if techCatID == 0 && d != nil {

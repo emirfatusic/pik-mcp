@@ -51,9 +51,36 @@ func IsEffectivelyAvailable(categoryID int, available bool, status string) bool 
 
 var titleAreaRe = regexp.MustCompile(`(?i)\b(\d+(?:[.,]\d+)?)\s*(?:m2|m²|kvm|kvadrata|kv\.?\s*m)\b`)
 
-// ExtractTitleAreaM2 parses an explicit area in square metres from a title.
+// m2StorageTitleRe strips M.2 storage tokens (e.g. "256 M2 SSD", "512GB M2",
+// "M.2 NVMe") before area matching without touching real-estate "80 m2" titles.
+var m2StorageTitleRe = regexp.MustCompile(`(?i)(?:\b(?:ssd|nvme|sata|pcie|disk|slot|\d+\s*(?:gb|tb))\s+m\.?2\b|\bm\.?2\s+(?:ssd|nvme|sata|pcie|disk|2280|2242|2230)\b)`)
+
+// shouldExtractAreaM2 restricts m² extraction to real-estate categories and
+// uncategorized test fixtures (categoryID == 0).
+func shouldExtractAreaM2(categoryID int) bool {
+	return categoryID == 0 || IsRealEstateCategory(categoryID)
+}
+
+func effectiveCategoryID(ad Ad, detail *ListingDetail) int {
+	if ad.CategoryID != 0 {
+		return ad.CategoryID
+	}
+	if detail != nil {
+		if detail.CategoryID != 0 {
+			return detail.CategoryID
+		}
+		if detail.Category.ID != 0 {
+			return detail.Category.ID
+		}
+	}
+	return 0
+}
+
+// ExtractTitleAreaM2 parses an explicit area in square metres from a title,
+// ignoring M.2 storage specs (e.g. "256 M2 SSD").
 func ExtractTitleAreaM2(title string) *float64 {
-	m := titleAreaRe.FindStringSubmatch(title)
+	cleaned := m2StorageTitleRe.ReplaceAllString(title, " ")
+	m := titleAreaRe.FindStringSubmatch(cleaned)
 	if len(m) < 2 {
 		return nil
 	}
@@ -68,6 +95,9 @@ func ExtractTitleAreaM2(title string) *float64 {
 // "kvadrata", falling back to the title) and reports whether the attribute
 // looks like a 10x decimal-omitted typo compared to the title (e.g. 3082 vs 308).
 func ExtractAreaM2(ad Ad, detail *ListingDetail) (*float64, bool) {
+	if !shouldExtractAreaM2(effectiveCategoryID(ad, detail)) {
+		return nil, false
+	}
 	titleArea := ExtractTitleAreaM2(ad.Title)
 	if detail != nil {
 		attrs := detail.TriStateAttributes()
