@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -367,6 +368,11 @@ func (c *Client) getJSON(ctx context.Context, url string, out any) error {
 	return nil
 }
 
+func authPublicEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("OLX_AUTH_PUBLIC")))
+	return v == "1" || v == "true" || v == "yes"
+}
+
 func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	cfg := c.options()
 
@@ -383,7 +389,14 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 		}
 	}
 
-	body, err := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, resolvedCreds{})
+	var creds resolvedCreds
+	if authPublicEnabled() {
+		if resolved, credErr := c.resolveCreds(ctx, true, false); credErr == nil && !resolved.isEmpty() {
+			creds = resolved
+		}
+	}
+
+	body, err := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, creds)
 	if err == nil {
 		if !cfg.NoCache {
 			c.cachePut(rawURL, body)
@@ -391,18 +404,40 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 		return body, nil
 	}
 
-	// Strictly lazy auth: public endpoints remain anonymous unless OLX responds
-	// with 401 AND non-interactive credentials are already configured. Never
-	// trigger interactive elicitation from a public read endpoint.
+	// Strictly lazy auth by default: public endpoints remain anonymous unless
+	// OLX responds with 401 (or OLX_AUTH_PUBLIC=1) AND non-interactive
+	// credentials are configured. Never trigger interactive elicitation here.
 	if errors.Is(err, ErrUnauthorized) {
-		creds, credErr := c.resolveCreds(ctx, true, false)
-		if credErr == nil && !creds.isEmpty() {
-			body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, creds)
+		if !creds.isEmpty() {
+			if renewed, ok, renewErr := c.renewOn401(ctx, creds, false); ok {
+				if body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, renewed); retryErr == nil {
+					if !cfg.NoCache {
+						c.cachePut(rawURL, body)
+					}
+					return body, nil
+				} else {
+					return nil, retryErr
+				}
+			} else if renewErr != nil {
+				return nil, renewErr
+			}
+			// Fall back to anonymous if a saved token was rejected on a public endpoint.
+			if body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, resolvedCreds{}); retryErr == nil {
+				if !cfg.NoCache {
+					c.cachePut(rawURL, body)
+				}
+				return body, nil
+			}
+		} else if resolved, credErr := c.resolveCreds(ctx, true, false); credErr == nil && !resolved.isEmpty() {
+			body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, resolved)
 			if retryErr == nil {
+				if !cfg.NoCache {
+					c.cachePut(rawURL, body)
+				}
 				return body, nil
 			}
 			if errors.Is(retryErr, ErrUnauthorized) {
-				if renewed, ok, renewErr := c.renewOn401(ctx, creds, false); ok {
+				if renewed, ok, renewErr := c.renewOn401(ctx, resolved, false); ok {
 					return c.doWithRetries(ctx, http.MethodGet, rawURL, nil, renewed)
 				} else if renewErr != nil {
 					return nil, renewErr

@@ -567,3 +567,62 @@ func TestExtractErrorSnippetTruncatesOnRuneBoundary(t *testing.T) {
 		t.Fatalf("short string changed: %q", got)
 	}
 }
+
+func TestPublicSearchUsesConfiguredAuthWhenEnabled(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("OLX_AUTH_PUBLIC", "1")
+	t.Setenv("OLX_TOKEN", "")
+	t.Setenv("OLX_USERNAME", "")
+	t.Setenv("OLX_PASSWORD", "")
+
+	var sawAuth []string
+	var rejectToken atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		sawAuth = append(sawAuth, auth)
+		if rejectToken.Load() && auth == "Bearer tok-public" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []any{},
+			"meta": map[string]any{"total": 0, "last_page": 1, "current_page": 1, "per_page": 40},
+		})
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+	ctx := context.Background()
+
+	// 1. Without credentials configured, public search still works anonymously.
+	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("anonymous SearchAds with OLX_AUTH_PUBLIC=1: %v", err)
+	}
+	if len(sawAuth) != 1 || sawAuth[0] != "" {
+		t.Fatalf("expected anonymous request when no creds exist, got %v", sawAuth)
+	}
+
+	// 2. With auth.json saved, public search sends Authorization: Bearer.
+	if err := writeAuthFile(filepath.Join(cfgDir, "olx-ba", "auth.json"), storedAuth{
+		Token:    "tok-public",
+		Username: "mustafa",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "audi"}); err != nil {
+		t.Fatalf("authenticated SearchAds with OLX_AUTH_PUBLIC=1: %v", err)
+	}
+	if len(sawAuth) != 2 || sawAuth[1] != "Bearer tok-public" {
+		t.Fatalf("expected Bearer tok-public on SearchAds, got %v", sawAuth)
+	}
+
+	// 3. If saved token expires (401), public search falls back to anonymous.
+	rejectToken.Store(true)
+	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "bmw"}); err != nil {
+		t.Fatalf("SearchAds fallback after 401: %v", err)
+	}
+	if len(sawAuth) < 4 || sawAuth[len(sawAuth)-1] != "" {
+		t.Fatalf("expected anonymous fallback after 401, got %v", sawAuth)
+	}
+}
