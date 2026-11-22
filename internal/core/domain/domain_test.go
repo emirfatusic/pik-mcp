@@ -908,3 +908,178 @@ func TestAvailableTrueWithInactiveStatusIsUnavailable(t *testing.T) {
 		t.Fatalf("expected hydrated inactive listing to be excluded, got %+v", hydrated.Ads)
 	}
 }
+
+func TestExpandedVehicleNoiseAndNegations(t *testing.T) {
+	noiseTitles := []string{
+		"Mazda CX-5 dizel 4x4 motor neispravan",
+		"Ford Focus 2012 (kvar na racunaru mjenjaca)",
+		"Golf 6 1.6 TDI neispravna turbina",
+		"Passat B7 neispravno vozilo",
+		"Audi A4 motor u kvaru",
+		"Skoda Octavia za dijelove",
+		"Opel Astra za delove",
+		"Renault Megane havarisano",
+		"BMW 320d lupano zadnje krilo",
+		"Peugeot 308 oštećen motor",
+		"Seat Leon ostecen mjenjac",
+		"VW Touran ne pali",
+		"Ford Mondeo ne vozi",
+		"BMW F30 pukao lanac",
+		"VW Golf Plus mehatronika ima problem",
+		"Audi A6 problem sa mjenjacem",
+		"Mercedes B180 mjenjač ne radi",
+	}
+	for _, title := range noiseTitles {
+		if !IsNoiseTitle(title) {
+			t.Errorf("IsNoiseTitle(%q) = false, want true", title)
+		}
+		res := ApplyFilters([]Ad{{ID: 1, CategoryID: 18, Title: title, Price: 5000, Available: true, Status: "active"}}, nil, ListingFilters{ExcludeNoise: true})
+		if len(res.Ads) != 0 {
+			t.Errorf("ApplyFilters(ExcludeNoise) kept title %q, want excluded", title)
+		}
+	}
+
+	cleanTitles := []string{
+		"VW Golf 7 auto je bez kvarova",
+		"Audi A4 nikada nije imao kvarova",
+		"BMW E46 nije udaren",
+		"Mercedes C220 nije lupan",
+		"Škoda Octavia nije u kvaru",
+		"Passat B8 nije bio udaren ni lupan",
+		"Peugeot 3008 bez ikakvih kvarova",
+		"Toyota Corolla neoštećeno vozilo",
+		"Stan u mirnom kvartu",
+		"Kvarcni sat Casio",
+		"Laptop Dell, ne radimo zamjene",
+	}
+	for _, title := range cleanTitles {
+		if IsNoiseTitle(title) {
+			t.Errorf("IsNoiseTitle(%q) = true, want false", title)
+		}
+		res := ApplyFilters([]Ad{{ID: 1, CategoryID: 18, Title: title, Price: 15000, Available: true, Status: "active"}}, nil, ListingFilters{ExcludeNoise: true})
+		if len(res.Ads) != 1 {
+			t.Errorf("ApplyFilters(ExcludeNoise) excluded clean title %q, want kept", title)
+		}
+	}
+
+	// Hydrated description noise & negations (with and without Bosnian diacritics).
+	descCases := []struct {
+		name     string
+		desc     string
+		wantKeep bool
+	}{
+		{name: "mehatronika problem", desc: "Auto očuvano. Mehatronika ima problem u trecoj brzini.", wantKeep: false},
+		{name: "ostecenom diacritic", desc: "Toyota RAV4 kupljena sa oštećenom bregastom ... odjavljena", wantKeep: false},
+		{name: "ostecenom ascii", desc: "Kupljena sa ostecenom bregastom osovinom.", wantKeep: false},
+		{name: "kvar in parens", desc: "Uvezen, (kvar na mjenjaču), cijena fiksna.", wantKeep: false},
+		{name: "neispravan in desc", desc: "Motor neispravan, ostalo sve uredno.", wantKeep: false},
+		{name: "pukao lanac", desc: "Auto je top, pukao lanac u voznji.", wantKeep: false},
+		{name: "bez kvarova", desc: "Auto je bez kvarova i bez ulaganja.", wantKeep: true},
+		{name: "nikada nije imao kvarova", desc: "Auto u vlasništvu 5 godina, nikada nije imao kvarova.", wantKeep: true},
+		{name: "nije udaren ni lupan", desc: "Vozilo nije udaren ni lupan, redovno održavano.", wantKeep: true},
+		{name: "sitna ostecenja", desc: "Uredno stanje, sitna oštećenja od gradske vožnje, bez većih oštećenja.", wantKeep: true},
+		{name: "nije u kvaru", desc: "Motor radi mirno, nije u kvaru.", wantKeep: true},
+		{name: "clause boundary", desc: "Auto nije udaren, ali je mjenjač neispravan.", wantKeep: false},
+	}
+	for i, tc := range descCases {
+		id := 100 + i
+		ads := []Ad{{ID: id, CategoryID: 18, Title: "VW Golf 7 2.0 TDI", Price: 14000, Available: true, Status: "active"}}
+		details := map[int]*ListingDetail{
+			id: {ID: id, CategoryID: 18, Available: true, Status: "active", Additional: Additional{Description: tc.desc}},
+		}
+		res := ApplyFilters(ads, details, ListingFilters{ExcludeNoise: true})
+		gotKeep := len(res.Ads) == 1
+		if gotKeep != tc.wantKeep {
+			t.Errorf("%s (%q): gotKeep=%v, want %v", tc.name, tc.desc, gotKeep, tc.wantKeep)
+		}
+	}
+}
+
+func TestExpandedForeignVehicleDetectionAndNegations(t *testing.T) {
+	cases := []struct {
+		name        string
+		title       string
+		desc        string
+		wantForeign bool
+	}{
+		{
+			name:        "description nije ocarinjeno with emoji",
+			title:       "Opel Astra K 1.6 CDTI",
+			desc:        "⚠️ Vozilo trenutno nije ocarinjeno.",
+			wantForeign: true,
+		},
+		{
+			name:        "description nije ocarinjen",
+			title:       "Golf 7",
+			desc:        "Auto tek dovezeno, nije ocarinjen.",
+			wantForeign: true,
+		},
+		{
+			name:        "description nije ocarinjena",
+			title:       "Škoda Fabia",
+			desc:        "Škoda nije ocarinjena, moguće po dogovoru.",
+			wantForeign: true,
+		},
+		{
+			name:        "description na stranim tablama",
+			title:       "Audi A4 B9",
+			desc:        "Vozilo na stranim tablama, nalazi se u Sarajevu.",
+			wantForeign: true,
+		},
+		{
+			name:        "description bez carine",
+			title:       "Passat B8",
+			desc:        "Cijena je bez carine.",
+			wantForeign: true,
+		},
+		{
+			name:        "description za dijelove bez papira",
+			title:       "BMW E90",
+			desc:        "Prodaje se za dijelove bez papira.",
+			wantForeign: true,
+		},
+		{
+			name:        "description nije registrovan u bih",
+			title:       "Renault Clio",
+			desc:        "Auto nije registrovan u BiH.",
+			wantForeign: true,
+		},
+		{
+			name:        "sve placeno do registracije and ocarinjen",
+			title:       "Opel Astra K",
+			desc:        "Vozilo ocarinjeno, sve plaćeno do registracije.",
+			wantForeign: false,
+		},
+		{
+			name:        "nije stranac ocarinjen sve placeno",
+			title:       "VW Passat B8",
+			desc:        "Auto nije stranac, ocarinjen, sve placeno do registracije.",
+			wantForeign: false,
+		},
+		{
+			name:        "nije registrovan u bih but sve placeno do registracije",
+			title:       "Peugeot 308",
+			desc:        "Tek uvezen, nije registrovan u BiH, sve plaćeno do registracije.",
+			wantForeign: false,
+		},
+		{
+			name:        "nije na stranim tablama",
+			title:       "Ford Focus",
+			desc:        "Vozilo nije na stranim tablama, domaće table.",
+			wantForeign: false,
+		},
+	}
+
+	for i, tc := range cases {
+		ad := Ad{ID: 200 + i, CategoryID: 18, Title: tc.title, Price: 12000, Available: true, Status: "active"}
+		det := &ListingDetail{ID: ad.ID, CategoryID: 18, Available: true, Status: "active", Additional: Additional{Description: tc.desc}}
+		if got := IsForeignVehicle(ad, det); got != tc.wantForeign {
+			t.Errorf("%s: IsForeignVehicle() = %v, want %v", tc.name, got, tc.wantForeign)
+		}
+		res := ApplyFilters([]Ad{ad}, map[int]*ListingDetail{ad.ID: det}, ListingFilters{ExcludeForeign: true})
+		gotKept := len(res.Ads) == 1
+		if gotKept == tc.wantForeign {
+			t.Errorf("%s: ApplyFilters(ExcludeForeign) kept=%v, want %v", tc.name, gotKept, !tc.wantForeign)
+		}
+	}
+}

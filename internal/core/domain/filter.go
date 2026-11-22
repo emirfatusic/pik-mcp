@@ -669,48 +669,150 @@ func extractRegexPattern(pattern string) (string, bool) {
 	return pattern, false
 }
 
-var diacriticReplacer = strings.NewReplacer(
-	"č", "c", "ć", "c", "ž", "z", "š", "s", "đ", "d",
-	"Č", "C", "Ć", "C", "Ž", "Z", "Š", "S", "Đ", "D",
+type termMatchMode uint8
+
+const (
+	// termExact requires a word boundary after the matched phrase.
+	termExact termMatchMode = iota
+	// termPrefix allows trailing lowercase ASCII letters for Bosnian inflections.
+	termPrefix
 )
 
-func foldDiacritics(s string) string {
-	return diacriticReplacer.Replace(s)
+type termRule struct {
+	phrase string
+	mode   termMatchMode
 }
 
-var noiseTitleTerms = []string{
-	"replika", "kopija", "klon",
-	"za dijelove", "u dijelove", "za djelove", "u djelove",
-	"neispravn", "pokvaren", "razbijen", "polomljen",
-	"ostecen", "ne radi", "crkao", "crko",
-	"kupujem", "trazim stan", "trazim kucu",
-	"rezervisano", "reserved", "prodato", "prodano",
-	"stranac", "strane tablice", "neocarinjen", "nije ocarinjen",
-	"bez papira", "havarisan", "karambol", "udaren",
+func exactTerms(phrases ...string) []termRule {
+	out := make([]termRule, len(phrases))
+	for i, p := range phrases {
+		out[i] = termRule{phrase: p, mode: termExact}
+	}
+	return out
 }
 
-var foreignVehicleTerms = []string{
-	"stranac", "strane tablice", "stranim tablicama",
-	"neocarinjen", "nije ocarinjen", "potrebno uradit carinu", "potrebno uraditi carinu",
-	"uraditi carinu", "uradit carinu", "bez papira", "bez carine",
-	"njemackim tablicama", "svicarskim tablicama", "austrijskim tablicama", "slovenskim tablicama",
+func prefixTerms(phrases ...string) []termRule {
+	out := make([]termRule, len(phrases))
+	for i, p := range phrases {
+		out[i] = termRule{phrase: p, mode: termPrefix}
+	}
+	return out
 }
 
-var vehicleDetailNoiseTerms = []string{
-	"za dijelove", "u dijelovima", "za djelove", "u djelovima",
-	"samo za dijelove", "havarisan", "karambol", "udaren",
-	"stranac", "strane tablice", "neocarinjen", "nije ocarinjen", "bez papira",
+func concatTermRules(groups ...[]termRule) []termRule {
+	total := 0
+	for _, g := range groups {
+		total += len(g)
+	}
+	out := make([]termRule, 0, total)
+	for _, g := range groups {
+		out = append(out, g...)
+	}
+	return out
 }
+
+// kvarNounTerms enumerates inflections of "kvar" with exact word boundaries so
+// unrelated words like "kvart" or "kvarc" never match.
+var kvarNounTerms = exactTerms(
+	"kvar", "kvara", "kvaru", "kvarom", "kvarovi", "kvarova", "kvarove", "kvarovima",
+	"u kvaru",
+)
+
+// ostecenAdjTerms matches adjective forms of "ostecen" (including "ostecenom")
+// while excluding noun forms like "ostecenja" ("sitna ostecenja od gradske voznje").
+var ostecenAdjTerms = exactTerms(
+	"ostecen", "ostecena", "osteceno", "osteceni", "ostecene",
+	"ostecenu", "ostecenog", "ostecenom", "ostecenim", "ostecenih",
+	"ostecenima", "ostecenoj",
+)
+
+// lupanAdjTerms matches adjective forms of "lupan" without catching "lupanje"
+// in phrases like "ne cuje se lupanje u trapu".
+var lupanAdjTerms = exactTerms(
+	"lupan", "lupana", "lupano", "lupani", "lupane",
+	"lupanu", "lupanog", "lupanom", "lupanim", "lupanih",
+	"lupanima", "lupanoj",
+)
+
+var sharedDefectTerms = concatTermRules(
+	kvarNounTerms,
+	ostecenAdjTerms,
+	lupanAdjTerms,
+	exactTerms(
+		"neispravan",
+		"za dijelove", "u dijelove", "u dijelovima", "samo za dijelove",
+		"za djelove", "u djelove", "u djelovima", "samo za djelove",
+		"za delove", "u delove", "u delovima", "samo za delove",
+		"karambol",
+		"ne pali", "ne vozi", "pukao lanac",
+		"mehatronika ima problem",
+		"problem sa mjenjacem", "problem sa menjacem",
+		"problem s mjenjacem", "problem s menjacem",
+		"mjenjac ne radi", "menjac ne radi",
+	),
+	prefixTerms("neispravn", "havarisan", "udaren", "pokvaren", "razbijen", "polomljen"),
+)
+
+var coreForeignTerms = concatTermRules(
+	exactTerms("stranac", "strane tablice", "bez papira"),
+	prefixTerms("neocarinjen", "nije ocarinjen"),
+)
+
+var noiseTitleTerms = concatTermRules(
+	sharedDefectTerms,
+	coreForeignTerms,
+	exactTerms(
+		"replika", "kopija", "klon",
+		"ne radi", "crkao", "crko",
+		"kupujem", "trazim stan", "trazim kucu",
+		"rezervisano", "reserved", "prodato", "prodano",
+	),
+)
+
+var foreignVehicleTerms = concatTermRules(
+	coreForeignTerms,
+	exactTerms(
+		"stranim tablicama", "na stranim tablama", "strane table", "stranim tablama",
+		"potrebno uradit carinu", "potrebno uraditi carinu",
+		"uraditi carinu", "uradit carinu",
+		"za dijelove bez papira", "za djelove bez papira", "za delove bez papira",
+		"bez carine",
+		"njemackim tablicama", "svicarskim tablicama", "austrijskim tablicama", "slovenskim tablicama",
+	),
+)
+
+// softForeignVehicleTerms indicate an unregistered-in-BiH car unless the
+// listing also states customs are paid ("sve placeno do registracije" / "ocarinjen").
+var softForeignVehicleTerms = exactTerms(
+	"nije registrovan u bih", "nije registrovana u bih", "nije registrovano u bih",
+)
+
+var customsClearedTerms = exactTerms(
+	"sve placeno do registracije", "placeno sve do registracije", "placena carina",
+	"ocarinjen", "ocarinjena", "ocarinjeno",
+)
+
+var vehicleDetailNoiseTerms = concatTermRules(
+	sharedDefectTerms,
+	coreForeignTerms,
+)
 
 // generalDetailNoiseTerms catches broken/parts-only descriptions on hydrated
 // non-vehicle listings (e.g. electronics/laptops) while avoiding terms that
 // collide with common seller boilerplate (e.g. "ne radimo zamjene").
-var generalDetailNoiseTerms = []string{
-	"za dijelove", "u dijelovima", "u dijelove", "za djelove", "u djelovima", "u djelove",
-	"samo za dijelove", "neispravn", "pokvaren",
-	"ne pali", "ne moze da se upali", "nisam uspio da ga upalim", "ne mogu da ga upalim",
-	"pukao ekran", "slomljen ekran", "napukao ekran", "razbijen ekran",
-}
+var generalDetailNoiseTerms = concatTermRules(
+	kvarNounTerms,
+	ostecenAdjTerms,
+	exactTerms(
+		"neispravan",
+		"za dijelove", "u dijelovima", "u dijelove", "samo za dijelove",
+		"za djelove", "u djelovima", "u djelove", "samo za djelove",
+		"za delove", "u delovima", "u delove", "samo za delove",
+		"ne pali", "ne moze da se upali", "nisam uspio da ga upalim", "ne mogu da ga upalim",
+		"pukao ekran", "slomljen ekran", "napukao ekran", "razbijen ekran",
+	),
+	prefixTerms("neispravn", "pokvaren"),
+)
 
 var (
 	laptopDockWordRe      = regexp.MustCompile(`\bdock(?:ing)?\b`)
@@ -734,37 +836,36 @@ func isLaptopCategoryNoiseTitle(title string) bool {
 // IsNoiseTitle reports whether a listing title matches common replica, broken,
 // foreign-plate, or parts-only noise terms (ignoring negated phrases like "nije udaren").
 func IsNoiseTitle(title string) bool {
-	norm := NormaliseText(title)
-	for _, term := range noiseTitleTerms {
-		if containsUnnegated(norm, NormaliseText(term)) {
-			return true
-		}
-	}
-	return false
+	return containsAnyUnnegated(normaliseProse(title), noiseTitleTerms)
 }
 
 // IsForeignVehicle reports whether a vehicle ad or its hydrated detail indicates
 // an un-customs-cleared or foreign-plate listing ("stranac").
 func IsForeignVehicle(ad Ad, d *ListingDetail) bool {
-	if ad.CategoryID != 0 && ad.CategoryID != 18 && ad.CategoryID != 20 && ad.CategoryID != 1040 {
+	catID := ad.CategoryID
+	if catID == 0 && d != nil {
+		catID = d.CategoryID
+	}
+	if catID != 0 && catID != 18 && catID != 20 && catID != 1040 {
 		return false
 	}
-	normTitle := NormaliseText(ad.Title)
-	for _, term := range foreignVehicleTerms {
-		if containsUnnegated(normTitle, NormaliseText(term)) {
+	titleProse := normaliseProse(ad.Title)
+	if containsAnyUnnegated(titleProse, foreignVehicleTerms) {
+		return true
+	}
+	descProse := ""
+	if d != nil {
+		attrs := d.TriStateAttributes()
+		if b, ok := attrs["strane-tablice"].(bool); ok && b {
+			return true
+		}
+		descProse = normaliseProse(d.DescriptionText())
+		if containsAnyUnnegated(descProse, foreignVehicleTerms) {
 			return true
 		}
 	}
-	if d == nil {
-		return false
-	}
-	attrs := d.TriStateAttributes()
-	if b, ok := attrs["strane-tablice"].(bool); ok && b {
-		return true
-	}
-	normDesc := NormaliseText(d.DescriptionText())
-	for _, term := range foreignVehicleTerms {
-		if containsUnnegated(normDesc, NormaliseText(term)) {
+	if containsAnyUnnegated(titleProse, softForeignVehicleTerms) || containsAnyUnnegated(descProse, softForeignVehicleTerms) {
+		if !containsAnyUnnegated(titleProse, customsClearedTerms) && !containsAnyUnnegated(descProse, customsClearedTerms) {
 			return true
 		}
 	}
@@ -778,14 +879,9 @@ func hasDetailNoise(catID int, d *ListingDetail) bool {
 	if catID == 0 {
 		catID = d.CategoryID
 	}
-	normDesc := NormaliseText(d.DescriptionText())
+	prose := normaliseProse(d.DescriptionText())
 	if catID != 18 && catID != 20 && catID != 1040 {
-		for _, term := range generalDetailNoiseTerms {
-			if containsUnnegated(normDesc, NormaliseText(term)) {
-				return true
-			}
-		}
-		return false
+		return containsAnyUnnegated(prose, generalDetailNoiseTerms)
 	}
 	attrs := d.TriStateAttributes()
 	if b, ok := attrs["udaren"].(bool); ok && b {
@@ -794,49 +890,105 @@ func hasDetailNoise(catID int, d *ListingDetail) bool {
 	if b, ok := attrs["strane-tablice"].(bool); ok && b {
 		return true
 	}
-	for _, term := range vehicleDetailNoiseTerms {
-		if containsUnnegated(normDesc, NormaliseText(term)) {
+	return containsAnyUnnegated(prose, vehicleDetailNoiseTerms)
+}
+
+func containsAnyUnnegated(prose string, rules []termRule) bool {
+	if prose == "" {
+		return false
+	}
+	for _, rule := range rules {
+		if containsUnnegated(prose, rule) {
 			return true
 		}
 	}
 	return false
 }
 
-func containsUnnegated(normText, normTerm string) bool {
-	if normTerm == "" {
+func containsUnnegated(prose string, rule termRule) bool {
+	if prose == "" || rule.phrase == "" {
 		return false
 	}
-	negations := []string{"nije-", "nisu-", "nema-", "bez-", "nije ", "nisu ", "nema ", "bez "}
+	skipNegation := hasLeadingNegation(rule.phrase)
 	offset := 0
 	for {
-		idx := strings.Index(normText[offset:], normTerm)
+		idx := strings.Index(prose[offset:], rule.phrase)
 		if idx < 0 {
 			return false
 		}
 		pos := offset + idx
-		// Ensure term starts at a token boundary when checking negation.
-		if pos == 0 || normText[pos-1] == '-' || normText[pos-1] == ' ' || normText[pos-1] == '\n' || normText[pos-1] == ',' || normText[pos-1] == '.' {
-			prefix := normText[:pos]
-			negated := false
-			for _, neg := range negations {
-				if strings.HasSuffix(prefix, neg) {
-					// Do not treat "nije" as negating phrases that naturally mean broken/foreign (e.g. "nije ocarinjen").
-					if !strings.HasPrefix(normTerm, "nije-") && !strings.HasPrefix(normTerm, "bez-") && !strings.HasPrefix(normTerm, "ne-") &&
-						!strings.HasPrefix(normTerm, "nije ") && !strings.HasPrefix(normTerm, "bez ") && !strings.HasPrefix(normTerm, "ne ") {
-						negated = true
-						break
-					}
-				}
+		end := pos + len(rule.phrase)
+		if rule.mode == termPrefix {
+			for end < len(prose) && prose[end] >= 'a' && prose[end] <= 'z' {
+				end++
 			}
-			if !negated {
-				return true
-			}
-		} else {
-			prev := normText[pos-1]
-			if prev < 'a' || prev > 'z' {
+		}
+		startOK := pos == 0 || prose[pos-1] == ' '
+		endOK := end == len(prose) || prose[end] == ' '
+		if startOK && endOK {
+			if skipNegation || !isPrecededByNegation(prose[:pos]) {
 				return true
 			}
 		}
-		offset = pos + len(normTerm)
+		offset = pos + len(rule.phrase)
 	}
+}
+
+func hasLeadingNegation(phrase string) bool {
+	return strings.HasPrefix(phrase, "nije ") ||
+		strings.HasPrefix(phrase, "nisu ") ||
+		strings.HasPrefix(phrase, "nema ") ||
+		strings.HasPrefix(phrase, "bez ") ||
+		strings.HasPrefix(phrase, "ne ")
+}
+
+func isSingleNegator(word string) bool {
+	switch word {
+	case "nije", "nisu", "nema", "bez", "nikad", "nikada":
+		return true
+	}
+	return false
+}
+
+func isPrecededByNegation(prefix string) bool {
+	if i := strings.LastIndexByte(prefix, ','); i >= 0 {
+		prefix = prefix[i+1:]
+	}
+	words := strings.Fields(prefix)
+	n := len(words)
+	if n == 0 {
+		return false
+	}
+	last := words[n-1]
+	if isSingleNegator(last) {
+		return true
+	}
+	if n >= 2 {
+		switch words[n-2] + " " + last {
+		case "nije bio", "nije bila", "nije bilo",
+			"nije imao", "nije imala", "nije imalo",
+			"nikad nije", "nikada nije",
+			"nije u", "nije na",
+			"bez ikakvih", "bez ikakvog", "bez ikakve", "bez skrivenih", "bez mehanickih", "bez ijednog", "bez nijednog",
+			"nema nikakvih", "nema nikakav", "nema nikakvog", "nema nikakve", "nema skrivenih", "nema mehanickih",
+			"nema ni", "nije ni", "nije niti", "nema nijednog", "nema nijedan":
+			return true
+		}
+	}
+	if n >= 3 {
+		if last == "ni" || last == "niti" {
+			for i := n - 2; i >= 0 && i >= n-4; i-- {
+				if isSingleNegator(words[i]) {
+					return true
+				}
+			}
+		}
+		if last == "i" && words[n-3] == "bez" {
+			return true
+		}
+		if words[n-3]+" "+words[n-2]+" "+last == "nema ni jedan" {
+			return true
+		}
+	}
+	return false
 }
