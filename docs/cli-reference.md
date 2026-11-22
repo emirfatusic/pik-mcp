@@ -16,7 +16,7 @@ Every data-returning command supports machine-readable output:
 | `--out FILE` | Write output to a file; format is inferred from `.json`, `.jsonl`, `.csv`, `.tsv` (override with `--format`). |
 | `--slim` | Omit null/empty fields, image URLs, and per-item `schema_version` in JSON/JSONL. |
 | `--open` / `--copy-link` | Open the first result in your browser or copy its URL to the clipboard. |
-| `--no-color`, `--wide`, `-q` | Disable ANSI colors (`NO_COLOR` also honored), prevent column truncation, or quiet `stderr`. |
+| `--no-color`, `--no-link`, `--wide`, `-q` | Disable ANSI colors (`NO_COLOR` also honored), omit the `LINK` column/URL, prevent column truncation, or quiet `stderr`. |
 
 HTTP pacing, retries, and disk caching (15 min default TTL):
 
@@ -38,12 +38,14 @@ HTTP pacing, retries, and disk caching (15 min default TTL):
 
 Search defaults to available listings (`--include-sold` adds sold/reserved rows with a `SOLD` flag; `--only-sold` keeps only those). Attribute codes and values are validated against the category schema — unknown codes or values exit non-zero and list accepted options. Default human search tables display a compact relative `AGE` column (`<1h`, `3h`, `2d`, `4m`, `1y`) derived from `created_at` (pass `--fields ...,created_at` for `DATE` or `--fields ...,age` in custom layouts; `--json`, `--jsonl`, and default CSV keep `created_at` untouched).
 
+When `--limit N` is set without client-side sorting, facets, or detail-level filters, pagination stops early once `N` matching rows are collected; truncated runs report `showing <returned> of <matched> matching ads (--limit N)` in the human footer/`stderr` and populate `meta.matched`, `meta.returned`, `meta.limited`, and `meta.limit` in JSON output.
+
 ### General & Vehicle Filters
 - `--min-year` / `--max-year`, `--min-km` / `--max-km`, `--min-power` / `--max-power`
 - `--fuel`, `--transmission`, `--seller-type`, `--min-photos`
-- `--desc-contains`, `--desc-excludes`, `--exclude-title`, `--exclude-brand`, `--exclude-model`, `--require`
+- `--desc-contains`, `--desc-excludes`, `--exclude-title`, `--exclude-brand`, `--exclude-model`, `--exclude-foreign`, `--require`
 - `--near <city|lat,lon>` + `--radius <km>` + `--sort-by distance`
-- `--budget-eur <amount>` + `--currency EUR`, `--show-discounts`, `--facets brand,fuel,year`, `--count`, `--explain`
+- `--budget-eur <amount>` + `--currency EUR`, `--show-discounts`, `--facets brand,fuel,year`, `--count`, `--fast-count`, `--hydrate-top <N>`, `--explain`
 - `--dedupe=off --show-duplicates` (disable default deduplication)
 
 ### Real-Estate Filters & Unit Pricing

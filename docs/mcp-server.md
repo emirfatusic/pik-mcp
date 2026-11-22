@@ -76,7 +76,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 | **Saved Watches & History (5)** | `watch_list`, `watch_add`, `watch_run`, `watch_remove`, `watch_history` |
 | **Account Reads (5, authenticated)** | `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
 
-`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `strict_city`, `exclude_noise`, `exclude_brand`, `exclude_model`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, bounded `all_pages`, `dedupe`, `fields` projection, compact/full shaping, and year/km/`price_per_m2` sorting.
+`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `strict_city`, `exclude_noise`, `exclude_brand`, `exclude_model`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, bounded `all_pages`, `dedupe`, `fields` projection, compact/full shaping, and year/km/`price_per_m2` sorting. `find_deals` also accepts `exclude_brand` and `exclude_model` alongside its benchmark and unit-pricing filters.
 
 ### Seller Write Tools (14 Tools — Opt-In Only)
 
