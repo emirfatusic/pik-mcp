@@ -1083,3 +1083,29 @@ func TestExpandedForeignVehicleDetectionAndNegations(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSearchItemCityHandling(t *testing.T) {
+	// Empty city produces nil City so JSON emits null.
+	empty := NewSearchItem(Ad{ID: 1, Title: "No city"}, &ListingDetail{
+		ID:     1,
+		Cities: []City{{}},
+	})
+	if empty.City != nil {
+		t.Fatalf("expected nil City for zero-value city, got %+v", empty.City)
+	}
+
+	// Canton-only ad populates City with Canton.
+	cantonOnly := NewSearchItem(Ad{ID: 2, Title: "Canton only", CantonID: 9, CantonName: "Kanton Sarajevo"}, nil)
+	if cantonOnly.City == nil || cantonOnly.City.Canton != "Kanton Sarajevo" || cantonOnly.City.Name != "" {
+		t.Fatalf("unexpected canton-only City: %+v", cantonOnly.City)
+	}
+
+	// Hydrating detail preserves resolved Canton name when MainCity matches.
+	hydrated := NewSearchItem(
+		Ad{ID: 3, Title: "Hydrated", CityID: 120, CityName: "Tuzla", CantonID: 3, CantonName: "Tuzlanski kanton"},
+		&ListingDetail{ID: 3, Cities: []City{{ID: 120, Name: "Tuzla", CantonID: 3}}},
+	)
+	if hydrated.City == nil || hydrated.City.Name != "Tuzla" || hydrated.City.Canton != "Tuzlanski kanton" {
+		t.Fatalf("expected hydrated City to preserve canton name, got %+v", hydrated.City)
+	}
+}

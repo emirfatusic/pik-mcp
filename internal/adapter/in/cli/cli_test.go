@@ -411,3 +411,150 @@ func TestSearchCmdRejectsUnknownAttribute(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestCityPlaceholderAndCantonFallback(t *testing.T) {
+	opts := renderOptions{Currency: domain.CurrencyKM}
+
+	t.Run("tableField city and canton cases", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			city       *domain.CityInfo
+			wantCity   string
+			wantCanton string
+			wantCSVC   string
+		}{
+			{
+				name:       "nil city",
+				city:       nil,
+				wantCity:   "—",
+				wantCanton: "—",
+				wantCSVC:   "",
+			},
+			{
+				name:       "empty city name and empty canton",
+				city:       &domain.CityInfo{ID: 81046, Name: "", Canton: ""},
+				wantCity:   "—",
+				wantCanton: "—",
+				wantCSVC:   "",
+			},
+			{
+				name:       "empty city name with canton fallback",
+				city:       &domain.CityInfo{ID: 0, Name: "", CantonID: 9, Canton: "Kanton Sarajevo"},
+				wantCity:   "Kanton Sarajevo",
+				wantCanton: "Kanton Sarajevo",
+				wantCSVC:   "Kanton Sarajevo",
+			},
+			{
+				name:       "named city",
+				city:       &domain.CityInfo{ID: 120, Name: "Tuzla", CantonID: 3, Canton: "Tuzlanski kanton"},
+				wantCity:   "Tuzla",
+				wantCanton: "Tuzlanski kanton",
+				wantCSVC:   "Tuzla",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				item := domain.SearchItem{ID: 1, Title: "Test", City: tc.city}
+				if got := tableField(item, "city", opts); got != tc.wantCity {
+					t.Errorf("tableField(city) = %q, want %q", got, tc.wantCity)
+				}
+				if got := tableField(item, "canton", opts); got != tc.wantCanton {
+					t.Errorf("tableField(canton) = %q, want %q", got, tc.wantCanton)
+				}
+				if got := csvField(item, "city", opts); got != tc.wantCSVC {
+					t.Errorf("csvField(city) = %q, want %q", got, tc.wantCSVC)
+				}
+			})
+		}
+	})
+
+	t.Run("printAds table renders em-dash and canton fallback", func(t *testing.T) {
+		items := []domain.SearchItem{
+			{ID: 81046222, Title: "Peugeot 508", Price: domain.PriceInfo{Amount: 15000, Currency: domain.CurrencyKM}, City: nil, Status: "active", Available: true},
+			{ID: 75005015, Title: "Citroen C4 Picasso", Price: domain.PriceInfo{Amount: 12000, Currency: domain.CurrencyKM}, City: &domain.CityInfo{ID: 99999, Name: ""}, Status: "active", Available: true},
+			{ID: 75005016, Title: "VW Golf", Price: domain.PriceInfo{Amount: 14000, Currency: domain.CurrencyKM}, City: &domain.CityInfo{ID: 0, Name: "", Canton: "Zeničko-dobojski kanton"}, Status: "active", Available: true},
+		}
+		var buf bytes.Buffer
+		printAds(&buf, items, domain.PageStats{CurrentPage: 1, Pages: 1, Total: 3}, "olx search", opts, []string{"id", "title", "city"}, true)
+		out := buf.String()
+		if strings.Contains(out, "?") {
+			t.Fatalf("unexpected '?' placeholder in table output:\n%s", out)
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if len(lines) < 4 {
+			t.Fatalf("expected header + 3 rows, got:\n%s", out)
+		}
+		if !strings.Contains(lines[1], "81046222") || !strings.Contains(lines[1], "—") {
+			t.Errorf("expected nil city row to contain '—': %q", lines[1])
+		}
+		if !strings.Contains(lines[2], "75005015") || !strings.Contains(lines[2], "—") {
+			t.Errorf("expected empty city name row to contain '—': %q", lines[2])
+		}
+		if !strings.Contains(lines[3], "75005016") || !strings.Contains(lines[3], "Zeničko-dobojski kanton") {
+			t.Errorf("expected canton fallback row to contain canton name: %q", lines[3])
+		}
+	})
+
+	t.Run("search JSON and slim omit placeholder", func(t *testing.T) {
+		gw := &fakeGateway{result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 81046222, Title: "Peugeot 508", Price: 15000, CityID: 0, Available: true, Status: "active"},
+			},
+			Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 40},
+		}}
+
+		var jsonOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "peugeot", "--json"}, gw, &jsonOut); code != 0 {
+			t.Fatalf("search --json exited %d", code)
+		}
+		var rawDoc map[string]any
+		if err := json.Unmarshal(jsonOut.Bytes(), &rawDoc); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+		items := rawDoc["items"].([]any)
+		first := items[0].(map[string]any)
+		if cityVal, exists := first["city"]; !exists || cityVal != nil {
+			t.Fatalf("expected city: null in JSON, got exists=%v val=%#v", exists, cityVal)
+		}
+
+		var slimOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "peugeot", "--json", "--slim"}, gw, &slimOut); code != 0 {
+			t.Fatalf("search --json --slim exited %d", code)
+		}
+		var slimDoc map[string]any
+		if err := json.Unmarshal(slimOut.Bytes(), &slimDoc); err != nil {
+			t.Fatalf("decode slim json: %v", err)
+		}
+		slimFirst := slimDoc["items"].([]any)[0].(map[string]any)
+		if _, exists := slimFirst["city"]; exists {
+			t.Fatalf("expected nil city omitted under --slim, got %#v", slimFirst["city"])
+		}
+	})
+
+	t.Run("resolver logs debug note under verbose for unmapped city_id", func(t *testing.T) {
+		ads := []domain.Ad{
+			{ID: 81046222, Title: "Peugeot 508", CityID: 999999},
+			{ID: 75005015, Title: "Citroen C4", CityID: 999999},
+		}
+		resQuiet := newResolver(context.Background(), &fakeGateway{})
+		var quietLog bytes.Buffer
+		resQuiet.setVerbose(false, &quietLog)
+		resQuiet.Enrich(ads)
+		if quietLog.Len() != 0 {
+			t.Fatalf("expected no log when verbose=false, got %q", quietLog.String())
+		}
+
+		resVerbose := newResolver(context.Background(), &fakeGateway{})
+		var verboseLog bytes.Buffer
+		resVerbose.setVerbose(true, &verboseLog)
+		resVerbose.Enrich(ads)
+		got := verboseLog.String()
+		if !strings.Contains(got, "999999") {
+			t.Fatalf("expected debug note for missing city_id 999999, got %q", got)
+		}
+		if strings.Count(got, "999999") != 1 {
+			t.Fatalf("expected one deduplicated log entry for missing city_id, got %q", got)
+		}
+	})
+}

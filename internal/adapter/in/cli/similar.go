@@ -83,6 +83,7 @@ func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wr
 
 	port.Configure(gateway, c.HTTPFlags.options())
 	res := newResolver(ctx, gateway)
+	res.setVerbose(c.HTTPFlags.Verbose, os.Stderr)
 
 	var src domain.ListingDetail
 	var catPtr *int

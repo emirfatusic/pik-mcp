@@ -382,15 +382,20 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 		}
 		return domain.FormatMoney(amt, opts.Currency) + "/m2"
 	case "city":
-		if item.City == nil {
-			return "?"
+		if item.City != nil {
+			if strings.TrimSpace(item.City.Name) != "" {
+				return item.City.Name
+			}
+			if strings.TrimSpace(item.City.Canton) != "" {
+				return item.City.Canton
+			}
 		}
-		return item.City.Name
+		return "—"
 	case "canton":
-		if item.City == nil {
-			return "?"
+		if item.City != nil && strings.TrimSpace(item.City.Canton) != "" {
+			return item.City.Canton
 		}
-		return item.City.Canton
+		return "—"
 	case "distance_km":
 		if item.DistanceKM == nil {
 			return "?"
@@ -587,7 +592,7 @@ func triLabel(v any) string {
 }
 
 // csvField renders machine-friendly CSV values: no thousands separators,
-// no "?" placeholders, and bare numbers for numeric columns.
+// no "?" or "—" placeholders, and bare numbers for numeric columns.
 func csvField(item domain.SearchItem, field string, opts renderOptions) string {
 	switch normaliseField(field) {
 	case "price":
@@ -673,7 +678,7 @@ func csvField(item domain.SearchItem, field string, opts renderOptions) string {
 		return trimFloat(*item.Tech.DisplayInch)
 	}
 	v := tableField(item, field, opts)
-	if v == "?" {
+	if v == "?" || v == "—" {
 		return ""
 	}
 	return v

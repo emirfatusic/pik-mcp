@@ -153,8 +153,12 @@ func cityInfoFrom(c *City) *CityInfo {
 	if c == nil {
 		return nil
 	}
+	lat, lon, hasCoords := c.Location.Float()
+	if c.ID == 0 && c.Name == "" && c.CantonID == 0 && !hasCoords {
+		return nil
+	}
 	ci := &CityInfo{ID: c.ID, Name: c.Name, CantonID: c.CantonID}
-	if lat, lon, ok := c.Location.Float(); ok {
+	if hasCoords {
 		ci.Lat, ci.Lon = &lat, &lon
 	}
 	return ci
@@ -261,7 +265,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	if a.Registered != nil {
 		item.Registered = a.Registered
 	}
-	if a.CityName != "" || a.CityID != 0 {
+	if a.CityName != "" || a.CityID != 0 || a.CantonName != "" || a.CantonID != 0 {
 		lat, lon, ok := cityCoords(a)
 		item.City = &CityInfo{ID: a.CityID, Name: a.CityName, CantonID: a.CantonID, Canton: a.CantonName}
 		if ok {
@@ -389,7 +393,20 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			Medals:          d.User.Medals,
 		}
 		if city := d.MainCity(); city != nil {
-			item.City = cityInfoFrom(city)
+			if ci := cityInfoFrom(city); ci != nil {
+				if item.City != nil {
+					if ci.Name == "" && (ci.ID == 0 || ci.ID == item.City.ID) {
+						ci.Name = item.City.Name
+					}
+					if ci.Canton == "" && item.City.Canton != "" && (ci.CantonID == 0 || ci.CantonID == item.City.CantonID) {
+						ci.Canton = item.City.Canton
+						if ci.CantonID == 0 {
+							ci.CantonID = item.City.CantonID
+						}
+					}
+				}
+				item.City = ci
+			}
 		}
 	}
 	return item
@@ -436,7 +453,9 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 	city := d.MainCity()
 	doc.City = cityInfoFrom(city)
 	for _, c := range d.Cities {
-		doc.Cities = append(doc.Cities, *cityInfoFrom(&c))
+		if ci := cityInfoFrom(&c); ci != nil {
+			doc.Cities = append(doc.Cities, *ci)
+		}
 	}
 	if d.Category.ID != 0 || d.Category.Name != "" {
 		doc.Category = &d.Category

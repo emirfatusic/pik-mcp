@@ -103,6 +103,7 @@ func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writ
 
 	port.Configure(gateway, c.HTTPFlags.options())
 	res := newResolver(ctx, gateway)
+	res.setVerbose(c.HTTPFlags.Verbose, os.Stderr)
 
 	catIDs, err := res.ResolveCategories(c.Category)
 	if err != nil {

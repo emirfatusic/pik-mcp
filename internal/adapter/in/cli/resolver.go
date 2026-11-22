@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ import (
 type resolver struct {
 	ctx     context.Context
 	gateway port.OlxGateway
+	verbose bool
+	log     io.Writer
 
 	countries []domain.Country
 	loaded    bool
@@ -28,6 +31,7 @@ type resolver struct {
 	allCities       []domain.City
 	citiesLoaded    map[int]bool
 	allCitiesLoaded bool
+	missingCities   map[int]bool
 
 	brands map[int]map[int]domain.Brand // category -> brand id -> brand
 }
@@ -38,7 +42,19 @@ func newResolver(ctx context.Context, gateway port.OlxGateway) *resolver {
 		gateway:        gateway,
 		citiesByCanton: map[int][]domain.City{},
 		citiesLoaded:   map[int]bool{},
+		missingCities:  map[int]bool{},
 		brands:         map[int]map[int]domain.Brand{},
+	}
+}
+
+func (r *resolver) setVerbose(verbose bool, log io.Writer) {
+	r.verbose = verbose
+	r.log = log
+}
+
+func (r *resolver) logf(format string, args ...any) {
+	if r.verbose && r.log != nil {
+		fmt.Fprintf(r.log, "olx: "+format+"\n", args...)
 	}
 }
 
@@ -68,8 +84,15 @@ func (r *resolver) loadAllCities() error {
 	r.allCities = nil
 	for _, country := range countries {
 		for _, canton := range country.Cantons {
-			r.citiesByCanton[canton.ID] = canton.Cities
-			r.allCities = append(r.allCities, canton.Cities...)
+			cities := make([]domain.City, len(canton.Cities))
+			copy(cities, canton.Cities)
+			for i := range cities {
+				if cities[i].CantonID == 0 {
+					cities[i].CantonID = canton.ID
+				}
+			}
+			r.citiesByCanton[canton.ID] = cities
+			r.allCities = append(r.allCities, cities...)
 			r.citiesLoaded[canton.ID] = true
 		}
 	}
@@ -314,6 +337,7 @@ func (r *resolver) ResolveNear(value string) (*domain.GeoPoint, error) {
 func (r *resolver) Enrich(ads []domain.Ad) {
 	r.enrichCategories(ads)
 	if err := r.loadAllCities(); err != nil {
+		r.logf("city lookup unavailable: %v", err)
 		return
 	}
 	for i := range ads {
@@ -322,6 +346,10 @@ func (r *resolver) Enrich(ads []domain.Ad) {
 		}
 		city, ok := r.cityByID(ads[i].CityID)
 		if !ok {
+			if !r.missingCities[ads[i].CityID] {
+				r.missingCities[ads[i].CityID] = true
+				r.logf("city_id %d missing from location lookup (listing %d)", ads[i].CityID, ads[i].ID)
+			}
 			continue
 		}
 		ads[i].CityName = city.Name
@@ -545,6 +573,9 @@ func (r *resolver) matchCities(query string) []domain.City {
 }
 
 func (r *resolver) cityByID(id int) (domain.City, bool) {
+	if r.missingCities[id] {
+		return domain.City{}, false
+	}
 	if err := r.loadAllCities(); err == nil {
 		for _, c := range r.allCities {
 			if c.ID == id {
@@ -563,6 +594,9 @@ func (r *resolver) cityByID(id int) (domain.City, bool) {
 }
 
 func (r *resolver) cantonName(id int) string {
+	if id == 0 {
+		return ""
+	}
 	for _, c := range r.cantons() {
 		if c.ID == id {
 			return c.Name

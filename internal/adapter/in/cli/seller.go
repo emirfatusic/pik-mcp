@@ -42,6 +42,7 @@ func (c *SellerCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		Currency:    c.Currency,
 		NoLink:      c.NoLink,
 		URLOnly:     c.URLOnly,
+		Verbose:     c.HTTPFlags.Verbose,
 		Title:       "olx seller " + uname,
 		Report:      domain.FilterReport{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true},
 		Fetch: func(p int) (domain.SearchResult, error) {

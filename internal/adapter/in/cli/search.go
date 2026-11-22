@@ -126,6 +126,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		port.Configure(gateway, c.HTTPFlags.options())
 	}
 	res := newResolver(ctx, gateway)
+	res.setVerbose(c.HTTPFlags.Verbose, os.Stderr)
 	plan, err := c.buildPlan(ctx, gateway, res)
 	if err != nil {
 		return err

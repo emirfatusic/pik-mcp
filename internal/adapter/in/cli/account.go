@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -101,6 +102,7 @@ func (c *MyListingsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		Currency:    c.Currency,
 		NoLink:      c.NoLink,
 		URLOnly:     c.URLOnly,
+		Verbose:     c.HTTPFlags.Verbose,
 		Title:       "olx my-listings --state " + string(state),
 		Report:      domain.FilterReport{Name: "state", Value: string(state), Kind: "enum", Source: domain.FilterServer, Applied: true},
 		Fetch: func(p int) (domain.SearchResult, error) {
@@ -117,6 +119,7 @@ type pagedListingsParams struct {
 	Currency    string
 	NoLink      bool
 	URLOnly     bool
+	Verbose     bool
 	Title       string
 	Report      domain.FilterReport
 	Fetch       func(page int) (domain.SearchResult, error)
@@ -158,6 +161,7 @@ func renderPagedUserListings(ctx context.Context, gateway port.OlxGateway, out i
 	stats.Fetched = len(ads)
 
 	res := newResolver(ctx, gateway)
+	res.setVerbose(p.Verbose, os.Stderr)
 	res.Enrich(ads)
 
 	items := make([]domain.SearchItem, 0, len(ads))
