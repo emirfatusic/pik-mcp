@@ -34,7 +34,7 @@ type ShowCmd struct {
 	Near           string `name:"near" help:"Show distance from this city or lat,lon."`
 	Compact        bool   `name:"compact" help:"Print a compact comparison table in human mode."`
 	Summary        bool   `name:"summary" help:"Print concise summary cards in human mode."`
-	NoLink         bool   `name:"no-link" help:"Omit the URL column in --compact and --summary modes."`
+	NoLink         bool   `name:"no-link" help:"Omit the listing URL in human output (standard, --compact, and --summary)."`
 	Envelope       bool   `name:"envelope" help:"Wrap JSON output in {schema_version, items} regardless of listing count."`
 }
 
@@ -308,7 +308,7 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 			if i > 0 {
 				fmt.Fprintln(target.w, strings.Repeat("─", 72))
 			}
-			printDetail(target.w, raws[i], c.NoImages, showUndeclared, c.Currency)
+			printDetail(target.w, raws[i], c.NoImages, showUndeclared, c.Currency, c.NoLink)
 		}
 		return nil
 	}
@@ -488,7 +488,7 @@ func writeDetailsCSV(t outputTarget, raws []domain.ListingDetail, fields []strin
 	return writeSearchCSV(t, items, renderOptions{Currency: domain.CurrencyKM})
 }
 
-func printDetail(w io.Writer, d domain.ListingDetail, noImages, showUndeclared bool, currency string) {
+func printDetail(w io.Writer, d domain.ListingDetail, noImages, showUndeclared bool, currency string, noLink bool) {
 	attrs := d.TriStateAttributes()
 	fmt.Fprintln(w, d.Title)
 	city := d.MainCity()
@@ -557,6 +557,9 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, showUndeclared b
 			fmt.Fprintf(w, "Dates        created %s\n", unixDate(d.CreatedAt))
 		}
 	}
+	if !noLink {
+		fmt.Fprintf(w, "Link         %s\n", d.URL())
+	}
 
 	// Every attribute, grouped, with honest tri-state rendering.
 	undeclared := 0
@@ -584,10 +587,6 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, showUndeclared b
 	if !showUndeclared && undeclared > 0 {
 		fmt.Fprintf(w, "\n(+%d undeclared; use --show-undeclared)\n", undeclared)
 	}
-}
-
-func printDetailLink(w io.Writer, d domain.ListingDetail) {
-	fmt.Fprintln(w, d.URL())
 }
 
 func statusLabel(available bool, status string) string {

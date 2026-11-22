@@ -214,7 +214,7 @@ func TestPrintDetailHidesVehicleSummaryForNonVehicles(t *testing.T) {
 		},
 	}
 	var laptopBuf bytes.Buffer
-	printDetail(&laptopBuf, laptop, false, false, domain.CurrencyKM)
+	printDetail(&laptopBuf, laptop, false, false, domain.CurrencyKM, false)
 	gotLaptop := laptopBuf.String()
 	for _, forbidden := range []string{"Vehicle", "Papers", "Equipment", "brand ", "model ", "updated ?"} {
 		if strings.Contains(gotLaptop, forbidden) {
@@ -223,6 +223,9 @@ func TestPrintDetailHidesVehicleSummaryForNonVehicles(t *testing.T) {
 	}
 	if !strings.Contains(gotLaptop, "Details      id 42 · status active · type sell · views 10 · category Laptopi") {
 		t.Errorf("unexpected Details line:\n%s", gotLaptop)
+	}
+	if !strings.Contains(gotLaptop, "Link         https://olx.ba/artikal/42") {
+		t.Errorf("missing Link line:\n%s", gotLaptop)
 	}
 
 	car := domain.ListingDetail{
@@ -237,9 +240,9 @@ func TestPrintDetailHidesVehicleSummaryForNonVehicles(t *testing.T) {
 		},
 	}
 	var carBuf bytes.Buffer
-	printDetail(&carBuf, car, false, false, domain.CurrencyKM)
+	printDetail(&carBuf, car, false, false, domain.CurrencyKM, false)
 	gotCar := carBuf.String()
-	for _, want := range []string{"Vehicle", "Papers", "Equipment"} {
+	for _, want := range []string{"Vehicle", "Papers", "Equipment", "Link         https://olx.ba/artikal/99"} {
 		if !strings.Contains(gotCar, want) {
 			t.Errorf("vehicle detail missing %q:\n%s", want, gotCar)
 		}
@@ -262,7 +265,7 @@ func TestPrintDetailAndJSONContradictoryInactiveStatus(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			printDetail(&buf, d, false, false, domain.CurrencyKM)
+			printDetail(&buf, d, false, false, domain.CurrencyKM, false)
 			got := buf.String()
 			header := strings.Split(got, "\n")[1]
 			if strings.Contains(header, "available") {
@@ -481,5 +484,36 @@ func TestShowCmdSummaryMode(t *testing.T) {
 	}
 	if doc.ID != 201 || doc.SchemaVersion != domain.SchemaVersion {
 		t.Errorf("unexpected JSON doc: id=%d schema_version=%d", doc.ID, doc.SchemaVersion)
+	}
+}
+
+func TestShowCmdStandardLinkAndNoLink(t *testing.T) {
+	gw := &fakeGateway{
+		listing: map[int]domain.ListingDetail{
+			77799046: {
+				ID:        77799046,
+				Title:     "Opel Corsa 1.4",
+				Price:     13500,
+				Available: true,
+				Status:    "active",
+				Cities:    []domain.City{{ID: 1, Name: "Gradačac", CantonID: 3}},
+			},
+		},
+	}
+
+	var defOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "77799046"}, gw, &defOut); code != 0 {
+		t.Fatalf("show exit code = %d", code)
+	}
+	if !strings.Contains(defOut.String(), "Link         https://olx.ba/artikal/77799046") {
+		t.Errorf("standard show output missing canonical URL:\n%s", defOut.String())
+	}
+
+	var noLinkOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--no-link", "77799046"}, gw, &noLinkOut); code != 0 {
+		t.Fatalf("show --no-link exit code = %d", code)
+	}
+	if strings.Contains(noLinkOut.String(), "https://olx.ba/artikal/77799046") || strings.Contains(noLinkOut.String(), "Link         ") {
+		t.Errorf("expected --no-link to omit canonical URL in standard output:\n%s", noLinkOut.String())
 	}
 }

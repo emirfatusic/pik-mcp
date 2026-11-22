@@ -72,7 +72,7 @@ cat ids.txt | olx show --ids-file - --jsonl --out details.jsonl --resume
 ```
 
 ### Inspecting Listings (`pik show`)
-Human output omits undeclared (`— (not declared)`) attribute rows by default and prints a count hint; pass `--show-undeclared` (`--all-attributes`) to print all category attributes (`--equipment-specified` remains as a backwards-compatible alias).
+Standard human output displays the canonical article URL (`Link         https://olx.ba/artikal/<id>`), and `--no-link` omits the URL across standard, `--summary`, and `--compact` modes. Human output omits undeclared (`— (not declared)`) attribute rows by default and prints a count hint; pass `--show-undeclared` (`--all-attributes`) to print all category attributes (`--equipment-specified` remains as a backwards-compatible alias).
 
 ```bash
 # Concise triage cards (key specs, papers, declared equipment on one line, trimmed description)
