@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -557,4 +558,310 @@ func TestCityPlaceholderAndCantonFallback(t *testing.T) {
 			t.Fatalf("expected one deduplicated log entry for missing city_id, got %q", got)
 		}
 	})
+}
+
+type pagedFakeGateway struct {
+	fakeGateway
+	pages       map[int][]domain.Ad
+	lastPage    int
+	total       int
+	perPage     int
+	pagesCalled []int
+}
+
+func (p *pagedFakeGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	page := q.Page
+	if page <= 0 {
+		page = 1
+	}
+	p.gotQuery = q
+	p.pagesCalled = append(p.pagesCalled, page)
+	return domain.SearchResult{
+		Ads: p.pages[page],
+		Meta: domain.SearchMeta{
+			Total:       p.total,
+			LastPage:    p.lastPage,
+			CurrentPage: page,
+			PerPage:     p.perPage,
+		},
+	}, p.err
+}
+
+func makePagedTestGateway() *pagedFakeGateway {
+	pages := make(map[int][]domain.Ad, 5)
+	id := 1
+	for pg := 1; pg <= 5; pg++ {
+		ads := make([]domain.Ad, 0, 40)
+		for i := 0; i < 40; i++ {
+			avail := i < 25 // 25 active, 15 sold per page
+			price := float64(500 + (6-pg)*100 + i)
+			if pg == 5 && i < 5 {
+				price = float64(100 + i) // cheapest items sit on page 5
+			}
+			ads = append(ads, domain.Ad{
+				ID:        id,
+				Title:     fmt.Sprintf("ThinkPad T%d", id),
+				Price:     price,
+				BrandName: "Lenovo",
+				Available: avail,
+				Status:    "active",
+			})
+			id++
+		}
+		pages[pg] = ads
+	}
+	return &pagedFakeGateway{
+		pages:    pages,
+		lastPage: 5,
+		total:    200,
+		perPage:  40,
+	}
+}
+
+func TestSearchLimitFooterAndMeta(t *testing.T) {
+	t.Run("truncation reports showing N of M in table footer, stderr, and JSON meta", func(t *testing.T) {
+		gw := makePagedTestGateway()
+		var out, errBuf bytes.Buffer
+		cmd := &SearchCmd{
+			Keyword:   "thinkpad",
+			Limit:     40,
+			Dedupe:    true,
+			Explain:   true,
+			errWriter: &errBuf,
+		}
+		if err := cmd.Run(context.Background(), gw, &out); err != nil {
+			t.Fatalf("Run table: %v", err)
+		}
+		// Page 1 has 25 active, Page 2 has 25 active => 50 kept, stops at page 2 (out of 5).
+		if len(gw.pagesCalled) != 2 {
+			t.Fatalf("expected early stop after 2 pages, got pagesCalled=%v", gw.pagesCalled)
+		}
+		tableOut := out.String()
+		if !strings.Contains(tableOut, "pages 1–2/5 — 200 results (80 fetched) — showing 40 of 50 matching ads (--limit 40)") {
+			t.Errorf("table footer missing truncation summary:\n%s", tableOut)
+		}
+		stderrOut := errBuf.String()
+		if !strings.Contains(stderrOut, "showing 40 of 50 matching ads (--limit 40)") {
+			t.Errorf("stderr missing truncation summary:\n%s", stderrOut)
+		}
+		if !strings.Contains(stderrOut, "pagination: early-stop after collecting 40 post-filter items (--limit 40)") {
+			t.Errorf("stderr missing explain early-stop reason:\n%s", stderrOut)
+		}
+
+		// JSON output includes matched, returned, limited, limit in meta.
+		gwJSON := makePagedTestGateway()
+		var jsonOut, jsonErr bytes.Buffer
+		cmdJSON := &SearchCmd{
+			Keyword:     "thinkpad",
+			Limit:       40,
+			Dedupe:      true,
+			OutputFlags: OutputFlags{JSON: true},
+			errWriter:   &jsonErr,
+		}
+		if err := cmdJSON.Run(context.Background(), gwJSON, &jsonOut); err != nil {
+			t.Fatalf("Run JSON: %v", err)
+		}
+		var doc domain.SearchDocument
+		if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+			t.Fatalf("unmarshal JSON: %v\n%s", err, jsonOut.String())
+		}
+		if len(doc.Items) != 40 {
+			t.Fatalf("expected 40 items, got %d", len(doc.Items))
+		}
+		if !doc.Meta.Limited || doc.Meta.Matched != 50 || doc.Meta.Returned != 40 || doc.Meta.Limit != 40 {
+			t.Fatalf("unexpected meta: %+v", doc.Meta)
+		}
+	})
+
+	t.Run("no truncation when matched <= limit", func(t *testing.T) {
+		gw := &fakeGateway{result: domain.SearchResult{
+			Ads: []domain.Ad{
+				{ID: 1, Title: "ThinkPad X1", Price: 1000, Available: true, Status: "active"},
+				{ID: 2, Title: "ThinkPad T14", Price: 1200, Available: true, Status: "active"},
+			},
+			Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 40},
+		}}
+		var out, errBuf bytes.Buffer
+		cmd := &SearchCmd{
+			Keyword:     "thinkpad",
+			Limit:       10,
+			Dedupe:      true,
+			OutputFlags: OutputFlags{JSON: true},
+			errWriter:   &errBuf,
+		}
+		if err := cmd.Run(context.Background(), gw, &out); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if strings.Contains(errBuf.String(), "showing ") {
+			t.Errorf("did not expect truncation message when matched <= limit, got:\n%s", errBuf.String())
+		}
+		var doc domain.SearchDocument
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("unmarshal JSON: %v", err)
+		}
+		if doc.Meta.Limited || doc.Meta.Matched != 2 || doc.Meta.Returned != 2 {
+			t.Fatalf("unexpected meta when not truncated: %+v", doc.Meta)
+		}
+	})
+}
+
+func TestSearchLimitEarlyStopAccountsForDedupe(t *testing.T) {
+	// Page 1 has 4 ads, 3 of which are duplicates from the same seller -> only 2 unique.
+	// With --limit 3 and dedupe enabled, must fetch Page 2 as well, and stop before Page 3.
+	gw := &pagedFakeGateway{
+		lastPage: 4,
+		total:    16,
+		perPage:  4,
+		pages: map[int][]domain.Ad{
+			1: {
+				{ID: 1, Title: "Laptop Lenovo ThinkPad T14 Gen 2", Price: 800, UserID: 10, Available: true, Status: "active"},
+				{ID: 2, Title: "Laptop Lenovo ThinkPad T14 Gen 2", Price: 810, UserID: 10, Available: true, Status: "active"},
+				{ID: 3, Title: "Laptop Lenovo ThinkPad T14 Gen 2", Price: 820, UserID: 10, Available: true, Status: "active"},
+				{ID: 4, Title: "Dell Latitude 5420", Price: 700, UserID: 20, Available: true, Status: "active"},
+			},
+			2: {
+				{ID: 5, Title: "HP EliteBook 840 G8", Price: 750, UserID: 30, Available: true, Status: "active"},
+				{ID: 6, Title: "Apple MacBook Air M1", Price: 1100, UserID: 40, Available: true, Status: "active"},
+			},
+			3: {
+				{ID: 7, Title: "Asus ZenBook 14", Price: 900, UserID: 50, Available: true, Status: "active"},
+			},
+			4: {
+				{ID: 8, Title: "Acer Swift 3", Price: 600, UserID: 60, Available: true, Status: "active"},
+			},
+		},
+	}
+
+	var out, errBuf bytes.Buffer
+	cmd := &SearchCmd{
+		Keyword:     "laptop",
+		Limit:       3,
+		Dedupe:      true,
+		OutputFlags: OutputFlags{JSON: true},
+		errWriter:   &errBuf,
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(gw.pagesCalled) != 2 {
+		t.Fatalf("expected dedupe-aware early stop on page 2, got pagesCalled=%v", gw.pagesCalled)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal JSON: %v", err)
+	}
+	if len(doc.Items) != 3 || doc.Meta.Matched != 4 || doc.Meta.Returned != 3 || !doc.Meta.Limited {
+		t.Fatalf("unexpected result/meta: items=%d meta=%+v", len(doc.Items), doc.Meta)
+	}
+	if !strings.Contains(errBuf.String(), "showing 3 of 4 matching ads (--limit 3)") {
+		t.Errorf("stderr missing truncation notice:\n%s", errBuf.String())
+	}
+}
+
+func TestSearchLimitFullFetchPaths(t *testing.T) {
+	sortPrice := "price"
+	cases := []struct {
+		name         string
+		setup        func(*SearchCmd)
+		explainMatch string
+		checkTopID   int
+	}{
+		{
+			name: "sort-by price fetches all pages",
+			setup: func(c *SearchCmd) {
+				c.SortBy = &sortPrice
+			},
+			explainMatch: "--sort-by price",
+			checkTopID:   161, // cheapest item on page 5
+		},
+		{
+			name: "all flag fetches all pages",
+			setup: func(c *SearchCmd) {
+				c.All = true
+			},
+			explainMatch: "--all",
+		},
+		{
+			name: "price-stats fetches all pages",
+			setup: func(c *SearchCmd) {
+				c.PriceStats = true
+			},
+			explainMatch: "--price-stats",
+		},
+		{
+			name: "facets fetches all pages",
+			setup: func(c *SearchCmd) {
+				c.Facets = "brand"
+			},
+			explainMatch: "--facets",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gw := makePagedTestGateway()
+			var out, errBuf bytes.Buffer
+			cmd := &SearchCmd{
+				Keyword:     "thinkpad",
+				Limit:       40,
+				Dedupe:      true,
+				Explain:     true,
+				OutputFlags: OutputFlags{JSON: true},
+				errWriter:   &errBuf,
+			}
+			tc.setup(cmd)
+			if err := cmd.Run(context.Background(), gw, &out); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(gw.pagesCalled) != 5 {
+				t.Fatalf("expected full fetch of all 5 pages, got pagesCalled=%v", gw.pagesCalled)
+			}
+			var doc domain.SearchDocument
+			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+				t.Fatalf("unmarshal JSON: %v", err)
+			}
+			// 25 active per page * 5 pages = 125 matched, sliced to 40.
+			if len(doc.Items) != 40 {
+				t.Fatalf("expected 40 returned items, got %d", len(doc.Items))
+			}
+			if !doc.Meta.Limited || doc.Meta.Matched != 125 || doc.Meta.Returned != 40 {
+				t.Fatalf("unexpected meta: %+v", doc.Meta)
+			}
+			if tc.checkTopID != 0 && doc.Items[0].ID != tc.checkTopID {
+				t.Errorf("expected sorted top item ID=%d from page 5, got %d", tc.checkTopID, doc.Items[0].ID)
+			}
+			stderrOut := errBuf.String()
+			if !strings.Contains(stderrOut, "full fetch before applying --limit 40") || !strings.Contains(stderrOut, tc.explainMatch) {
+				t.Errorf("expected explain to mention full fetch and %q, got:\n%s", tc.explainMatch, stderrOut)
+			}
+			if !strings.Contains(stderrOut, "showing 40 of 125 matching ads (--limit 40)") {
+				t.Errorf("expected stderr truncation notice, got:\n%s", stderrOut)
+			}
+		})
+	}
+}
+
+func TestSearchLimitStreamJSONLEarlyStopAndFooter(t *testing.T) {
+	gw := makePagedTestGateway()
+	var out, errBuf bytes.Buffer
+	cmd := &SearchCmd{
+		Keyword:     "thinkpad",
+		Limit:       30,
+		Dedupe:      false,
+		OutputFlags: OutputFlags{Format: "jsonl"},
+		errWriter:   &errBuf,
+	}
+	if err := cmd.Run(context.Background(), gw, &out); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(gw.pagesCalled) != 2 {
+		t.Fatalf("expected streaming jsonl early stop after 2 pages, got pagesCalled=%v", gw.pagesCalled)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 30 {
+		t.Fatalf("expected 30 JSONL rows, got %d", len(lines))
+	}
+	if !strings.Contains(errBuf.String(), "showing 30 of 50 matching ads (--limit 30)") {
+		t.Errorf("stderr missing truncation notice:\n%s", errBuf.String())
+	}
 }

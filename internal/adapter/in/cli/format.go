@@ -186,7 +186,12 @@ func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
 		if stats.Fetched > 0 && stats.Fetched != stats.Total {
 			fmt.Fprintf(w, " (%d fetched)", stats.Fetched)
 		}
+		if stats.Limited && stats.Matched > stats.Returned {
+			fmt.Fprint(w, " — "+formatLimitTruncation(stats.Returned, stats.Matched, stats.Limit))
+		}
 		fmt.Fprintln(w)
+	} else if stats.Limited && stats.Matched > stats.Returned {
+		fmt.Fprintf(w, "\n%s\n", formatLimitTruncation(stats.Returned, stats.Matched, stats.Limit))
 	}
 	if stats.Pages > 0 && stats.CurrentPage < stats.Pages {
 		fmt.Fprintf(w, "next page: %s -p %d\n", cmdLine, stats.CurrentPage+1)
@@ -194,6 +199,13 @@ func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
 	if startPage > 1 {
 		fmt.Fprintf(w, "prev page: %s -p %d\n", cmdLine, startPage-1)
 	}
+}
+
+func formatLimitTruncation(returned, matched, limit int) string {
+	if limit > 0 {
+		return fmt.Sprintf("showing %d of %d matching ads (--limit %d)", returned, matched, limit)
+	}
+	return fmt.Sprintf("showing %d of %d matching ads", returned, matched)
 }
 
 func removeField(fields []string, drop string) []string {

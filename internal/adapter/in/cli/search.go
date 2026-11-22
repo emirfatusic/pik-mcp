@@ -113,6 +113,14 @@ type SearchCmd struct {
 
 	skipConfigure bool
 	collectedAds  *[]domain.Ad
+	errWriter     io.Writer
+}
+
+func (c *SearchCmd) errOut() io.Writer {
+	if c.errWriter != nil {
+		return c.errWriter
+	}
+	return os.Stderr
 }
 
 func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -126,7 +134,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		port.Configure(gateway, c.HTTPFlags.options())
 	}
 	res := newResolver(ctx, gateway)
-	res.setVerbose(c.HTTPFlags.Verbose, os.Stderr)
+	res.setVerbose(c.HTTPFlags.Verbose, c.errOut())
 	plan, err := c.buildPlan(ctx, gateway, res)
 	if err != nil {
 		return err
@@ -193,25 +201,26 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 
 	// Echo filters to stderr, as required: validated and never silent.
 	if len(plan.reports) > 0 && !c.Quiet {
-		fmt.Fprintf(os.Stderr, "filters: %s\n", formatReports(plan.reports))
+		fmt.Fprintf(c.errOut(), "filters: %s\n", formatReports(plan.reports))
 	}
+	earlyStop, fullFetchReasons := c.paginationPlan(plan)
 	if c.Explain {
-		printExplain(gateway, plan.q, plan.reports, c.HTTPFlags)
+		c.printExplain(c.errOut(), gateway, plan, earlyStop, fullFetchReasons)
 	}
 
-	canStreamJSONL := inferFormat(c.OutputFlags) == "jsonl" && !plan.needDetails && c.SortBy == nil && !c.Dedupe && c.Facets == "" && !c.Count && !c.IDsOnly && !c.PriceStats && len(plan.keywords) <= 1 && len(plan.categoryIDs) <= 1
+	canStreamJSONL := inferFormat(c.OutputFlags) == "jsonl" && !plan.needDetails && c.SortBy == nil && !c.Dedupe && c.Facets == "" && !c.Count && !c.IDsOnly && !c.PriceStats && len(plan.keywords) <= 1 && len(plan.categoryIDs) <= 1 && (!c.All || c.Limit == 0)
 	if canStreamJSONL {
 		return c.streamJSONL(ctx, gateway, res, plan, out)
 	}
 
-	ads, stats, err := c.fetchAll(ctx, gateway, plan)
+	ads, stats, err := c.fetchAll(ctx, gateway, res, plan, earlyStop)
 	if err != nil {
 		return err
 	}
 	if c.FastCount {
-		fmt.Fprintln(os.Stderr, "note: --fast-count returns raw server total from page 1 (client filters like availability=available were skipped)")
+		fmt.Fprintln(c.errOut(), "note: --fast-count returns raw server total from page 1 (client filters like availability=available were skipped)")
 		if c.Stats {
-			printStats(stats)
+			printStatsTo(c.errOut(), stats)
 		}
 		return c.renderCount(out, stats.Total, stats, plan.reports, nil)
 	}
@@ -224,22 +233,14 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		stats.Fetched = 0
 		if c.Count {
 			if c.Stats {
-				printStats(stats)
+				printStatsTo(c.errOut(), stats)
 			}
 			return c.renderCount(out, 0, stats, plan.reports, nil)
 		}
 		return c.render(out, nil, stats, nil, plan)
 	}
 
-	res.Enrich(ads)
-	res.EnrichBrands(plan.q.CategoryID, ads)
-	if plan.q.CategoryID != nil {
-		for i := range ads {
-			if ads[i].CategoryID == 0 {
-				ads[i].CategoryID = *plan.q.CategoryID
-			}
-		}
-	}
+	enrichPageAds(res, plan.q.CategoryID, ads)
 
 	preRemoved := 0
 	var details map[int]*domain.ListingDetail
@@ -256,7 +257,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 				ads = ads[:c.HydrateTop]
 			}
 		}
-		details = hydrate(ctx, gateway, ads, c.HTTPFlags.Verbose)
+		details = hydrateTo(ctx, gateway, ads, c.HTTPFlags.Verbose, c.errOut())
 	}
 
 	fres := domain.ApplyFilters(ads, details, plan.filters)
@@ -264,7 +265,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	totalRemoved := preRemoved + fres.Removed
 	stats.Fetched = rawFetched
 	if rawFetched > 0 && totalRemoved > 0 && !c.Quiet {
-		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, totalRemoved)
+		fmt.Fprintf(c.errOut(), "kept %d/%d ads (%d filtered out)\n", len(ads), rawFetched, totalRemoved)
 	}
 
 	c.applySort(ads)
@@ -282,7 +283,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 			})
 		}
 		if removed := beforeDedupe - len(ads); removed > 0 && !c.Quiet {
-			fmt.Fprintf(os.Stderr, "deduped %d -> %d ads (%d duplicates removed)\n", beforeDedupe, len(ads), removed)
+			fmt.Fprintf(c.errOut(), "deduped %d -> %d ads (%d duplicates removed)\n", beforeDedupe, len(ads), removed)
 		}
 	}
 
@@ -303,17 +304,26 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if c.PriceStats {
 		stats.PriceStats = domain.ComputePriceStats(ads)
 		if !c.Quiet && stats.PriceStats != nil {
-			printPriceStatsSummary(os.Stderr, stats.PriceStats, c.Currency)
+			printPriceStatsSummary(c.errOut(), stats.PriceStats, c.Currency)
 		}
 	}
 	if c.Count {
 		if c.Stats {
-			printStats(stats)
+			printStatsTo(c.errOut(), stats)
 		}
 		return c.renderCount(out, count, stats, plan.reports, facetResults)
 	}
-	if c.Limit > 0 && len(ads) > c.Limit {
-		ads = ads[:c.Limit]
+	if c.Limit > 0 {
+		stats.Matched = count
+		stats.Limit = c.Limit
+		if len(ads) > c.Limit {
+			ads = ads[:c.Limit]
+			stats.Limited = true
+			if !c.Quiet {
+				fmt.Fprintln(c.errOut(), formatLimitTruncation(len(ads), count, c.Limit))
+			}
+		}
+		stats.Returned = len(ads)
 	}
 	if c.collectedAds != nil {
 		*c.collectedAds = ads
@@ -321,7 +331,7 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	if c.IDsOnly {
 		if c.Stats {
-			printStats(stats)
+			printStatsTo(c.errOut(), stats)
 		}
 		target, err := openOutput(c.OutputFlags, out)
 		if err != nil {
@@ -351,19 +361,20 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		}
 	}
 	if c.Stats {
-		printStats(stats)
+		printStatsTo(c.errOut(), stats)
 	}
 	return c.render(out, items, stats, facetResults, plan)
 }
 
 // searchPlan is everything resolved before the first request.
 type searchPlan struct {
-	q           domain.SearchQuery
-	keywords    []string
-	categoryIDs []*int
-	filters     domain.ListingFilters
-	reports     []domain.FilterReport
-	needDetails bool
+	q                domain.SearchQuery
+	keywords         []string
+	categoryIDs      []*int
+	filters          domain.ListingFilters
+	reports          []domain.FilterReport
+	needDetails      bool
+	hasDetailFilters bool
 }
 
 func (c *SearchCmd) effectiveRadius() float64 {
@@ -648,6 +659,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 
 	if c.HasDescription || len(c.DescContains) > 0 || len(c.DescExcludes) > 0 || len(plan.filters.Require) > 0 || c.UpdatedSince != "" || c.Delivery {
 		plan.needDetails = true
+		plan.hasDetailFilters = true
 	}
 	if c.Details || c.HydrateTop > 0 || c.Summary || fieldsNeedDetails(splitFields(c.Fields)) {
 		plan.needDetails = true
@@ -686,7 +698,7 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 		MinCPUGen:    c.MinCPUGen,
 		RAMType:      c.RAMType,
 	}, func(warn string) {
-		fmt.Fprintln(os.Stderr, warn)
+		fmt.Fprintln(c.errOut(), warn)
 	})
 	if err != nil {
 		return plan, err
@@ -695,6 +707,10 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	plan.filters.AttrChecks = append(plan.filters.AttrChecks, catFilters.ClientAttrChecks...)
 	if catFilters.NeedDetails {
 		plan.needDetails = true
+		plan.hasDetailFilters = true
+	}
+	if len(plan.filters.AttrChecks) > 0 {
+		plan.hasDetailFilters = true
 	}
 	plan.reports = append(plan.reports, catFilters.Reports...)
 
@@ -739,7 +755,50 @@ func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res 
 	return plan, nil
 }
 
-func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan searchPlan) ([]domain.Ad, domain.PageStats, error) {
+func enrichPageAds(res *resolver, categoryID *int, ads []domain.Ad) {
+	res.Enrich(ads)
+	res.EnrichBrands(categoryID, ads)
+	if categoryID != nil {
+		for i := range ads {
+			if ads[i].CategoryID == 0 {
+				ads[i].CategoryID = *categoryID
+			}
+		}
+	}
+}
+
+func (c *SearchCmd) paginationPlan(plan searchPlan) (earlyStop bool, fullFetchReasons []string) {
+	if c.FastCount {
+		return false, nil
+	}
+	if c.All {
+		fullFetchReasons = append(fullFetchReasons, "--all")
+	}
+	if c.Count {
+		fullFetchReasons = append(fullFetchReasons, "--count")
+	}
+	if c.PriceStats {
+		fullFetchReasons = append(fullFetchReasons, "--price-stats")
+	}
+	if c.Facets != "" {
+		fullFetchReasons = append(fullFetchReasons, "--facets")
+	}
+	if c.SortBy != nil {
+		fullFetchReasons = append(fullFetchReasons, "--sort-by "+*c.SortBy)
+	}
+	if plan.hasDetailFilters {
+		fullFetchReasons = append(fullFetchReasons, "detail-level filters")
+	}
+	if c.HydrateTop > 0 {
+		fullFetchReasons = append(fullFetchReasons, "--hydrate-top")
+	}
+	if c.Limit > 0 && len(fullFetchReasons) == 0 {
+		earlyStop = true
+	}
+	return earlyStop, fullFetchReasons
+}
+
+func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, res *resolver, plan searchPlan, earlyStop bool) ([]domain.Ad, domain.PageStats, error) {
 	kws := plan.keywords
 	if len(kws) == 0 {
 		kws = []string{plan.q.Keyword}
@@ -749,7 +808,7 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 		cats = []*int{plan.q.CategoryID}
 	}
 	if len(kws) <= 1 && len(cats) <= 1 {
-		return c.fetch(ctx, gateway, plan.q, "search")
+		return c.fetch(ctx, gateway, res, plan, plan.q, "search", earlyStop)
 	}
 	seen := make(map[int]bool)
 	var merged []domain.Ad
@@ -768,7 +827,7 @@ func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, plan 
 			sub.CategoryID = cat
 			sub.Keyword = kw
 			label := searchProgressLabel(cat, len(cats) > 1, kw, len(kws) > 1)
-			ads, subStats, err := c.fetch(ctx, gateway, sub, label)
+			ads, subStats, err := c.fetch(ctx, gateway, res, plan, sub, label, earlyStop)
 			if err != nil {
 				return nil, stats, err
 			}
@@ -823,7 +882,7 @@ func searchProgressLabel(cat *int, multiCat bool, kw string, multiKw bool) strin
 	return fmt.Sprintf("search [%s]", strings.Join(parts, " "))
 }
 
-func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain.SearchQuery, label string) ([]domain.Ad, domain.PageStats, error) {
+func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, res *resolver, plan searchPlan, q domain.SearchQuery, label string, earlyStop bool) ([]domain.Ad, domain.PageStats, error) {
 	all := (c.All || c.MaxPages > 0 || c.Limit > 0 || c.Facets != "" || c.Count) && !c.FastCount
 	tty := isStderrTermFn()
 	page := q.Page
@@ -832,48 +891,65 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, q domain
 	}
 	start := page
 	var ads []domain.Ad
+	var filteredKept []domain.Ad
 	stats := domain.PageStats{CurrentPage: start, PerPage: q.PerPage}
 	pages := 0
 	lastPage := page
 	for {
 		q.Page = page
-		res, err := gateway.SearchAds(ctx, q)
+		sr, err := gateway.SearchAds(ctx, q)
 		if err != nil {
 			return nil, stats, err
 		}
-		ads = append(ads, res.Ads...)
+		ads = append(ads, sr.Ads...)
 		pages++
-		lastPage = max(res.Meta.LastPage, page)
+		lastPage = max(sr.Meta.LastPage, page)
 		if pages == 1 {
-			stats.Total = res.Meta.Total
-			stats.Pages = res.Meta.LastPage
-			stats.PerPage = res.Meta.PerPage
+			stats.Total = sr.Meta.Total
+			stats.Pages = sr.Meta.LastPage
+			stats.PerPage = sr.Meta.PerPage
 			if stats.PerPage == 0 {
 				stats.PerPage = q.PerPage
 			}
 		}
 		if all && !c.Quiet && tty {
-			fmt.Fprintf(os.Stderr, "\r%s: page %d/%d (%d ads)%s", label, page, lastPage, len(ads), strings.Repeat(" ", 8))
+			fmt.Fprintf(c.errOut(), "\r%s: page %d/%d (%d ads)%s", label, page, lastPage, len(ads), strings.Repeat(" ", 8))
 		}
 		if !all {
 			break
 		}
+		if earlyStop && len(sr.Ads) > 0 {
+			pageAds := append([]domain.Ad(nil), sr.Ads...)
+			enrichPageAds(res, q.CategoryID, pageAds)
+			fres := domain.ApplyPreDetailFilters(pageAds, plan.filters)
+			filteredKept = append(filteredKept, fres.Ads...)
+			validCount := len(filteredKept)
+			if validCount >= c.Limit && (c.Dedupe || c.DedupeCrossSeller) && !c.ShowDuplicates {
+				deduped := domain.DedupeWithOptions(append([]domain.Ad(nil), filteredKept...), false, domain.DedupeOptions{
+					CrossSeller: c.DedupeCrossSeller,
+				})
+				validCount = len(deduped.Ads)
+			}
+			if validCount >= c.Limit {
+				break
+			}
+		}
 		if c.MaxPages > 0 && pages >= c.MaxPages {
 			break
 		}
-		if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage {
+		if sr.Meta.LastPage <= 0 || page >= sr.Meta.LastPage {
 			break
 		}
-		if len(res.Ads) == 0 {
+		if len(sr.Ads) == 0 {
 			break
 		}
 		page++
 	}
 	if all && !c.Quiet {
 		if tty {
-			fmt.Fprintln(os.Stderr)
+			fmt.Fprintln(c.errOut())
 		} else {
-			fmt.Fprintf(os.Stderr, "%s: page %d/%d (%d ads)\n", label, page, lastPage, len(ads))
+			fmt.Fprintf(c.errOut(), "%s: page %d/%d (%d ads)\n", label, page, lastPage, len(ads))
 		}
 	}
 	stats.CurrentPage = page
@@ -901,6 +977,7 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 	stats := domain.PageStats{CurrentPage: page, PerPage: q.PerPage}
 	pages := 0
 	rawTotal := 0
+	matchedTotal := 0
 	keptTotal := 0
 	removedTotal := 0
 	lastPage := page
@@ -923,14 +1000,14 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 		}
 		rawTotal += len(sr.Ads)
 		if all && !c.Quiet && tty {
-			fmt.Fprintf(os.Stderr, "\rsearch: page %d/%d (%d ads)%s", page, lastPage, rawTotal, strings.Repeat(" ", 8))
+			fmt.Fprintf(c.errOut(), "\rsearch: page %d/%d (%d ads)%s", page, lastPage, rawTotal, strings.Repeat(" ", 8))
 		}
 
 		if len(sr.Ads) > 0 {
-			res.Enrich(sr.Ads)
-			res.EnrichBrands(plan.q.CategoryID, sr.Ads)
+			enrichPageAds(res, plan.q.CategoryID, sr.Ads)
 			fres := domain.ApplyFilters(sr.Ads, nil, plan.filters)
 			removedTotal += fres.Removed
+			matchedTotal += len(fres.Ads)
 			for _, ad := range fres.Ads {
 				if c.Limit > 0 && keptTotal >= c.Limit {
 					break
@@ -958,17 +1035,32 @@ func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, re
 	}
 	if all && !c.Quiet {
 		if tty {
-			fmt.Fprintln(os.Stderr)
+			fmt.Fprintln(c.errOut())
 		} else {
-			fmt.Fprintf(os.Stderr, "search: page %d/%d (%d ads)\n", page, lastPage, rawTotal)
+			fmt.Fprintf(c.errOut(), "search: page %d/%d (%d ads)\n", page, lastPage, rawTotal)
 		}
+	}
+	stats.CurrentPage = page
+	if pages > 1 {
+		stats.PagesFetched = pages
 	}
 	stats.Fetched = rawTotal
 	if rawTotal > 0 && removedTotal > 0 && !c.Quiet {
-		fmt.Fprintf(os.Stderr, "kept %d/%d ads (%d filtered out)\n", keptTotal, rawTotal, removedTotal)
+		fmt.Fprintf(c.errOut(), "kept %d/%d ads (%d filtered out)\n", matchedTotal, rawTotal, removedTotal)
+	}
+	if c.Limit > 0 {
+		stats.Matched = matchedTotal
+		stats.Returned = keptTotal
+		stats.Limit = c.Limit
+		if matchedTotal > keptTotal {
+			stats.Limited = true
+			if !c.Quiet {
+				fmt.Fprintln(c.errOut(), formatLimitTruncation(keptTotal, matchedTotal, c.Limit))
+			}
+		}
 	}
 	if c.Stats {
-		printStats(stats)
+		printStatsTo(c.errOut(), stats)
 	}
 	return nil
 }
@@ -1001,7 +1093,7 @@ func (c *SearchCmd) render(out io.Writer, items []domain.SearchItem, stats domai
 		}
 		if len(facets) > 0 {
 			// Keep machine exports valid: facets go to stderr, not into CSV rows.
-			printFacets(os.Stderr, facets)
+			printFacets(c.errOut(), facets)
 		}
 	default:
 		if err := writeSearchDocument(target, items, stats, plan.reports, facets); err != nil {
@@ -1012,9 +1104,9 @@ func (c *SearchCmd) render(out io.Writer, items []domain.SearchItem, stats domai
 		link := items[0].URL
 		if c.CopyLink {
 			if err := copyText(link); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not copy link: %v\n", err)
+				fmt.Fprintf(c.errOut(), "warning: could not copy link: %v\n", err)
 			} else {
-				fmt.Fprintf(os.Stderr, "copied %s\n", link)
+				fmt.Fprintf(c.errOut(), "copied %s\n", link)
 			}
 		}
 		if c.Open {
@@ -1055,37 +1147,56 @@ func validateSort(c *SearchCmd) error {
 	return nil
 }
 
-func printExplain(gateway port.OlxGateway, q domain.SearchQuery, reports []domain.FilterReport, httpFlags HTTPFlags) {
-	if url, ok := port.ExplainSearch(gateway, q); ok {
-		fmt.Fprintf(os.Stderr, "GET %s\n", url)
+func (c *SearchCmd) printExplain(errOut io.Writer, gateway port.OlxGateway, plan searchPlan, earlyStop bool, fullFetchReasons []string) {
+	if url, ok := port.ExplainSearch(gateway, plan.q); ok {
+		fmt.Fprintf(errOut, "GET %s\n", url)
 	}
-	cache := "ttl " + httpFlags.CacheTTL
+	cache := "ttl " + c.HTTPFlags.CacheTTL
 	switch {
-	case httpFlags.NoCache:
+	case c.HTTPFlags.NoCache:
 		cache = "disabled (--no-cache)"
-	case httpFlags.Offline:
+	case c.HTTPFlags.Offline:
 		cache = "offline (cache only)"
 	}
-	concurrency := httpFlags.Concurrency
+	concurrency := c.HTTPFlags.Concurrency
 	if concurrency > maxConcurrency {
 		concurrency = maxConcurrency
 	}
-	fmt.Fprintf(os.Stderr, "rate: %g rps, concurrency %d, timeout %s, cache: %s\n",
-		httpFlags.RPS, concurrency, httpFlags.Timeout, cache)
-	for _, r := range reports {
+	fmt.Fprintf(errOut, "rate: %g rps, concurrency %d, timeout %s, cache: %s\n",
+		c.HTTPFlags.RPS, concurrency, c.HTTPFlags.Timeout, cache)
+	for _, r := range plan.reports {
 		note := ""
 		if r.Note != "" {
 			note = " — " + r.Note
 		}
-		fmt.Fprintf(os.Stderr, "  %-16s %-24s %s%s\n", r.Name+"="+r.Value, "("+r.Kind+")", r.Source, note)
+		fmt.Fprintf(errOut, "  %-16s %-24s %s%s\n", r.Name+"="+r.Value, "("+r.Kind+")", r.Source, note)
 	}
-	if len(q.ServerAttributes) > 0 {
-		fmt.Fprintln(os.Stderr, "note: server-side --attr filters exclude listings where the seller left that attribute blank")
+	if len(plan.q.ServerAttributes) > 0 {
+		fmt.Fprintln(errOut, "note: server-side --attr filters exclude listings where the seller left that attribute blank")
+	}
+	switch {
+	case earlyStop:
+		fmt.Fprintf(errOut, "pagination: early-stop after collecting %d post-filter items (--limit %d)\n", c.Limit, c.Limit)
+	case c.Limit > 0 && len(fullFetchReasons) > 0:
+		fmt.Fprintf(errOut, "pagination: full fetch before applying --limit %d (required by %s)\n", c.Limit, strings.Join(fullFetchReasons, ", "))
+	case c.All || c.Facets != "" || (c.Count && !c.FastCount):
+		if len(fullFetchReasons) > 0 {
+			fmt.Fprintf(errOut, "pagination: full fetch (required by %s)\n", strings.Join(fullFetchReasons, ", "))
+		}
 	}
 }
 
 func printStats(stats domain.PageStats) {
-	fmt.Fprintf(os.Stderr, "stats: {\"total\":%d,\"pages\":%d,\"fetched\":%d,\"per_page\":%d}\n",
+	printStatsTo(os.Stderr, stats)
+}
+
+func printStatsTo(w io.Writer, stats domain.PageStats) {
+	if stats.Limited || stats.Matched > 0 || stats.Returned > 0 {
+		fmt.Fprintf(w, "stats: {\"total\":%d,\"pages\":%d,\"fetched\":%d,\"per_page\":%d,\"matched\":%d,\"returned\":%d,\"limited\":%t}\n",
+			stats.Total, stats.Pages, stats.Fetched, stats.PerPage, stats.Matched, stats.Returned, stats.Limited)
+		return
+	}
+	fmt.Fprintf(w, "stats: {\"total\":%d,\"pages\":%d,\"fetched\":%d,\"per_page\":%d}\n",
 		stats.Total, stats.Pages, stats.Fetched, stats.PerPage)
 }
 
@@ -1113,6 +1224,10 @@ func formatReports(reports []domain.FilterReport) string {
 // hydrate fetches details for every ad. Failures are per-item: the run
 // continues and the item simply has no detail section.
 func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool) map[int]*domain.ListingDetail {
+	return hydrateTo(ctx, gateway, ads, verbose, os.Stderr)
+}
+
+func hydrateTo(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool, errOut io.Writer) map[int]*domain.ListingDetail {
 	showProgress := len(ads) > 20
 	tty := isStderrTermFn()
 	out := service.HydrateDetails(
@@ -1123,18 +1238,18 @@ func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verb
 		func(n, total int) {
 			if showProgress && (n%20 == 0 || n == total) {
 				if tty {
-					fmt.Fprintf(os.Stderr, "\rdetails: %d/%d", n, total)
+					fmt.Fprintf(errOut, "\rdetails: %d/%d", n, total)
 				} else if n == total {
-					fmt.Fprintf(os.Stderr, "details: %d/%d\n", n, total)
+					fmt.Fprintf(errOut, "details: %d/%d\n", n, total)
 				}
 			}
 		},
 		func(id int, err error) {
-			fmt.Fprintf(os.Stderr, "\nwarning: listing %d: %v\n", id, err)
+			fmt.Fprintf(errOut, "\nwarning: listing %d: %v\n", id, err)
 		},
 	)
 	if showProgress && tty {
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(errOut)
 	}
 	_ = verbose
 	return out

@@ -160,6 +160,10 @@ type PageStats struct {
 	PagesFetched int         `json:"pages_fetched,omitempty"`
 	Fetched      int         `json:"fetched"`
 	PerPage      int         `json:"per_page,omitempty"`
+	Matched      int         `json:"matched,omitempty"`
+	Returned     int         `json:"returned,omitempty"`
+	Limited      bool        `json:"limited,omitempty"`
+	Limit        int         `json:"limit,omitempty"`
 	PriceStats   *PriceStats `json:"price_stats,omitempty"`
 }
 
