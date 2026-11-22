@@ -626,3 +626,49 @@ func TestPublicSearchUsesConfiguredAuthWhenEnabled(t *testing.T) {
 		t.Fatalf("expected anonymous fallback after 401, got %v", sawAuth)
 	}
 }
+
+func TestLoginAndProfileDecodeNumericCreatedAt(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tok-num",
+				"user": map[string]any{
+					"id":         12,
+					"username":   "mustafa",
+					"created_at": 1700000000,
+				},
+			})
+		case "/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"id":         12,
+					"username":   "mustafa",
+					"created_at": 1700000000000,
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+	st, err := c.Login(context.Background(), "mustafa@example.com", "pw", "cli")
+	if err != nil {
+		t.Fatalf("Login with numeric created_at: %v", err)
+	}
+	if st.Username != "mustafa" {
+		t.Fatalf("username = %q, want mustafa", st.Username)
+	}
+	me, err := c.Me(context.Background())
+	if err != nil {
+		t.Fatalf("Me with ms numeric created_at: %v", err)
+	}
+	if me.CreatedAt != "2023-11-14T22:13:20Z" {
+		t.Fatalf("CreatedAt = %q, want 2023-11-14T22:13:20Z", me.CreatedAt)
+	}
+}

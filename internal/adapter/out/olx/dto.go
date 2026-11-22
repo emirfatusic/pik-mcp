@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
@@ -82,8 +85,8 @@ type userProfileWire struct {
 	Credits       *float64 `json:"credits"`
 	OLXCredit     *float64 `json:"olx_credit"`
 	Balance       *float64 `json:"balance"`
-	Avatar        string   `json:"avatar"`
-	CreatedAt     string   `json:"created_at"`
+	Avatar        string        `json:"avatar"`
+	CreatedAt     flexTimestamp `json:"created_at"`
 }
 
 func (u userProfileWire) toDomain() domain.UserProfile {
@@ -113,8 +116,46 @@ func (u userProfileWire) toDomain() domain.UserProfile {
 		EmailVerified: u.EmailVerified,
 		Credit:        credit,
 		Avatar:        u.Avatar,
-		CreatedAt:     u.CreatedAt,
+		CreatedAt:     string(u.CreatedAt),
 	}
+}
+
+// flexTimestamp decodes either a JSON string timestamp, null, or a numeric
+// Unix timestamp (seconds or milliseconds) into an RFC3339 string.
+type flexTimestamp string
+
+func (t *flexTimestamp) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*t = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		*t = flexTimestamp(strings.TrimSpace(s))
+		return nil
+	}
+	n, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err != nil {
+		f, ferr := strconv.ParseFloat(string(trimmed), 64)
+		if ferr != nil {
+			*t = flexTimestamp(string(trimmed))
+			return nil
+		}
+		n = int64(f)
+	}
+	if n <= 0 {
+		*t = ""
+		return nil
+	}
+	if n >= 1_000_000_000_000 {
+		n /= 1000
+	}
+	*t = flexTimestamp(time.Unix(n, 0).UTC().Format(time.RFC3339))
+	return nil
 }
 
 type loginResponse struct {
