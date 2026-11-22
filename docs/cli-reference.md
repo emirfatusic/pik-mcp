@@ -71,6 +71,20 @@ pik search -c 18 --canton 3 --all --details --out cars.jsonl
 cat ids.txt | olx show --ids-file - --jsonl --out details.jsonl --resume
 ```
 
+### Inspecting Listings (`pik show`)
+Human output omits undeclared (`— (not declared)`) attribute rows by default and prints a count hint; pass `--show-undeclared` (`--all-attributes`) to print all category attributes (`--equipment-specified` remains as a backwards-compatible alias).
+
+```bash
+# Concise triage cards (key specs, papers, declared equipment on one line, trimmed description)
+pik show --summary 80511083 80511901 80512345
+
+# One-line-per-listing comparison table
+pik show --compact 80511083 80511901
+
+# Full detail including all undeclared category checkboxes
+pik show --show-undeclared 80511083
+```
+
 ### Side-by-Side Comparison
 
 ```bash

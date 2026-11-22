@@ -24,16 +24,18 @@ type ShowCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	IDs       []string `arg:"" optional:"" name:"ids" help:"Listing IDs or OLX.ba article URLs."`
-	IDsFile   string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
-	Resume    bool   `name:"resume" help:"With --out, skip IDs already present in the output file."`
-	NoImages  bool   `name:"no-images" help:"Do not print image URLs."`
-	Specified bool   `name:"equipment-specified" help:"Hide equipment the seller did not declare."`
-	Currency  string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency for the human output."`
-	Near      string `name:"near" help:"Show distance from this city or lat,lon."`
-	Compact   bool   `name:"compact" help:"Print a compact comparison table in human mode."`
-	NoLink    bool   `name:"no-link" help:"Omit the URL column in --compact mode."`
-	Envelope  bool   `name:"envelope" help:"Wrap JSON output in {schema_version, items} regardless of listing count."`
+	IDs            []string `arg:"" optional:"" name:"ids" help:"Listing IDs or OLX.ba article URLs."`
+	IDsFile        string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
+	Resume         bool   `name:"resume" help:"With --out, skip IDs already present in the output file."`
+	NoImages       bool   `name:"no-images" help:"Do not print image URLs."`
+	ShowUndeclared bool   `name:"show-undeclared" aliases:"all-attributes" help:"Include attributes the seller did not declare."`
+	Specified      bool   `name:"equipment-specified" help:"Hide undeclared attributes (default; kept for backwards compatibility)."`
+	Currency       string `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency for the human output."`
+	Near           string `name:"near" help:"Show distance from this city or lat,lon."`
+	Compact        bool   `name:"compact" help:"Print a compact comparison table in human mode."`
+	Summary        bool   `name:"summary" help:"Print concise summary cards in human mode."`
+	NoLink         bool   `name:"no-link" help:"Omit the URL column in --compact and --summary modes."`
+	Envelope       bool   `name:"envelope" help:"Wrap JSON output in {schema_version, items} regardless of listing count."`
 }
 
 func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
@@ -292,11 +294,21 @@ func (c *ShowCmd) writeDetails(out io.Writer, format string, existing []byte, do
 			printCompactDetails(target.w, raws, c.Currency, c.Wide, c.NoLink)
 			return nil
 		}
+		if c.Summary {
+			for i := range raws {
+				if i > 0 {
+					fmt.Fprintln(target.w, strings.Repeat("─", 72))
+				}
+				printSummaryDetail(target.w, raws[i], c.Currency, c.Wide, c.NoLink)
+			}
+			return nil
+		}
+		showUndeclared := c.ShowUndeclared && !c.Specified
 		for i := range docs {
 			if i > 0 {
 				fmt.Fprintln(target.w, strings.Repeat("─", 72))
 			}
-			printDetail(target.w, raws[i], c.NoImages, c.Specified, c.Currency)
+			printDetail(target.w, raws[i], c.NoImages, showUndeclared, c.Currency)
 		}
 		return nil
 	}
@@ -476,7 +488,7 @@ func writeDetailsCSV(t outputTarget, raws []domain.ListingDetail, fields []strin
 	return writeSearchCSV(t, items, renderOptions{Currency: domain.CurrencyKM})
 }
 
-func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, currency string) {
+func printDetail(w io.Writer, d domain.ListingDetail, noImages, showUndeclared bool, currency string) {
 	attrs := d.TriStateAttributes()
 	fmt.Fprintln(w, d.Title)
 	city := d.MainCity()
@@ -497,12 +509,7 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, 
 			attrString(attrs, "gorivo"), engineString(attrs, "kubikaza"),
 			attrString(attrs, "kilovata-kw"), attrString(attrs, "konjskih-snaga"),
 			attrString(attrs, "transmisija"), attrString(attrs, "broj-vrata"), attrString(attrs, "tip"))
-		registered := triLabel(attrs["registrovan"])
-		if v, ok := attrs["registrovan-do"]; ok && v != nil {
-			registered = fmt.Sprint(v)
-		}
-		fmt.Fprintf(w, "Papers       registered: %s · customs cleared: %s · plates: %s\n",
-			registered, triLabel(attrs["ocarinjen"]), attrString(attrs, "strane-tablice"))
+		fmt.Fprintf(w, "Papers       %s\n", papersSummary(attrs))
 		fmt.Fprintf(w, "Equipment    AC %s · tempomat %s · ABS %s · ESP %s   (— = seller did not declare)\n",
 			triLabel(attrs["klima"]), triLabel(attrs["tempomat"]), triLabel(attrs["abs"]), triLabel(attrs["esp"]))
 	}
@@ -552,14 +559,18 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, 
 	}
 
 	// Every attribute, grouped, with honest tri-state rendering.
+	undeclared := 0
 	for _, g := range d.AttributeGroups() {
 		var lines []string
 		for _, a := range g.Attributes {
-			v := valueLabel(a, specified)
-			if v == "" {
-				continue
+			v, _, declared := renderAttributeValue(a)
+			if !declared {
+				undeclared++
+				if !showUndeclared {
+					continue
+				}
 			}
-			lines = append(lines, fmt.Sprintf("%s %s", a.Name, v))
+			lines = append(lines, fmt.Sprintf("%s %s", attrDisplayName(a), v))
 		}
 		if len(lines) == 0 {
 			continue
@@ -569,6 +580,9 @@ func printDetail(w io.Writer, d domain.ListingDetail, noImages, specified bool, 
 		for _, line := range lines {
 			fmt.Fprintf(w, "  %s\n", line)
 		}
+	}
+	if !showUndeclared && undeclared > 0 {
+		fmt.Fprintf(w, "\n(+%d undeclared; use --show-undeclared)\n", undeclared)
 	}
 }
 
@@ -620,26 +634,73 @@ func engineString(attrs map[string]any, code string) string {
 	return fmt.Sprint(v)
 }
 
-func valueLabel(a domain.Attribute, specified bool) string {
-	v := a.Value
-	if s, ok := v.(string); ok {
-		switch strings.ToLower(s) {
-		case "true":
-			return "✓"
-		case "false":
-			if specified {
-				return ""
-			}
-			return "— (not declared)"
+func papersSummary(attrs map[string]any) string {
+	registered := triLabel(attrs["registrovan"])
+	if v, ok := attrs["registrovan-do"]; ok && v != nil {
+		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
+			registered = s
 		}
 	}
-	if v == nil && specified {
-		return ""
+	return fmt.Sprintf("registered: %s · customs cleared: %s · plates: %s",
+		registered, triLabel(attrs["ocarinjen"]), attrString(attrs, "strane-tablice"))
+}
+
+func renderAttributeValue(a domain.Attribute) (label string, isBoolTrue bool, declared bool) {
+	isBool := a.Type == "bool" || a.Type == "checkbox"
+	switch v := a.Value.(type) {
+	case nil:
+		return "—", false, false
+	case bool:
+		if v {
+			return "✓", true, true
+		}
+		return "— (not declared)", false, false
+	case string:
+		trimmed := strings.TrimSpace(v)
+		switch strings.ToLower(trimmed) {
+		case "true":
+			return "✓", true, true
+		case "false":
+			return "— (not declared)", false, false
+		case "":
+			return "—", false, false
+		case "1", "da":
+			if isBool {
+				return "✓", true, true
+			}
+		case "0", "ne":
+			if isBool {
+				return "— (not declared)", false, false
+			}
+		}
+		return trimmed, false, true
+	case float64:
+		if isBool {
+			if v == 1 {
+				return "✓", true, true
+			}
+			if v == 0 {
+				return "— (not declared)", false, false
+			}
+		}
+		return trimFloat(v), false, true
+	case int:
+		if isBool {
+			if v == 1 {
+				return "✓", true, true
+			}
+			if v == 0 {
+				return "— (not declared)", false, false
+			}
+		}
+		return strconv.Itoa(v), false, true
+	default:
+		s := strings.TrimSpace(fmt.Sprint(v))
+		if s == "" {
+			return "—", false, false
+		}
+		return s, false, true
 	}
-	if v == nil {
-		return "—"
-	}
-	return fmt.Sprint(v)
 }
 
 func discountLine(d domain.ListingDetail, currency string) string {
@@ -725,4 +786,208 @@ func printCompactDetails(w io.Writer, raws []domain.ListingDetail, currency stri
 		}
 	}
 	tw.Flush()
+}
+
+var vehicleSummarySkipCodes = map[string]bool{
+	"godiste": true, "kilometra-a": true, "gorivo": true, "kubikaza": true,
+	"kilovata-kw": true, "konjskih-snaga": true, "transmisija": true, "tip": true, "broj-vrata": true,
+	"registrovan": true, "registrovan-do": true, "ocarinjen": true, "strane-tablice": true,
+}
+
+func printSummaryDetail(w io.Writer, d domain.ListingDetail, currency string, wide, noLink bool) {
+	attrs := d.TriStateAttributes()
+	price := "Po dogovoru"
+	if !d.PriceByAgreement && d.Price > 0 {
+		price = domain.FormatMoney(d.Price, currency)
+		if d.RegularPrice != nil && *d.RegularPrice != d.Price {
+			if *d.RegularPrice > d.Price {
+				pct := (*d.RegularPrice - d.Price) / *d.RegularPrice * 100
+				price += fmt.Sprintf(" (was %s, −%.0f%%)", domain.FormatMoney(*d.RegularPrice, currency), pct)
+			} else {
+				price += fmt.Sprintf(" (was %s)", domain.FormatMoney(*d.RegularPrice, currency))
+			}
+		}
+	}
+
+	loc := ""
+	if city := d.MainCity(); city != nil {
+		if strings.TrimSpace(city.Name) != "" {
+			loc = city.Name
+		} else if city.CantonID != 0 {
+			loc = fmt.Sprintf("canton %d", city.CantonID)
+		}
+	}
+	if d.DistanceKM != nil {
+		dist := fmt.Sprintf("%.0f km away", *d.DistanceKM)
+		if loc != "" {
+			loc += " · " + dist
+		} else {
+			loc = dist
+		}
+	}
+
+	meta := []string{price}
+	if loc != "" {
+		meta = append(meta, loc)
+	}
+	meta = append(meta, strings.TrimPrefix(statusLabel(d.IsAvailable(), d.Status), " · "))
+	if !noLink {
+		meta = append(meta, d.URL())
+	}
+
+	fmt.Fprintln(w, d.Title)
+	fmt.Fprintln(w, strings.Join(meta, " · "))
+
+	var specParts []string
+	var equipment []string
+	if hasVehicleSummary(d, attrs) {
+		specParts = vehicleSpecParts(attrs)
+		if len(specParts) > 0 {
+			fmt.Fprintf(w, "Specs:       %s\n", strings.Join(specParts, " · "))
+		}
+		fmt.Fprintf(w, "Papers:      %s\n", papersSummary(attrs))
+		for _, a := range d.Attributes {
+			if vehicleSummarySkipCodes[domain.NormaliseText(a.Code)] {
+				continue
+			}
+			label, isBoolTrue, declared := renderAttributeValue(a)
+			if !declared {
+				continue
+			}
+			name := attrDisplayName(a)
+			if isBoolTrue {
+				equipment = append(equipment, name)
+			} else if isVehicleEquipmentAttribute(a) {
+				equipment = append(equipment, fmt.Sprintf("%s (%s)", name, label))
+			}
+		}
+	} else {
+		for _, a := range d.Attributes {
+			label, isBoolTrue, declared := renderAttributeValue(a)
+			if !declared {
+				continue
+			}
+			name := attrDisplayName(a)
+			if isBoolTrue {
+				equipment = append(equipment, name)
+			} else {
+				specParts = append(specParts, fmt.Sprintf("%s: %s", name, label))
+			}
+		}
+		if len(specParts) > 0 {
+			if !wide && len(specParts) > 8 {
+				extra := len(specParts) - 8
+				specParts = append(specParts[:8], fmt.Sprintf("(+%d more)", extra))
+			}
+			fmt.Fprintf(w, "Specs:       %s\n", strings.Join(specParts, " · "))
+		}
+	}
+
+	if len(equipment) > 0 {
+		fmt.Fprintf(w, "Equipment:   %s\n", strings.Join(equipment, ", "))
+	}
+
+	if desc := d.DescriptionText(); desc != "" {
+		if wide {
+			fmt.Fprintf(w, "Description: %s\n", indentLines(desc, 13))
+		} else {
+			collapsed := strings.Join(strings.Fields(desc), " ")
+			fmt.Fprintf(w, "Description: %s\n", truncate(collapsed, 240))
+		}
+	}
+}
+
+func vehicleSpecParts(attrs map[string]any) []string {
+	var parts []string
+	if v := attrStringIfDeclared(attrs, "godiste"); v != "" {
+		parts = append(parts, v)
+	}
+	if km := formatKM(attrs["kilometra-a"]); km != "" {
+		parts = append(parts, km)
+	}
+	if v := attrStringIfDeclared(attrs, "gorivo"); v != "" {
+		parts = append(parts, v)
+	}
+	if v, ok := attrs["kubikaza"]; ok && v != nil {
+		if eng := engineString(attrs, "kubikaza"); eng != "—" && eng != "" {
+			parts = append(parts, eng)
+		}
+	}
+	kw := attrStringIfDeclared(attrs, "kilovata-kw")
+	hp := attrStringIfDeclared(attrs, "konjskih-snaga")
+	switch {
+	case kw != "" && hp != "":
+		parts = append(parts, fmt.Sprintf("%s kW (%s hp)", kw, hp))
+	case kw != "":
+		parts = append(parts, kw+" kW")
+	case hp != "":
+		parts = append(parts, hp+" hp")
+	}
+	if v := attrStringIfDeclared(attrs, "transmisija"); v != "" {
+		parts = append(parts, v)
+	}
+	if v := attrStringIfDeclared(attrs, "tip"); v != "" {
+		parts = append(parts, v)
+	}
+	if v := attrStringIfDeclared(attrs, "broj-vrata"); v != "" {
+		parts = append(parts, v+" doors")
+	}
+	return parts
+}
+
+func attrStringIfDeclared(attrs map[string]any, code string) string {
+	v, ok := attrs[code]
+	if !ok || v == nil {
+		return ""
+	}
+	s := strings.TrimSpace(attrString(attrs, code))
+	if s == "" || s == "—" {
+		return ""
+	}
+	return s
+}
+
+func formatKM(v any) string {
+	if v == nil {
+		return ""
+	}
+	switch t := v.(type) {
+	case float64:
+		return groupThousands(int(t)) + " km"
+	case int:
+		return groupThousands(t) + " km"
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return ""
+		}
+		if n, err := strconv.Atoi(s); err == nil {
+			return groupThousands(n) + " km"
+		}
+		if strings.HasSuffix(strings.ToLower(s), "km") {
+			return s
+		}
+		return s + " km"
+	default:
+		return fmt.Sprint(t) + " km"
+	}
+}
+
+func attrDisplayName(a domain.Attribute) string {
+	if a.Name != "" {
+		return a.Name
+	}
+	return a.Code
+}
+
+func isVehicleEquipmentAttribute(a domain.Attribute) bool {
+	gn := strings.ToLower(strings.TrimSpace(a.GroupName))
+	if strings.Contains(gn, "oprema") || strings.Contains(gn, "sigurnost") {
+		return true
+	}
+	switch domain.NormaliseText(a.Code) {
+	case "klima", "digitalna-klima", "parking-senzori", "svjetla", "zastita", "felge", "gume", "muzika", "sjedista":
+		return true
+	}
+	return false
 }

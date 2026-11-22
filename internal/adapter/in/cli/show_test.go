@@ -291,3 +291,195 @@ func TestPrintDetailAndJSONContradictoryInactiveStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestShowCmdUndeclaredAttributesAndAliases(t *testing.T) {
+	gw := &fakeGateway{
+		attrs: []domain.CategoryAttribute{
+			{ID: 1, Name: "park-assist", DisplayName: "Park assist", InputType: "checkbox", Type: "bool"},
+		},
+		listing: map[int]domain.ListingDetail{
+			101: {
+				ID:         101,
+				CategoryID: 18,
+				Title:      "VW Golf 7",
+				Price:      18500,
+				Available:  true,
+				Status:     "active",
+				Attributes: []domain.Attribute{
+					{Code: "gorivo", Name: "Gorivo", GroupName: "Specifikacije", Type: "string", Value: "Dizel"},
+					{Code: "emisioni-standard", Name: "Emisioni standard", GroupName: "Specifikacije", Type: "string", Value: nil},
+					{Code: "pogon", Name: "Pogon", GroupName: "Specifikacije", Type: "bool", Value: "false"},
+					{Code: "tempomat", Name: "Tempomat", GroupName: "Oprema", Type: "bool", Value: "true"},
+					{Code: "panorama", Name: "Panorama krov", GroupName: "Oprema", Type: "bool", Value: "false"},
+					{ID: 1, Code: "park-assist", Name: "Park assist", GroupName: "Oprema", Type: "string", Value: "0"},
+					{Code: "koza", Name: "Koža", GroupName: "Luksuz", Type: "bool", Value: "false"},
+				},
+			},
+		},
+	}
+
+	// Default: undeclared rows across Specifikacije, Oprema, and empty groups are hidden.
+	var defOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "101"}, gw, &defOut); code != 0 {
+		t.Fatalf("default show exit code = %d", code)
+	}
+	gotDef := defOut.String()
+	for _, want := range []string{"Gorivo Dizel", "Tempomat ✓", "(+5 undeclared; use --show-undeclared)"} {
+		if !strings.Contains(gotDef, want) {
+			t.Errorf("default output missing %q:\n%s", want, gotDef)
+		}
+	}
+	for _, forbidden := range []string{"(not declared)", "Emisioni standard", "Pogon", "Panorama krov", "Park assist", "Luksuz", "Koža"} {
+		if strings.Contains(gotDef, forbidden) {
+			t.Errorf("default output should hide %q:\n%s", forbidden, gotDef)
+		}
+	}
+
+	// --show-undeclared restores all attributes and removes the hint.
+	var allOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--show-undeclared", "101"}, gw, &allOut); code != 0 {
+		t.Fatalf("--show-undeclared exit code = %d", code)
+	}
+	gotAll := allOut.String()
+	for _, want := range []string{
+		"Specifikacije", "Gorivo Dizel", "Emisioni standard —", "Pogon — (not declared)",
+		"Oprema", "Tempomat ✓", "Panorama krov — (not declared)", "Park assist — (not declared)",
+		"Luksuz", "Koža — (not declared)",
+	} {
+		if !strings.Contains(gotAll, want) {
+			t.Errorf("--show-undeclared output missing %q:\n%s", want, gotAll)
+		}
+	}
+	if strings.Contains(gotAll, "use --show-undeclared") {
+		t.Errorf("--show-undeclared should not print undeclared count hint:\n%s", gotAll)
+	}
+
+	// --all-attributes alias also restores all attributes.
+	var aliasOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--all-attributes", "101"}, gw, &aliasOut); code != 0 {
+		t.Fatalf("--all-attributes exit code = %d", code)
+	}
+	if aliasOut.String() != gotAll {
+		t.Errorf("--all-attributes output differed from --show-undeclared:\n%s", aliasOut.String())
+	}
+
+	// --equipment-specified remains a backwards-compatible flag that hides undeclared attributes.
+	var specOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--equipment-specified", "101"}, gw, &specOut); code != 0 {
+		t.Fatalf("--equipment-specified exit code = %d", code)
+	}
+	if specOut.String() != gotDef {
+		t.Errorf("--equipment-specified output differed from default:\n%s", specOut.String())
+	}
+}
+
+func TestShowCmdSummaryMode(t *testing.T) {
+	regPrice := 16900.0
+	longDesc := strings.Repeat("Odlično očuvano vozilo sa servisnom knjigom. ", 8)
+	gw := &fakeGateway{
+		listing: map[int]domain.ListingDetail{
+			201: {
+				ID:           201,
+				CategoryID:   18,
+				Title:        "VW Golf 7 1.6 TDI",
+				Price:        15500,
+				RegularPrice: &regPrice,
+				Available:    true,
+				Status:       "active",
+				Cities:       []domain.City{{ID: 1, Name: "Sarajevo", CantonID: 9}},
+				Additional:   domain.Additional{Description: longDesc},
+				Attributes: []domain.Attribute{
+					{Code: "godiste", Name: "Godište", GroupName: "Specifikacije", Type: "number", Value: float64(2016)},
+					{Code: "kilometra-a", Name: "Kilometraža", GroupName: "Specifikacije", Type: "number", Value: float64(185000)},
+					{Code: "gorivo", Name: "Gorivo", GroupName: "Specifikacije", Type: "string", Value: "Dizel"},
+					{Code: "kubikaza", Name: "Kubikaža", GroupName: "Specifikacije", Type: "number", Value: float64(1.6)},
+					{Code: "kilovata-kw", Name: "Kilovata (kW)", GroupName: "Specifikacije", Type: "number", Value: float64(81)},
+					{Code: "konjskih-snaga", Name: "Konjskih snaga", GroupName: "Specifikacije", Type: "number", Value: float64(110)},
+					{Code: "transmisija", Name: "Transmisija", GroupName: "Specifikacije", Type: "string", Value: "Manuelni"},
+					{Code: "tip", Name: "Tip", GroupName: "Specifikacije", Type: "string", Value: "Limuzina"},
+					{Code: "broj-vrata", Name: "Broj vrata", GroupName: "Specifikacije", Type: "string", Value: "4/5"},
+					{Code: "registrovan-do", Name: "Registrovan do", GroupName: "Osnovno", Type: "string", Value: "08/2026"},
+					{Code: "ocarinjen", Name: "Ocarinjen", GroupName: "Osnovno", Type: "bool", Value: "true"},
+					{Code: "strane-tablice", Name: "Strane tablice", GroupName: "Osnovno", Type: "bool", Value: "false"},
+					{Code: "klima", Name: "Klima", GroupName: "Oprema", Type: "string", Value: "Dvozonska"},
+					{Code: "parking-senzori", Name: "Parking senzori", GroupName: "Oprema", Type: "string", Value: "Naprijed i nazad"},
+					{Code: "park-assist", Name: "Park assist", GroupName: "Oprema", Type: "bool", Value: "true"},
+					{Code: "tempomat", Name: "Tempomat", GroupName: "Oprema", Type: "bool", Value: "true"},
+					{Code: "panorama", Name: "Panorama krov", GroupName: "Oprema", Type: "bool", Value: "false"},
+				},
+			},
+			202: {
+				ID:         202,
+				CategoryID: 39,
+				Title:      "ThinkPad T14 Gen 2",
+				Price:      850,
+				Available:  true,
+				Status:     "active",
+				Cities:     []domain.City{{ID: 2, Name: "Tuzla"}},
+				Additional: domain.Additional{Description: "Očuvan laptop, baterija 90%."},
+				Attributes: []domain.Attribute{
+					{Code: "ram", Name: "RAM", Type: "string", Value: "16 GB"},
+					{Code: "ssd", Name: "SSD", Type: "string", Value: "512 GB"},
+					{Code: "bluetooth", Name: "Bluetooth", Type: "bool", Value: "true"},
+					{Code: "fingerprint", Name: "Otisak prsta", Type: "bool", Value: "false"},
+				},
+			},
+		},
+	}
+
+	var out bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--summary", "201", "202"}, gw, &out); code != 0 {
+		t.Fatalf("--summary exit code = %d", code)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"VW Golf 7 1.6 TDI",
+		"15.500 KM (was 16.900 KM, −8%) · Sarajevo · available · https://olx.ba/artikal/201",
+		"Specs:       2016 · 185.000 km · Dizel · 1.6 l · 81 kW (110 hp) · Manuelni · Limuzina · 4/5 doors",
+		"Papers:      registered: 08/2026 · customs cleared: ✓ · plates: —",
+		"Equipment:   Klima (Dvozonska), Parking senzori (Naprijed i nazad), Park assist, Tempomat",
+		"Description: Odlično očuvano",
+		"…",
+		strings.Repeat("─", 72),
+		"ThinkPad T14 Gen 2",
+		"850 KM · Tuzla · available · https://olx.ba/artikal/202",
+		"Specs:       RAM: 16 GB · SSD: 512 GB",
+		"Equipment:   Bluetooth",
+		"Description: Očuvan laptop, baterija 90%.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("--summary output missing %q:\n%s", want, got)
+		}
+	}
+	for _, forbidden := range []string{"Panorama krov", "Otisak prsta", "(not declared)"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("--summary output should omit undeclared %q:\n%s", forbidden, got)
+		}
+	}
+
+	// --summary --wide keeps full untruncated description, and --no-link omits URLs.
+	var wideOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--summary", "--wide", "--no-link", "201"}, gw, &wideOut); code != 0 {
+		t.Fatalf("--summary --wide --no-link exit code = %d", code)
+	}
+	gotWide := wideOut.String()
+	if strings.Contains(gotWide, "https://olx.ba/artikal/201") {
+		t.Errorf("expected --no-link to omit URL in --summary:\n%s", gotWide)
+	}
+	if !strings.Contains(gotWide, strings.TrimSpace(longDesc)) {
+		t.Errorf("expected --wide to include full description in --summary:\n%s", gotWide)
+	}
+
+	// --summary --json preserves JSON schema unchanged.
+	var jsonOut bytes.Buffer
+	if code := Run(context.Background(), []string{"olx", "show", "--summary", "--json", "201"}, gw, &jsonOut); code != 0 {
+		t.Fatalf("--summary --json exit code = %d", code)
+	}
+	var doc domain.DetailDoc
+	if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal --summary --json: %v\n%s", err, jsonOut.String())
+	}
+	if doc.ID != 201 || doc.SchemaVersion != domain.SchemaVersion {
+		t.Errorf("unexpected JSON doc: id=%d schema_version=%d", doc.ID, doc.SchemaVersion)
+	}
+}
