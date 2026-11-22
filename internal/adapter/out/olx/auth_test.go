@@ -105,12 +105,13 @@ func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 	defer srv.Close()
 
 	// 1. Legacy headers when nothing else is set.
+	// With OLX_AUTH_PUBLIC=0, public search must stay anonymous even with credentials configured.
+	t.Setenv("OLX_AUTH_PUBLIC", "0")
 	t.Setenv("OLX_CLIENT_ID", "cid")
 	t.Setenv("OLX_CLIENT_TOKEN", "ctok")
 	c := newTestClient(srv.URL)
 	ctx := context.Background()
 
-	// Public search must stay anonymous even with credentials configured!
 	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "golf"}); err != nil {
 		t.Fatalf("SearchAds: %v", err)
 	}
@@ -568,10 +569,10 @@ func TestExtractErrorSnippetTruncatesOnRuneBoundary(t *testing.T) {
 	}
 }
 
-func TestPublicSearchUsesConfiguredAuthWhenEnabled(t *testing.T) {
+func TestPublicSearchUsesConfiguredAuthByDefault(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("OLX_AUTH_PUBLIC", "1")
+	t.Setenv("OLX_AUTH_PUBLIC", "")
 	t.Setenv("OLX_TOKEN", "")
 	t.Setenv("OLX_USERNAME", "")
 	t.Setenv("OLX_PASSWORD", "")

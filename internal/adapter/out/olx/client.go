@@ -370,7 +370,10 @@ func (c *Client) getJSON(ctx context.Context, url string, out any) error {
 
 func authPublicEnabled() bool {
 	v := strings.TrimSpace(strings.ToLower(os.Getenv("OLX_AUTH_PUBLIC")))
-	return v == "1" || v == "true" || v == "yes"
+	if v == "" {
+		return true
+	}
+	return v != "0" && v != "false" && v != "no"
 }
 
 func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
@@ -404,9 +407,9 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 		return body, nil
 	}
 
-	// Strictly lazy auth by default: public endpoints remain anonymous unless
-	// OLX responds with 401 (or OLX_AUTH_PUBLIC=1) AND non-interactive
-	// credentials are configured. Never trigger interactive elicitation here.
+	// Send configured non-interactive credentials on public GETs by default
+	// (opt out with OLX_AUTH_PUBLIC=0) and fall back to anonymous when absent
+	// or rejected. Never trigger interactive elicitation from a public endpoint.
 	if errors.Is(err, ErrUnauthorized) {
 		if !creds.isEmpty() {
 			if renewed, ok, renewErr := c.renewOn401(ctx, creds, false); ok {
