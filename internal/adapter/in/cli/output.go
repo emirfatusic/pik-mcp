@@ -430,6 +430,14 @@ func tableField(item domain.SearchItem, field string, opts renderOptions) string
 		return item.State
 	case "photo_count":
 		return strconv.Itoa(item.PhotoCount)
+	case "age":
+		if item.CreatedAt == nil {
+			return "—"
+		}
+		if age, ok := domain.RelativeAge(*item.CreatedAt, time.Now()); ok {
+			return age
+		}
+		return "—"
 	case "created_at":
 		if item.CreatedAt == nil {
 			return "?"

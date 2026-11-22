@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 var fieldAliases = map[string]string{
@@ -132,6 +133,16 @@ func LookupField(m map[string]any, parts []string) (any, bool) {
 		switch parts[0] {
 		case "description", "short_description", "shipping", "free_delivery":
 			return lookupMap(m, append([]string{"detail"}, parts...))
+		case "age":
+			if raw, ok := m["created_at"]; ok {
+				if s, okStr := raw.(string); okStr {
+					if age, okAge := RelativeAge(s, time.Now()); okAge {
+						return age, true
+					}
+				}
+				return nil, true
+			}
+			return nil, false
 		}
 	}
 	return nil, false

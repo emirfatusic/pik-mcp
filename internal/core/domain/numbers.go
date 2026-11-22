@@ -82,3 +82,37 @@ func ParseAgeDuration(s string) (time.Duration, error) {
 	}
 	return time.ParseDuration(s)
 }
+
+// RelativeAge formats an RFC3339 timestamp as a compact human-readable age
+// relative to now (e.g. "<1h", "3h", "2d", "4m", "1y"). Returns ("", false)
+// when createdAt is empty or cannot be parsed.
+func RelativeAge(createdAt string, now time.Time) (string, bool) {
+	createdAt = strings.TrimSpace(createdAt)
+	if createdAt == "" {
+		return "", false
+	}
+	t, err := time.Parse(time.RFC3339, createdAt)
+	if err != nil {
+		return "", false
+	}
+	return FormatDurationAge(now.Sub(t)), true
+}
+
+// FormatDurationAge formats d as a compact relative age ("<1h", "3h", "2d",
+// "4m", "1y"). Negative durations (future/clock-skew timestamps) clamp to "<1h".
+func FormatDurationAge(d time.Duration) string {
+	if d < time.Hour {
+		return "<1h"
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+	days := int(d / (24 * time.Hour))
+	if days < 30 {
+		return fmt.Sprintf("%dd", days)
+	}
+	if days < 365 {
+		return fmt.Sprintf("%dm", days/30)
+	}
+	return fmt.Sprintf("%dy", days/365)
+}

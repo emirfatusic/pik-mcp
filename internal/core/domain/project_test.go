@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestPruneCategories(t *testing.T) {
@@ -207,5 +208,58 @@ func TestSlimItemDataOmitsSchemaVersionAndImages(t *testing.T) {
 	}
 	if m["title"] != "ThinkPad T590" {
 		t.Errorf("expected title preserved, got %v", m["title"])
+	}
+}
+
+func TestRelativeAgeAndProjection(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name   string
+		ts     string
+		want   string
+		wantOK bool
+	}{
+		{name: "empty", ts: "", want: "", wantOK: false},
+		{name: "invalid", ts: "not-a-timestamp", want: "", wantOK: false},
+		{name: "future clock skew", ts: now.Add(2 * time.Hour).Format(time.RFC3339), want: "<1h", wantOK: true},
+		{name: "under one hour", ts: now.Add(-45 * time.Minute).Format(time.RFC3339), want: "<1h", wantOK: true},
+		{name: "hours", ts: now.Add(-3*time.Hour - 20*time.Minute).Format(time.RFC3339), want: "3h", wantOK: true},
+		{name: "23 hours", ts: now.Add(-23 * time.Hour).Format(time.RFC3339), want: "23h", wantOK: true},
+		{name: "days", ts: now.Add(-2*24*time.Hour - 5*time.Hour).Format(time.RFC3339), want: "2d", wantOK: true},
+		{name: "29 days", ts: now.Add(-29 * 24 * time.Hour).Format(time.RFC3339), want: "29d", wantOK: true},
+		{name: "1 month", ts: now.Add(-30 * 24 * time.Hour).Format(time.RFC3339), want: "1m", wantOK: true},
+		{name: "4 months", ts: now.Add(-120 * 24 * time.Hour).Format(time.RFC3339), want: "4m", wantOK: true},
+		{name: "1 year", ts: now.Add(-365 * 24 * time.Hour).Format(time.RFC3339), want: "1y", wantOK: true},
+		{name: "2 years", ts: now.Add(-750 * 24 * time.Hour).Format(time.RFC3339), want: "2y", wantOK: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := RelativeAge(tc.ts, now)
+			if ok != tc.wantOK || got != tc.want {
+				t.Errorf("RelativeAge(%q) = (%q, %v), want (%q, %v)", tc.ts, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+
+	// Projecting age in JSON works from created_at, and handles nil created_at.
+	recent := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	doc := SearchDocument{
+		SchemaVersion: SchemaVersion,
+		Items: []SearchItem{
+			{ID: 1, Title: "With Date", CreatedAt: &recent},
+			{ID: 2, Title: "Without Date", CreatedAt: nil},
+		},
+	}
+	projected, err := ProjectItems(doc.Items, []string{"id", "age"})
+	if err != nil {
+		t.Fatalf("ProjectItems: %v", err)
+	}
+	if projected[0]["age"] != "2d" {
+		t.Errorf("projected[0][age] = %#v, want \"2d\"", projected[0]["age"])
+	}
+	if val, exists := projected[1]["age"]; !exists || val != nil {
+		t.Errorf("projected[1][age] = (%#v, exists=%v), want (nil, true)", val, exists)
 	}
 }

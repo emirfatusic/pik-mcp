@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
@@ -481,4 +482,124 @@ func TestSimilarCmdQueryModeAndPriceStats(t *testing.T) {
 	if ps == nil || ps.Count != 3 || ps.Median != 500 || ps.Sold == nil || ps.Sold.Median != 450 || ps.Shop == nil || ps.Shop.Median != 600 {
 		t.Fatalf("unexpected price_stats: %+v", ps)
 	}
+}
+
+func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
+	now := time.Now().UTC()
+	strPtr := func(s string) *string { return &s }
+	ts := func(d time.Duration) *string {
+		return strPtr(now.Add(d).Format(time.RFC3339))
+	}
+
+	opts := renderOptions{Currency: domain.CurrencyKM}
+
+	t.Run("tableField age buckets and edge cases", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			createdAt *string
+			want      string
+		}{
+			{name: "nil", createdAt: nil, want: "—"},
+			{name: "empty", createdAt: strPtr(""), want: "—"},
+			{name: "future clock skew", createdAt: ts(2 * time.Hour), want: "<1h"},
+			{name: "under 1h", createdAt: ts(-25 * time.Minute), want: "<1h"},
+			{name: "hours", createdAt: ts(-3*time.Hour - 15*time.Minute), want: "3h"},
+			{name: "days", createdAt: ts(-2*24*time.Hour - 2*time.Hour), want: "2d"},
+			{name: "months", createdAt: ts(-122 * 24 * time.Hour), want: "4m"},
+			{name: "years", createdAt: ts(-400 * 24 * time.Hour), want: "1y"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				item := domain.SearchItem{ID: 1, Title: "Car", CreatedAt: tc.createdAt}
+				if got := tableField(item, "age", opts); got != tc.want {
+					t.Errorf("tableField(age) = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("printAds --fields age renders AGE header and compact durations", func(t *testing.T) {
+		items := []domain.SearchItem{
+			{ID: 1, Title: "Golf 3h", Price: domain.PriceInfo{Amount: 10000}, CreatedAt: ts(-3*time.Hour - 10*time.Minute)},
+			{ID: 2, Title: "Golf 2d", Price: domain.PriceInfo{Amount: 11000}, CreatedAt: ts(-2*24*time.Hour - time.Hour)},
+			{ID: 3, Title: "Golf 4m", Price: domain.PriceInfo{Amount: 12000}, CreatedAt: ts(-122 * 24 * time.Hour)},
+			{ID: 4, Title: "Golf 1y", Price: domain.PriceInfo{Amount: 13000}, CreatedAt: ts(-400 * 24 * time.Hour)},
+			{ID: 5, Title: "Golf skew", Price: domain.PriceInfo{Amount: 14000}, CreatedAt: ts(30 * time.Minute)},
+			{ID: 6, Title: "Golf nil", Price: domain.PriceInfo{Amount: 15000}, CreatedAt: nil},
+		}
+		var buf bytes.Buffer
+		printAds(&buf, items, domain.PageStats{CurrentPage: 1, Pages: 1, Total: 6}, "olx search", opts, []string{"id", "title", "age"}, true)
+		out := buf.String()
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if len(lines) < 7 {
+			t.Fatalf("expected header + 6 rows, got:\n%s", out)
+		}
+		if !strings.Contains(lines[0], "AGE") {
+			t.Errorf("expected AGE column header, got %q", lines[0])
+		}
+		wantVals := []string{"3h", "2d", "4m", "1y", "<1h", "—"}
+		for i, want := range wantVals {
+			if !strings.Contains(lines[i+1], want) {
+				t.Errorf("row %d (%q) missing %q", i+1, lines[i+1], want)
+			}
+		}
+	})
+
+	t.Run("default table uses AGE while JSON and JSONL retain ISO created_at", func(t *testing.T) {
+		twoDaysAgo := now.Add(-2*24*time.Hour - time.Hour).Truncate(time.Second)
+		gw := &fakeGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{
+						ID: 55, Title: "VW Golf 7", Price: 18500, Year: intPtr(2016),
+						Available: true, Status: "active", Date: twoDaysAgo.Unix(),
+					},
+				},
+				Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 40},
+			},
+		}
+
+		var tblOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "golf"}, gw, &tblOut); code != 0 {
+			t.Fatalf("table Run exit code = %d\n%s", code, tblOut.String())
+		}
+		tblLines := strings.Split(strings.TrimSpace(tblOut.String()), "\n")
+		if !strings.Contains(tblLines[0], "AGE") || strings.Contains(tblLines[0], "DATE") {
+			t.Errorf("default table header should use AGE instead of DATE, got %q", tblLines[0])
+		}
+		if !strings.Contains(tblLines[1], "2d") {
+			t.Errorf("default table row should contain relative age 2d, got %q", tblLines[1])
+		}
+
+		wantISO := twoDaysAgo.UTC().Format(time.RFC3339)
+
+		var jsonOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "golf", "--json"}, gw, &jsonOut); code != 0 {
+			t.Fatalf("json Run exit code = %d\n%s", code, jsonOut.String())
+		}
+		var doc struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
+			t.Fatalf("decode json: %v", err)
+		}
+		if doc.Items[0]["created_at"] != wantISO {
+			t.Errorf("json created_at = %#v, want %q", doc.Items[0]["created_at"], wantISO)
+		}
+		if _, hasAge := doc.Items[0]["age"]; hasAge {
+			t.Errorf("default schema v1 json should not inject derived age field, got %#v", doc.Items[0])
+		}
+
+		var jsonlOut bytes.Buffer
+		if code := Run(context.Background(), []string{"olx", "search", "golf", "--jsonl"}, gw, &jsonlOut); code != 0 {
+			t.Fatalf("jsonl Run exit code = %d\n%s", code, jsonlOut.String())
+		}
+		var lineItem map[string]any
+		if err := json.Unmarshal([]byte(strings.Split(strings.TrimSpace(jsonlOut.String()), "\n")[0]), &lineItem); err != nil {
+			t.Fatalf("decode jsonl: %v", err)
+		}
+		if lineItem["created_at"] != wantISO {
+			t.Errorf("jsonl created_at = %#v, want %q", lineItem["created_at"], wantISO)
+		}
+	})
 }

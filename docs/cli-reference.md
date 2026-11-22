@@ -12,7 +12,7 @@ Every data-returning command supports machine-readable output:
 | :--- | :--- |
 | `--json` | Schema v1 JSON document with stable field names and unformatted numbers. |
 | `--jsonl` / `--ndjson` | One JSON object per line (streaming-friendly). |
-| `--fields a,b,c` | Project specific fields (supports nested paths like `price.amount` or `attributes.ram`). |
+| `--fields a,b,c` | Project specific fields (supports nested paths like `price.amount` or `attributes.ram`, and derived `age`). |
 | `--out FILE` | Write output to a file; format is inferred from `.json`, `.jsonl`, `.csv`, `.tsv` (override with `--format`). |
 | `--slim` | Omit null/empty fields, image URLs, and per-item `schema_version` in JSON/JSONL. |
 | `--open` / `--copy-link` | Open the first result in your browser or copy its URL to the clipboard. |
@@ -36,7 +36,7 @@ HTTP pacing, retries, and disk caching (15 min default TTL):
 
 ## Search, Derived Filters & Comparison
 
-Search defaults to available listings (`--include-sold` adds sold/reserved rows with a `SOLD` flag; `--only-sold` keeps only those). Attribute codes and values are validated against the category schema — unknown codes or values exit non-zero and list accepted options.
+Search defaults to available listings (`--include-sold` adds sold/reserved rows with a `SOLD` flag; `--only-sold` keeps only those). Attribute codes and values are validated against the category schema — unknown codes or values exit non-zero and list accepted options. Default human search tables display a compact relative `AGE` column (`<1h`, `3h`, `2d`, `4m`, `1y`) derived from `created_at` (pass `--fields ...,created_at` for `DATE` or `--fields ...,age` in custom layouts; `--json`, `--jsonl`, and default CSV keep `created_at` untouched).
 
 ### General & Vehicle Filters
 - `--min-year` / `--max-year`, `--min-km` / `--max-km`, `--min-power` / `--max-power`

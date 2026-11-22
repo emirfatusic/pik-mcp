@@ -15,19 +15,19 @@ const maxNameWidth = 60
 var defaultSearchFields = []string{
 	"id", "title", "year", "km", "fuel", "engine_cc", "power_kw",
 	"price", "city", "distance_km", "registered_until", "available",
-	"seller", "created_at",
+	"seller", "age",
 }
 
 // defaultGeneralFields is the compact default table for non-vehicle categories.
 var defaultGeneralFields = []string{
 	"id", "title", "brand", "state", "price", "city",
-	"distance_km", "available", "seller", "created_at",
+	"distance_km", "available", "seller", "age",
 }
 
 // defaultTechFields is the decision-grade default table for laptops and electronics.
 var defaultTechFields = []string{
 	"id", "title", "tech.cpu", "tech.ram_gb", "tech.ssd_gb",
-	"state", "price", "city", "available", "seller", "created_at",
+	"state", "price", "city", "available", "seller", "age",
 }
 
 var fieldHeaders = map[string]string{
@@ -35,7 +35,7 @@ var fieldHeaders = map[string]string{
 	"engine_cc": "CC", "power_kw": "KW", "transmission": "GEAR", "price": "PRICE",
 	"city": "CITY", "canton": "CANTON", "distance_km": "DIST",
 	"registered_until": "REG", "available": "AVAIL", "status": "STATUS",
-	"seller": "SELLER", "seller.type": "SELLER", "created_at": "DATE", "updated_at": "UPDATED", "bumped_at": "BUMPED",
+	"seller": "SELLER", "seller.type": "SELLER", "age": "AGE", "created_at": "DATE", "updated_at": "UPDATED", "bumped_at": "BUMPED",
 	"url": "LINK", "state": "STATE", "photo_count": "PHOTOS",
 	"brand": "BRAND", "model": "MODEL", "body": "BODY", "doors": "DOORS",
 	"listing_type": "TYPE", "duplicate_of": "DUP", "discount": "DISCOUNT",
