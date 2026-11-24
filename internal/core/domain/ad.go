@@ -18,10 +18,11 @@ type SpecialLabel struct {
 // the search API; the derived fields below are filled by Enrich so the rest
 // of the program never has to parse labels again.
 type Ad struct {
-	ID           int     `json:"id"`
-	Type         string  `json:"type"`
-	Title        string  `json:"title"`
-	CategoryID   int     `json:"category_id"`
+	ID               int     `json:"id"`
+	Type             string  `json:"type"`
+	Title            string  `json:"title"`
+	ShortDescription string  `json:"short_description,omitempty"`
+	CategoryID       int     `json:"category_id"`
 	BrandID      int     `json:"brand_id"`
 	CityID       int     `json:"city_id"`
 	Price        float64 `json:"price"`

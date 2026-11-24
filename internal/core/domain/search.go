@@ -158,6 +158,7 @@ type PageStats struct {
 	Pages        int         `json:"pages"`
 	CurrentPage  int         `json:"current_page,omitempty"`
 	PagesFetched int         `json:"pages_fetched,omitempty"`
+	HasMore      bool        `json:"has_more,omitempty"`
 	Fetched      int         `json:"fetched"`
 	PerPage      int         `json:"per_page,omitempty"`
 	Matched      int         `json:"matched,omitempty"`

@@ -101,6 +101,7 @@ type SearchItem struct {
 	Delivery           *bool                `json:"delivery,omitempty"`
 	FieldFacts         map[string]FieldFact `json:"field_facts,omitempty"`
 	Warnings           []string             `json:"warnings,omitempty"`
+	DescriptionSnippet string               `json:"description_snippet,omitempty"`
 	Detail             *DetailDoc           `json:"detail"`
 }
 
@@ -456,10 +457,20 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 
 	if d == nil {
 		item.FieldFacts = ExtractFieldFacts(a, nil)
+		if a.ShortDescription != "" {
+			item.DescriptionSnippet = DescriptionSnippet(a.ShortDescription, 280)
+		}
 	}
 
 	if d != nil {
 		item.Detail = NewDetailDoc(*d)
+		if desc := d.Additional.Description; strings.TrimSpace(desc) != "" {
+			item.DescriptionSnippet = DescriptionSnippet(desc, 280)
+		} else if strings.TrimSpace(d.ShortDescription) != "" {
+			item.DescriptionSnippet = DescriptionSnippet(d.ShortDescription, 280)
+		} else if a.ShortDescription != "" {
+			item.DescriptionSnippet = DescriptionSnippet(a.ShortDescription, 280)
+		}
 		item.DetailsFetched = boolPtr(true)
 		item.AvailabilitySource = "detail"
 		item.FieldFacts = item.Detail.FieldFacts

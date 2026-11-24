@@ -301,6 +301,12 @@ func ShapeSearchDocument(doc SearchDocument, fields []string, compact bool) (any
 // seller medals, redundant single-entry cities, slug, and null/empty fields) to
 // a DetailDoc. When full is true and fields is empty, d is returned unchanged.
 func CompactDetailDoc(d *DetailDoc, fields []string, full bool) (any, error) {
+	return CompactDetailDocWithImages(d, fields, full, true)
+}
+
+// CompactDetailDocWithImages behaves like CompactDetailDoc while allowing
+// callers to explicitly strip or retain the images array in compact mode.
+func CompactDetailDocWithImages(d *DetailDoc, fields []string, full bool, includeImages bool) (any, error) {
 	if d == nil {
 		return nil, nil
 	}
@@ -310,7 +316,11 @@ func CompactDetailDoc(d *DetailDoc, fields []string, full bool) (any, error) {
 			return nil, err
 		}
 		if !full {
-			return SlimData(m, HasFieldName(fields, "images"))
+			keepImages := includeImages && HasFieldName(fields, "images")
+			if HasFieldName(fields, "images") {
+				keepImages = true
+			}
+			return SlimData(m, keepImages)
 		}
 		return m, nil
 	}
@@ -323,5 +333,5 @@ func CompactDetailDoc(d *DetailDoc, fields []string, full bool) (any, error) {
 	if len(cp.Cities) <= 1 {
 		cp.Cities = nil
 	}
-	return SlimData(cp, true)
+	return SlimData(cp, includeImages)
 }

@@ -8,11 +8,27 @@ import (
 	"strings"
 )
 
-var reArtikalPath = regexp.MustCompile(`(?:^|/)artikal/(\d+)(?:[/?#]|$)`)
+var (
+	reArtikalIDFirst  = regexp.MustCompile(`(?:^|/)artikal/(\d+)(?:[/?#]|$)`)
+	reArtikalSlugTail = regexp.MustCompile(`(?:^|/)artikal/[^/?#]*-(\d+)(?:[/?#]|$)`)
+)
+
+func matchArtikalID(s string) (int, bool) {
+	trimmed := strings.TrimRight(s, "/")
+	for _, re := range []*regexp.Regexp{reArtikalIDFirst, reArtikalSlugTail} {
+		if m := re.FindStringSubmatch(trimmed); len(m) == 2 {
+			if id, err := strconv.Atoi(m[1]); err == nil && id > 0 {
+				return id, true
+			}
+		}
+	}
+	return 0, false
+}
 
 // ParseListingID extracts a positive numeric listing ID from either a bare
 // integer ("79571154") or an OLX.ba article URL
-// ("https://olx.ba/artikal/79571154", "https://olx.ba/artikal/79571154/slug").
+// ("https://olx.ba/artikal/79571154", "https://olx.ba/artikal/79571154/slug",
+// "https://olx.ba/artikal/laptop-lenovo-i5-1235u-79571154").
 func ParseListingID(raw string) (int, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -34,18 +50,12 @@ func ParseListingID(raw string) (int, error) {
 		if u.Host != "" && !strings.Contains(strings.ToLower(u.Host), "olx.ba") {
 			return 0, fmt.Errorf("unsupported URL host %q (expected olx.ba)", u.Host)
 		}
-		if m := reArtikalPath.FindStringSubmatch(u.Path); len(m) == 2 {
-			id, err := strconv.Atoi(m[1])
-			if err == nil && id > 0 {
-				return id, nil
-			}
-		}
-	}
-	if m := reArtikalPath.FindStringSubmatch(s); len(m) == 2 {
-		id, err := strconv.Atoi(m[1])
-		if err == nil && id > 0 {
+		if id, ok := matchArtikalID(u.Path); ok {
 			return id, nil
 		}
+	}
+	if id, ok := matchArtikalID(s); ok {
+		return id, nil
 	}
 	return 0, fmt.Errorf("invalid listing ID or OLX URL %q", raw)
 }

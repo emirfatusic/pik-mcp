@@ -20,29 +20,34 @@ import (
 
 // searchArgs are the inputs of the search_listings tool. Zero means unset.
 type searchArgs struct {
-	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'"`
+	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'. Optional when category_id is set — leave broad or empty in technical categories to avoid missing poorly titled listings"`
+	Query             string   `json:"query,omitempty" jsonschema:"alias for keyword (optional when category_id is set)"`
 	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
 	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
 	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
+	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id"`
 	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
 	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	SellerType        string   `json:"seller_type,omitempty" jsonschema:"seller type filter: 'all' (default), 'shop' (OLX Shop), or 'private'"`
 	Attributes        string   `json:"attributes,omitempty" jsonschema:"validated attribute filters, semicolon-separated CODE:VALUE, e.g. 'gorivo:benzin;godiste:2008-2013' (requires category_id)"`
 	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters as separate CODE:VALUE strings"`
 	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
 	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
-	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'price', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: OLX relevance)"`
+	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: OLX relevance)"`
 	SortOrder         string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
 	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 20, 40 when all_pages=true, max 100)"`
 	Page              int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
 	AvailableOnly     *bool    `json:"available_only,omitempty" jsonschema:"only available listings (default true; set false to include sold/reserved)"`
-	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru')"`
+	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru' / 'Na upit')"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
 	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
 	ExcludeBrand      []string `json:"exclude_brand,omitempty" jsonschema:"exclude brands by ID or name (e.g. ['Smart', 'BMW'])"`
 	ExcludeModel      []string `json:"exclude_model,omitempty" jsonschema:"exclude models by ID or name (e.g. ['ForTwo', '3008'])"`
+	DescContains      []string `json:"desc_contains,omitempty" jsonschema:"require listing description to contain all given terms (hydrates details)"`
+	DescExcludes      []string `json:"desc_excludes,omitempty" jsonschema:"exclude listings whose description contains any given term (hydrates details)"`
 	MinRAMGB          int      `json:"min_ram_gb,omitempty" jsonschema:"minimum RAM in GB (derived from title/detail for tech listings)"`
 	MaxRAMGB          int      `json:"max_ram_gb,omitempty" jsonschema:"maximum RAM in GB (derived from title/detail for tech listings)"`
 	MinSSDGB          int      `json:"min_ssd_gb,omitempty" jsonschema:"minimum SSD capacity in GB (derived from title/detail for tech listings)"`
@@ -50,6 +55,7 @@ type searchArgs struct {
 	MinCPUGen         int      `json:"min_cpu_gen,omitempty" jsonschema:"minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)"`
 	RAMType           string   `json:"ram_type,omitempty" jsonschema:"RAM type filter, e.g. 'ddr4', 'ddr5', 'lpddr5' (comma-separated for OR)"`
 	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
+	IncludeSnippets   bool     `json:"include_snippets,omitempty" jsonschema:"hydrate matched listings (capped at 20) to attach a compact plain-text description_snippet (<=280 chars) without embedding full detail payloads"`
 	CreatedSince      string   `json:"created_since,omitempty" jsonschema:"only listings published on/after YYYY-MM-DD or RFC3339 (hydrates details for exact created_at)"`
 	RefreshedSince    string   `json:"refreshed_since,omitempty" jsonschema:"only listings refreshed/bumped on/after YYYY-MM-DD or RFC3339"`
 	UpdatedSince      string   `json:"updated_since,omitempty" jsonschema:"only listings updated on/after YYYY-MM-DD or RFC3339 (hydrates details)"`
@@ -61,7 +67,7 @@ type searchArgs struct {
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
 	Dedupe            *bool    `json:"dedupe,omitempty" jsonschema:"group duplicate ads around the best row (default true)"`
 	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"also collapse cross-seller/agency real-estate duplicates matching area and price"`
-	Fields            []string `json:"fields,omitempty" jsonschema:"optional list of fields to project per item, e.g. ['id','title','price','year','km','city']"`
+	Fields            []string `json:"fields,omitempty" jsonschema:"optional list of fields to project per item, e.g. ['id','title','price','year','km','city','description_snippet']"`
 	Compact           *bool    `json:"compact,omitempty" jsonschema:"omit null/empty fields and image URL arrays (default true; set false or full=true for full schema)"`
 	Full              bool     `json:"full,omitempty" jsonschema:"return full uncompacted items including null fields and image URLs"`
 }
@@ -157,8 +163,12 @@ type suggestPriceArgs struct {
 }
 
 func (a searchArgs) toQuery() domain.SearchQuery {
+	kw := strings.TrimSpace(a.Keyword)
+	if kw == "" {
+		kw = strings.TrimSpace(a.Query)
+	}
 	q := domain.SearchQuery{
-		Keyword:     a.Keyword,
+		Keyword:     kw,
 		Attributes:  a.Attributes,
 		State:       a.State,
 		ListingType: a.ListingType,
@@ -194,16 +204,19 @@ func (a searchArgs) toQuery() domain.SearchQuery {
 type noArgs struct{}
 
 type listingArgs struct {
-	ID     int      `json:"id" jsonschema:"listing ID (from search_listings or an olx.ba URL)"`
-	Fields []string `json:"fields,omitempty" jsonschema:"optional list of fields to project, e.g. ['id','title','price','description','attributes']"`
-	Full   bool     `json:"full,omitempty" jsonschema:"include seller medals, all city entries, slug, and null fields (default compact)"`
-	Fresh  *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live detail from OLX (default true)"`
+	ID            int      `json:"id,omitempty" jsonschema:"numeric listing ID (from search_listings or an olx.ba URL). Either id or id_or_url is required"`
+	IDOrURL       string   `json:"id_or_url,omitempty" jsonschema:"numeric listing ID (e.g. '79571154') or full OLX.ba URL (e.g. 'https://olx.ba/artikal/laptop-lenovo-79571154')"`
+	IncludeImages *bool    `json:"include_images,omitempty" jsonschema:"include image URL list in compact output (set false to omit images and save tokens)"`
+	Fields        []string `json:"fields,omitempty" jsonschema:"optional list of fields to project, e.g. ['id','title','price','description','attributes']"`
+	Full          bool     `json:"full,omitempty" jsonschema:"include seller medals, all city entries, slug, and null fields (default compact)"`
+	Fresh         *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live detail from OLX (default true)"`
 }
 
 type listCategoriesArgs struct {
-	ParentID int  `json:"parent_id,omitempty" jsonschema:"optional parent category ID; returns direct children or subtree"`
-	MaxDepth *int `json:"max_depth,omitempty" jsonschema:"maximum tree depth (0 = current level only, 1 = current + direct children [default], -1 = full subtree)"`
-	Full     bool `json:"full,omitempty" jsonschema:"return the full nested category tree (equivalent to max_depth=-1)"`
+	Query    string `json:"query,omitempty" jsonschema:"optional category name search query (e.g. 'laptop', 'grafičke kartice')"`
+	ParentID int    `json:"parent_id,omitempty" jsonschema:"optional parent category ID; returns direct children or subtree"`
+	MaxDepth *int   `json:"max_depth,omitempty" jsonschema:"maximum tree depth (0 = current level only, 1 = current + direct children [default], -1 = full subtree)"`
+	Full     bool   `json:"full,omitempty" jsonschema:"return the full nested category tree (equivalent to max_depth=-1)"`
 }
 
 type suggestCategoryArgs struct {
@@ -322,13 +335,47 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	if q.PerPage <= 0 && !in.AllPages {
 		q.PerPage = 20
 	}
+	if strings.TrimSpace(in.Location) != "" && q.CityID == nil && q.CantonID == nil {
+		cityID, cantonID, _, locErr := resolveLocationName(ctx, gateway, in.Location)
+		if locErr != nil {
+			return domain.SearchDocument{}, locErr
+		}
+		if cityID > 0 {
+			q.CityID = &cityID
+		} else if cantonID > 0 {
+			q.CantonID = &cantonID
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(q.SortBy)) {
+	case "relevance":
+		q.SortBy = ""
+		q.SortOrder = ""
+	case "price_asc":
+		q.SortBy = domain.SortByPrice
+		q.SortOrder = domain.SortOrderAsc
+	case "price_desc":
+		q.SortBy = domain.SortByPrice
+		q.SortOrder = domain.SortOrderDesc
+	case "date_desc":
+		q.SortBy = domain.SortByRenewedAt
+		q.SortOrder = domain.SortOrderDesc
+	case "date_asc":
+		q.SortBy = domain.SortByRenewedAt
+		q.SortOrder = domain.SortOrderAsc
 	case "created":
 		q.SortBy = domain.SortByCreatedAt
 	case "renewed":
 		q.SortBy = domain.SortByRenewedAt
 	case "pm2", "price-per-m2":
 		q.SortBy = domain.SortByPricePerM2
+	}
+	sellerType := strings.ToLower(strings.TrimSpace(in.SellerType))
+	switch sellerType {
+	case "", "all":
+		sellerType = ""
+	case domain.SellerShop, domain.SellerPrivate:
+	default:
+		return domain.SearchDocument{}, fmt.Errorf("unsupported seller_type %q (use 'all', 'shop', or 'private')", in.SellerType)
 	}
 	reports := []domain.FilterReport{}
 	if q.Keyword != "" {
@@ -459,6 +506,10 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		page++
 	}
 	stats.Fetched = len(ads)
+	stats.PagesFetched = pages
+	if stats.Pages > 0 && page < stats.Pages {
+		stats.HasMore = true
+	}
 
 	categoryID := 0
 	if q.CategoryID != nil {
@@ -482,6 +533,7 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 
 	filters := domain.ListingFilters{
 		Availability:    availability,
+		SellerType:      sellerType,
 		MinPrice:        q.PriceFrom,
 		MaxPrice:        q.PriceTo,
 		HasPrice:        in.HasPrice,
@@ -492,11 +544,28 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		ExcludeBrands:   exBrandNames,
 		ExcludeModelIDs: exModelIDs,
 		ExcludeModels:   exModelNames,
+		DescContains:    in.DescContains,
+		DescExcludes:    in.DescExcludes,
 		CPU:             in.CPU,
 		RAMType:         in.RAMType,
 		CreatedSince:    createdSince,
 		RefreshedSince:  refreshedSince,
 		UpdatedSince:    updatedSince,
+	}
+	if sellerType != "" {
+		reports = append(reports, domain.FilterReport{
+			Name: "seller_type", Value: sellerType, Kind: "enum", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if len(in.DescContains) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "desc_contains", Value: strings.Join(in.DescContains, ","), Kind: "text", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if len(in.DescExcludes) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "desc_excludes", Value: strings.Join(in.DescExcludes, ","), Kind: "text", Source: domain.FilterClient, Applied: true,
+		})
 	}
 	if createdSince != nil {
 		reports = append(reports, domain.FilterReport{
@@ -555,7 +624,8 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	}
 	var docWarnings []string
 	var hydrated map[int]*domain.ListingDetail
-	needDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil
+	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(in.DescExcludes) > 0
+	needDetails := needFullDetails || in.IncludeSnippets
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
 		// On OLX, date >= created_at, so cards bumped before created_since cannot be created on/after created_since.
@@ -574,11 +644,14 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 			}
 			ads = kept
 		}
-		const maxSearchDetailHydrate = 50
+		maxHydrate := 50
+		if !needFullDetails && in.IncludeSnippets {
+			maxHydrate = 20
+		}
 		toHydrate := ads
-		if len(toHydrate) > maxSearchDetailHydrate {
-			toHydrate = toHydrate[:maxSearchDetailHydrate]
-			docWarnings = append(docWarnings, fmt.Sprintf("detail verification capped at first %d of %d matched listings", maxSearchDetailHydrate, len(ads)))
+		if len(toHydrate) > maxHydrate {
+			toHydrate = toHydrate[:maxHydrate]
+			docWarnings = append(docWarnings, fmt.Sprintf("detail verification capped at first %d of %d matched listings", maxHydrate, len(ads)))
 		}
 		if len(toHydrate) > 0 {
 			hydrated = service.HydrateDetails(liveCtx, gateway, toHydrate, 4, nil, nil)
@@ -669,6 +742,9 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 			}
 		}
 		item.StampFetch(itemFetchedAt, itemFromCache)
+		if in.IncludeSnippets && !needFullDetails && !in.Full {
+			item.Detail = nil
+		}
 		items = append(items, item)
 	}
 	return domain.SearchDocument{
@@ -942,8 +1018,16 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 }
 
 func runMCPGetListing(ctx context.Context, gateway port.OlxGateway, in listingArgs) (*domain.DetailDoc, error) {
-	if in.ID <= 0 {
-		return nil, fmt.Errorf("id must be a positive listing ID")
+	id := in.ID
+	if strings.TrimSpace(in.IDOrURL) != "" {
+		parsed, err := domain.ParseListingID(in.IDOrURL)
+		if err != nil {
+			return nil, fmt.Errorf("[INVALID_ID_OR_URL] %w (expected a numeric listing ID or OLX artikal URL)", err)
+		}
+		id = parsed
+	}
+	if id <= 0 {
+		return nil, fmt.Errorf("[INVALID_ID_OR_URL] id or id_or_url must provide a positive listing ID or OLX artikal URL")
 	}
 	fresh := true
 	if in.Fresh != nil {
@@ -953,7 +1037,7 @@ func runMCPGetListing(ctx context.Context, gateway port.OlxGateway, in listingAr
 	if fresh {
 		liveCtx = port.WithNoCache(liveCtx)
 	}
-	d, err := gateway.Listing(liveCtx, in.ID)
+	d, err := gateway.Listing(liveCtx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -961,7 +1045,7 @@ func runMCPGetListing(ctx context.Context, gateway port.OlxGateway, in listingAr
 	doc := domain.NewDetailDoc(d)
 	fetchedAt := time.Now().UTC()
 	fromCache := false
-	if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", in.ID)); ok && !rec.FetchedAt.IsZero() {
+	if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", id)); ok && !rec.FetchedAt.IsZero() {
 		fetchedAt = rec.FetchedAt
 		fromCache = rec.FromCache
 	}
@@ -1067,23 +1151,23 @@ func formatToolError(err error) error {
 		return nil
 	}
 	if errors.Is(err, port.ErrElicitationDeclined) {
-		return fmt.Errorf("%w\n\n(Sign-in was cancelled. You can run `pik login` in a terminal anytime without restarting the MCP server, or configure OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
+		return fmt.Errorf("[AUTH_CANCELLED] %w\n\n(Sign-in was cancelled. You can run `pik login` in a terminal anytime without restarting the MCP server, or configure OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
 	}
 	if errors.Is(err, port.ErrUnauthorized) {
-		return fmt.Errorf("%w\n\n(OLX.ba authentication is required or the token was rejected. Run `pik login` in a terminal — no MCP server restart is required — or set OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
+		return fmt.Errorf("[UNAUTHORIZED] %w\n\n(OLX.ba authentication is required or the token was rejected. Run `pik login` in a terminal — no MCP server restart is required — or set OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
 	}
 	if errors.Is(err, port.ErrValidation) {
-		return fmt.Errorf("%w\n\n(OLX rejected the request parameters; review the field error above.)", err)
+		return fmt.Errorf("[VALIDATION_ERROR] %w\n\n(OLX rejected the request parameters; review the field error above.)", err)
 	}
 	if errors.Is(err, port.ErrBlocked) || errors.Is(err, port.ErrNotFound) {
-		return fmt.Errorf("%w\n\n(OLX returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
+		return fmt.Errorf("[LISTING_NOT_FOUND] %w\n\n(OLX returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
 	}
 	if errors.Is(err, port.ErrRateLimited) {
-		return fmt.Errorf("%w\n\n(OLX rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
+		return fmt.Errorf("[RATE_LIMITED] %w\n\n(OLX rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
 	}
 	var netErr net.Error
 	if errors.Is(err, port.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return fmt.Errorf("%w\n\n(OLX did not respond before the request timeout; try again, narrow the query, or increase the timeout.)", err)
+		return fmt.Errorf("[TIMEOUT] %w\n\n(OLX did not respond before the request timeout; try again, narrow the query, or increase the timeout.)", err)
 	}
 	return err
 }
@@ -1108,7 +1192,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		"Typical flows:\n" +
 		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
 		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
-		"- Search & browse: search_listings with category_id and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'), list_user_listings for a seller's shop/profile, and get_listing for full detail.\n" +
+		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; get_listing (accepts numeric ID or full OLX URL) for one listing; get_listings_batch to inspect up to 10 listings in parallel.\n" +
 		"- Market analysis: compare_listings compares 2-10 listings side by side with diff flags and best-value callouts; find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings; suggest_listing_price recommends competitive and fast-sale asking prices for a draft/active listing ID or title+category+attrs.\n" +
 		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking), watch_run (by name or all=true), watch_history (recorded listing price trajectory or watch market trend), and watch_remove.\n" +
 		"- Authenticated account inspection: get_me (profile + OLX credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
@@ -1145,11 +1229,11 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		Name:  "search_listings",
 		Title: "Search OLX listings",
 		Description: `Search OLX.ba listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
-			`Filter IDs come from suggest_category, find_category, list_categories, list_locations, list_cities, list_brands and list_models. ` +
-			`Attribute filters use validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
+			`For best recall in technical categories (laptops, phones, cars), pass category_id first (from suggest_category, find_category, or list_categories) and leave keyword broad or empty so listings with incomplete titles are not missed. ` +
+			`Supports location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
 			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
-			`Use fields=['id','title','price','year','km','city'] to project specific fields.`,
+			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,
 		Annotations: readOnlyAnnotations("Search OLX listings"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPSearch(ctx, gateway, in)
@@ -1166,14 +1250,18 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing",
 		Title:       "Get listing detail",
-		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Compact by default (omits seller medals and null fields); pass full=true or fields for specific shaping.",
+		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, cleaned plain-text description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Accepts either numeric id or id_or_url (numeric ID or full OLX.ba artikal URL including slugged URLs). Compact by default (omits seller medals and null fields); pass include_images=false to omit image URLs, full=true, or fields for specific shaping.",
 		Annotations: readOnlyAnnotations("Get listing detail"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPGetListing(ctx, gateway, in)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
-		shaped, err := domain.CompactDetailDoc(doc, domain.SplitFieldsSlice(in.Fields), in.Full)
+		includeImages := true
+		if in.IncludeImages != nil {
+			includeImages = *in.IncludeImages
+		}
+		shaped, err := domain.CompactDetailDocWithImages(doc, domain.SplitFieldsSlice(in.Fields), in.Full, includeImages)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
@@ -1200,11 +1288,42 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		Name:  "list_categories",
 		Title: "List OLX categories",
 		Description: "List OLX.ba categories with IDs for search_listings. Defaults to max_depth=1 (top-level + direct children) to save context; " +
-			"pass parent_id to fetch direct children of a category, max_depth=0 for top-level only, or full=true (max_depth=-1) for the entire tree.",
+			"pass query to search categories by name (e.g. 'laptop'), parent_id to fetch direct children of a category, max_depth=0 for top-level only, or full=true (max_depth=-1) for the entire tree.",
 		Annotations: readOnlyAnnotations("List OLX categories"),
 		// Out is `any` for the recursive types (Category, Model): schema
 		// inference panics on cycles, so the output schema is omitted instead.
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listCategoriesArgs) (*mcpsdk.CallToolResult, any, error) {
+		if q := strings.TrimSpace(in.Query); q != "" {
+			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+				if matches, err := dg.FindCategories(ctx, q); err == nil {
+					return nil, matches, nil
+				}
+			}
+			cats, err := gateway.Categories(ctx)
+			if err != nil {
+				return nil, nil, formatToolError(err)
+			}
+			want := domain.NormaliseText(q)
+			var matches []domain.CategoryMatch
+			var walk func(list []domain.Category, path []string)
+			walk = func(list []domain.Category, path []string) {
+				for _, c := range list {
+					curPath := append(append([]string(nil), path...), c.Name)
+					if strings.Contains(domain.NormaliseText(c.Name), want) {
+						matches = append(matches, domain.CategoryMatch{
+							ID:   c.ID,
+							Name: c.Name,
+							Path: strings.Join(curPath, " > "),
+						})
+					}
+					if len(c.SubCategories) > 0 {
+						walk(c.SubCategories, curPath)
+					}
+				}
+			}
+			walk(cats, nil)
+			return nil, matches, nil
+		}
 		if in.ParentID > 0 && !in.Full && (in.MaxDepth == nil || *in.MaxDepth <= 1) {
 			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
 				children, err := dg.CategoryChildren(ctx, in.ParentID)
@@ -1464,6 +1583,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		return nil, doc, nil
 	})
 
+	registerBatchTools(server, gateway)
 	registerCompareTools(server, gateway)
 	registerWatchTools(server, gateway)
 	registerAccountReadTools(server, gateway)
