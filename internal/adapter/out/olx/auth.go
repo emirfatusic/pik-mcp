@@ -342,6 +342,36 @@ func (s *authState) clear() {
 	s.memSavedAt = nil
 }
 
+// ExchangeCredentials implements port.OlxCredentialExchanger. It exchanges
+// username/password for an OLX.ba bearer token and profile without mutating
+// global client auth state or writing auth.json.
+func (c *Client) ExchangeCredentials(ctx context.Context, username, password, deviceName string) (string, domain.UserProfile, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return "", domain.UserProfile{}, fmt.Errorf("username is required")
+	}
+	if password == "" {
+		return "", domain.UserProfile{}, fmt.Errorf("password is required")
+	}
+	if strings.TrimSpace(deviceName) == "" {
+		deviceName = defaultDeviceName
+	}
+
+	res, err := c.exchangeCredentials(ctx, username, password, deviceName)
+	if err != nil {
+		return "", domain.UserProfile{}, err
+	}
+
+	var profile domain.UserProfile
+	if res.User != nil {
+		profile = res.User.toDomain()
+	}
+	if strings.TrimSpace(profile.Username) == "" {
+		profile.Username = username
+	}
+	return res.Token, profile, nil
+}
+
 // Login implements port.OlxAuthGateway.
 func (c *Client) Login(ctx context.Context, username, password, deviceName string) (domain.AuthStatus, error) {
 	username = strings.TrimSpace(username)
@@ -408,6 +438,32 @@ func (c *Client) Logout(ctx context.Context) error {
 
 // AuthStatus implements port.OlxAuthGateway.
 func (c *Client) AuthStatus(ctx context.Context, verify bool) (domain.AuthStatus, error) {
+	if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
+		status := domain.AuthStatus{
+			Source:   domain.AuthSourceNone,
+			Username: strings.TrimSpace(reqAuth.Username),
+		}
+		if strings.TrimSpace(reqAuth.BearerToken) == "" {
+			return status, nil
+		}
+		status.Source = domain.AuthSourceMemory
+		if !verify {
+			status.Authenticated = true
+			return status, nil
+		}
+		profile, err := c.meWithOptions(ctx, false)
+		if err != nil {
+			status.Error = err.Error()
+			return status, err
+		}
+		status.Authenticated = true
+		status.Profile = &profile
+		if profile.Username != "" {
+			status.Username = profile.Username
+		}
+		return status, nil
+	}
+
 	activeProfile, profErr := c.auth.activeProfileName()
 	if profErr != nil {
 		return domain.AuthStatus{
@@ -527,6 +583,22 @@ func (c *Client) inspectCreds(path string, pathErr error) (resolvedCreds, error)
 // 5. Legacy OLX_CLIENT_ID + OLX_CLIENT_TOKEN env headers
 // 6. MCP elicitation (when allowElicit is true and ctx has an ElicitorFunc)
 func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bool) (resolvedCreds, error) {
+	if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
+		tok := strings.TrimSpace(reqAuth.BearerToken)
+		if tok != "" {
+			return resolvedCreds{
+				source:   domain.AuthSourceMemory,
+				bearer:   tok,
+				username: strings.TrimSpace(reqAuth.Username),
+			}, nil
+		}
+		return resolvedCreds{source: domain.AuthSourceNone}, &port.APIError{
+			Status:  http.StatusUnauthorized,
+			Message: "OLX.ba session missing or expired for this user; re-authorize via OAuth to sign in again",
+			Err:     port.ErrUnauthorized,
+		}
+	}
+
 	memTok, memSrc, memUser, memSaved := c.auth.snapshot()
 	if memTok != "" && (memSrc == domain.AuthSourceMemory || memSrc == domain.AuthSourceEnvCreds) {
 		return resolvedCreds{
@@ -664,6 +736,11 @@ func (c *Client) singleFlightElicitLogin(ctx context.Context, elicit port.Elicit
 // Rejected tokens are intentionally preserved on failure so subsequent calls
 // do not misreport "not logged in".
 func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit bool) (resolvedCreds, bool, error) {
+	if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
+		// Per-user OAuth sessions must never renew from or leak host credentials.
+		return resolvedCreds{}, false, nil
+	}
+
 	// 1. Parallel request already rotated the in-memory token.
 	memTok, memSrc, memUser, memSaved := c.auth.snapshot()
 	if memTok != "" && sent.bearer != "" && memTok != sent.bearer {

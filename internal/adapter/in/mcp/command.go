@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -33,7 +32,7 @@ type McpCmd struct {
 	PublicURL    string `name:"public-url" env:"OLX_MCP_PUBLIC_URL" help:"External base URL (e.g. https://mcp.example.com) used as the OAuth issuer when running behind a named tunnel or reverse proxy."`
 	Token        string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
 	BearerToken  string `name:"bearer-token" env:"OLX_MCP_BEARER_TOKEN" help:"Optional static bearer token accepted alongside --oauth (via Authorization: Bearer <token> or X-MCP-Token) for clients without interactive OAuth."`
-	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; clients authorize in the browser."`
+	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; each user signs in with their own OLX.ba account in the browser."`
 	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by OLX_MCP_ENABLE_WRITES=1."`
 }
 
@@ -44,8 +43,10 @@ func envTruthy(v string) bool {
 
 func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 	enableWrites := c.EnableWrites || envTruthy(os.Getenv("OLX_MCP_ENABLE_WRITES"))
+	// In OAuth mode, write tools are always registered and gated per-user by
+	// each user's chosen OAuth scope ("read" vs "read write").
 	server := NewServerWithOptions(gateway, ServerOptions{
-		EnableWrites: enableWrites,
+		EnableWrites: enableWrites || c.OAuth,
 	})
 
 	if c.HTTP == "" {
@@ -70,12 +71,13 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		return err
 	}
 
-	// A public tunnel, an OAuth consent gate, or a listener reachable from
-	// other hosts (e.g. ":8080" binds every interface) without a token lets
-	// anyone use the server and the logged-in OLX account. Auto-generate one
-	// when the user did not set --token.
-	token := c.Token
-	if (c.Tunnel || publicURL != "" || c.OAuth || !isLoopbackListenAddr(c.HTTP)) && token == "" && (c.OAuth || bearerToken == "") {
+	// For non-OAuth HTTP listeners reachable from other hosts (or tunneled/public)
+	// without --token or --bearer-token, auto-generate a random token so the
+	// server is not exposed unauthenticated. In --oauth mode, every user must
+	// authenticate with their own OLX.ba account, so --token is an optional
+	// invite gate (leave empty for open OLX.ba login).
+	token := strings.TrimSpace(c.Token)
+	if !c.OAuth && (c.Tunnel || publicURL != "" || !isLoopbackListenAddr(c.HTTP)) && token == "" && bearerToken == "" {
 		var err error
 		token, err = randomToken()
 		if err != nil {
@@ -128,13 +130,20 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		if err != nil {
 			return err
 		}
-		oa, err := newOAuthServerWithOptions(issuer, token, dataDir, enableWrites)
+		exchanger, ok := port.AsCredentialExchanger(gateway)
+		if !ok {
+			return errors.New("--oauth requires an OLX gateway that supports credential exchange")
+		}
+		oa, err := newOAuthServerWithConfig(issuer, token, dataDir, oauthOptions{
+			EnableWrites: enableWrites,
+			Exchanger:    exchanger,
+		})
 		if err != nil {
 			return fmt.Errorf("oauth: %w", err)
 		}
 		oa.bearerToken = bearerToken
 		handler = oa.Handler(handler)
-		fmt.Fprintf(os.Stderr, "mcp: OAuth enabled, discovery at %s/.well-known/oauth-authorization-server\n", issuer)
+		fmt.Fprintf(os.Stderr, "mcp: OAuth enabled (multi-user OLX.ba login required), discovery at %s/.well-known/oauth-authorization-server\n", issuer)
 		if bearerToken != "" {
 			fmt.Fprintln(os.Stderr, "mcp: static bearer token enabled alongside OAuth")
 		}
@@ -160,14 +169,14 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 	return nil
 }
 
-// oauthDataDir returns the directory that persists OAuth clients and tokens
-// (XDG config dir), creating it if needed.
+// oauthDataDir returns the directory that persists OAuth clients, tokens, and
+// per-user state, honoring OLX_CONFIG_DIR / OLX_MCP_CONFIG_DIR before falling
+// back to the XDG config dir.
 func oauthDataDir() (string, error) {
-	base, err := os.UserConfigDir()
+	dir, err := mcpConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("oauth config dir: %w", err)
 	}
-	dir := filepath.Join(base, "olx-ba")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("oauth config dir: %w", err)
 	}

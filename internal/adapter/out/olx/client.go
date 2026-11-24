@@ -39,6 +39,7 @@ type Client struct {
 var _ port.OlxGateway = (*Client)(nil)
 var _ port.OlxDiscoveryGateway = (*Client)(nil)
 var _ port.OlxAuthGateway = (*Client)(nil)
+var _ port.OlxCredentialExchanger = (*Client)(nil)
 var _ port.OlxProfileGateway = (*Client)(nil)
 var _ port.OlxAccountGateway = (*Client)(nil)
 var _ port.OlxWriteGateway = (*Client)(nil)
@@ -149,10 +150,19 @@ func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, err
 	// Draft/inactive seller listings return 403/404 unauthenticated; retry with
 	// configured local credentials without caching or interactive elicitation.
 	if (errors.Is(err, ErrNotFound) || errors.Is(err, ErrBlocked)) && !c.options().Offline {
-		path, _, pathErr := c.authFilePath()
-		if creds, credErr := c.inspectCreds(path, pathErr); credErr == nil && !creds.isEmpty() {
+		hasCreds := false
+		if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
+			hasCreds = strings.TrimSpace(reqAuth.BearerToken) != ""
+		} else {
+			path, _, pathErr := c.authFilePath()
+			if creds, credErr := c.inspectCreds(path, pathErr); credErr == nil && !creds.isEmpty() {
+				hasCreds = true
+			}
+		}
+		if hasCreds {
 			if body, authErr := c.doAuthed(ctx, http.MethodGet, url, nil, true, false); authErr == nil {
 				if decErr := json.Unmarshal(body, &resp); decErr == nil {
+					port.RecordFetch(ctx, url, time.Now().UTC(), false)
 					return resp, nil
 				}
 			} else {
@@ -378,22 +388,42 @@ func authPublicEnabled() bool {
 
 func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	cfg := c.options()
+	bypassCache := cfg.NoCache || port.NoCacheFromContext(ctx)
+	reqAuth, hasReqAuth := port.RequestAuthFromContext(ctx)
+	requireAuth := hasReqAuth && reqAuth.RequireAuth
+
+	var creds resolvedCreds
+	if requireAuth {
+		resolved, credErr := c.resolveCreds(ctx, true, false)
+		if credErr != nil {
+			return nil, credErr
+		}
+		if resolved.isEmpty() {
+			return nil, &port.APIError{
+				Status:  http.StatusUnauthorized,
+				Message: "OLX.ba authentication is required; sign in with your OLX.ba account",
+				Err:     port.ErrUnauthorized,
+			}
+		}
+		creds = resolved
+	}
 
 	if cfg.Offline {
-		if body, ok := c.cacheGet(rawURL, true); ok {
+		if body, fetchedAt, ok := c.cacheGetWithMeta(rawURL, true); ok {
+			port.RecordFetch(ctx, rawURL, fetchedAt, true)
 			return body, nil
 		}
 		return nil, fmt.Errorf("%w: %s", ErrCacheMiss, rawURL)
 	}
-	if !cfg.NoCache {
-		if body, ok := c.cacheGet(rawURL, false); ok {
+	if !bypassCache {
+		if body, fetchedAt, ok := c.cacheGetWithMeta(rawURL, false); ok {
 			c.logf("cache hit %s", rawURL)
+			port.RecordFetch(ctx, rawURL, fetchedAt, true)
 			return body, nil
 		}
 	}
 
-	var creds resolvedCreds
-	if authPublicEnabled() {
+	if !requireAuth && authPublicEnabled() {
 		if resolved, credErr := c.resolveCreds(ctx, true, false); credErr == nil && !resolved.isEmpty() {
 			creds = resolved
 		}
@@ -401,6 +431,7 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 
 	body, err := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, creds)
 	if err == nil {
+		port.RecordFetch(ctx, rawURL, time.Now().UTC(), false)
 		if !cfg.NoCache {
 			c.cachePut(rawURL, body)
 		}
@@ -414,6 +445,7 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 		if !creds.isEmpty() {
 			if renewed, ok, renewErr := c.renewOn401(ctx, creds, false); ok {
 				if body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, renewed); retryErr == nil {
+					port.RecordFetch(ctx, rawURL, time.Now().UTC(), false)
 					if !cfg.NoCache {
 						c.cachePut(rawURL, body)
 					}
@@ -424,8 +456,12 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 			} else if renewErr != nil {
 				return nil, renewErr
 			}
+			if requireAuth {
+				return nil, err
+			}
 			// Fall back to anonymous if a saved token was rejected on a public endpoint.
 			if body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, resolvedCreds{}); retryErr == nil {
+				port.RecordFetch(ctx, rawURL, time.Now().UTC(), false)
 				if !cfg.NoCache {
 					c.cachePut(rawURL, body)
 				}
@@ -434,6 +470,7 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 		} else if resolved, credErr := c.resolveCreds(ctx, true, false); credErr == nil && !resolved.isEmpty() {
 			body, retryErr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, resolved)
 			if retryErr == nil {
+				port.RecordFetch(ctx, rawURL, time.Now().UTC(), false)
 				if !cfg.NoCache {
 					c.cachePut(rawURL, body)
 				}
@@ -441,7 +478,11 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 			}
 			if errors.Is(retryErr, ErrUnauthorized) {
 				if renewed, ok, renewErr := c.renewOn401(ctx, resolved, false); ok {
-					return c.doWithRetries(ctx, http.MethodGet, rawURL, nil, renewed)
+					b, rerr := c.doWithRetries(ctx, http.MethodGet, rawURL, nil, renewed)
+					if rerr == nil {
+						port.RecordFetch(ctx, rawURL, time.Now().UTC(), false)
+					}
+					return b, rerr
 				} else if renewErr != nil {
 					return nil, renewErr
 				}
@@ -696,15 +737,20 @@ func setHeaders(req *http.Request) {
 }
 
 func (c *Client) cacheGet(url string, ignoreTTL bool) ([]byte, bool) {
+	body, _, ok := c.cacheGetWithMeta(url, ignoreTTL)
+	return body, ok
+}
+
+func (c *Client) cacheGetWithMeta(url string, ignoreTTL bool) ([]byte, time.Time, bool) {
 	cfg := c.options()
 	if cfg.NoCache || c.cache == nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	ttl := cfg.CacheTTL
 	if ignoreTTL {
 		ttl = 0
 	}
-	return c.cache.get(url, ttl)
+	return c.cache.getWithMeta(url, ttl)
 }
 
 func (c *Client) cachePut(url string, body []byte) {

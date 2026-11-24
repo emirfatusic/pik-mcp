@@ -673,3 +673,206 @@ func TestLoginAndProfileDecodeNumericCreatedAt(t *testing.T) {
 		t.Fatalf("CreatedAt = %q, want 2023-11-14T22:13:20Z", me.CreatedAt)
 	}
 }
+
+func TestExchangeCredentialsDoesNotMutateGlobalAuth(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("OLX_TOKEN", "")
+	t.Setenv("OLX_USERNAME", "")
+	t.Setenv("OLX_PASSWORD", "")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/auth/login" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tok-friend",
+				"user": map[string]any{
+					"id":       42,
+					"username": "friend1",
+				},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+	tok, prof, err := c.ExchangeCredentials(context.Background(), "friend1", "secret", "olx-ba-mcp")
+	if err != nil {
+		t.Fatalf("ExchangeCredentials: %v", err)
+	}
+	if tok != "tok-friend" || prof.ID != 42 || prof.Username != "friend1" {
+		t.Fatalf("got tok=%q prof=%+v, want tok-friend / id=42 / friend1", tok, prof)
+	}
+
+	// Global auth state and disk auth.json must remain untouched.
+	st, err := c.AuthStatus(context.Background(), false)
+	if err != nil {
+		t.Fatalf("AuthStatus: %v", err)
+	}
+	if st.Authenticated || st.Source != domain.AuthSourceNone {
+		t.Fatalf("expected global auth to stay empty, got %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "olx-ba", "auth.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no global auth.json written, stat err=%v", err)
+	}
+}
+
+func TestStrictRequestAuthIsolation(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("OLX_AUTH_PUBLIC", "1")
+	t.Setenv("OLX_TOKEN", "host-secret-token")
+	t.Setenv("OLX_USERNAME", "host-user")
+	t.Setenv("OLX_PASSWORD", "host-pass")
+
+	var sawAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		sawAuth = append(sawAuth, r.URL.Path+":"+auth)
+		switch r.URL.Path {
+		case "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []any{},
+				"meta": map[string]any{"total": 0, "last_page": 1, "current_page": 1, "per_page": 40},
+			})
+		case "/me":
+			if auth != "Bearer friend-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"id": 99, "username": "alice"},
+			})
+		case "/listings/555":
+			if auth == "Bearer friend-token" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 555, "title": "Alice Draft"})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+
+	// 1. Strict request auth uses friend-token (never host-secret-token) for search, /me, and draft fallback.
+	aliceCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID:      "olx-99",
+		BearerToken: "friend-token",
+		Username:    "alice",
+		Strict:      true,
+	})
+	if _, err := c.SearchAds(aliceCtx, domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("alice SearchAds: %v", err)
+	}
+	me, err := c.Me(aliceCtx)
+	if err != nil {
+		t.Fatalf("alice Me: %v", err)
+	}
+	if me.Username != "alice" {
+		t.Fatalf("me.Username = %q, want alice", me.Username)
+	}
+	d, err := c.Listing(aliceCtx, 555)
+	if err != nil || d.Title != "Alice Draft" {
+		t.Fatalf("alice draft Listing: %+v, err=%v", d, err)
+	}
+
+	// 2. Empty strict request auth must NEVER fall back to host-secret-token or OLX_USERNAME/PASSWORD.
+	emptyStrictCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID: "olx-100",
+		Strict: true,
+	})
+	if _, err := c.Me(emptyStrictCtx); !errors.Is(err, port.ErrUnauthorized) {
+		t.Fatalf("empty strict Me: err=%v, want ErrUnauthorized", err)
+	}
+	if _, err := c.Listing(emptyStrictCtx, 555); !errors.Is(err, port.ErrNotFound) {
+		t.Fatalf("empty strict draft Listing: err=%v, want ErrNotFound", err)
+	}
+
+	// 3. Expired strict token gets 401 on /me and never renews using host env creds.
+	expiredStrictCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID:      "olx-101",
+		BearerToken: "expired-token",
+		Strict:      true,
+	})
+	if _, err := c.Me(expiredStrictCtx); !errors.Is(err, port.ErrUnauthorized) {
+		t.Fatalf("expired strict Me: err=%v, want ErrUnauthorized", err)
+	}
+
+	for _, entry := range sawAuth {
+		if strings.Contains(entry, "host-secret-token") || strings.HasPrefix(entry, "/auth/login") {
+			t.Fatalf("strict request leaked host credentials: %v", sawAuth)
+		}
+	}
+}
+
+func TestRequireAuthBlocksAnonymousSearchFallback(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("OLX_AUTH_PUBLIC", "0") // RequireAuth must ignore OLX_AUTH_PUBLIC=0
+	t.Setenv("OLX_TOKEN", "")
+	t.Setenv("OLX_USERNAME", "")
+	t.Setenv("OLX_PASSWORD", "")
+
+	var sawAuth []string
+	var rejectToken atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		sawAuth = append(sawAuth, auth)
+		if rejectToken.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []any{},
+			"meta": map[string]any{"total": 0, "last_page": 1, "current_page": 1, "per_page": 40},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		CacheDir:    t.TempDir(),
+		RPS:         100,
+		Concurrency: 2,
+		MaxRetries:  1,
+	})
+
+	// 1. Valid RequireAuth token succeeds and populates cache even with OLX_AUTH_PUBLIC=0.
+	validCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID:      "olx-1",
+		BearerToken: "valid-tok",
+		Strict:      true,
+		RequireAuth: true,
+	})
+	if _, err := c.SearchAds(validCtx, domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("valid RequireAuth SearchAds: %v", err)
+	}
+	if len(sawAuth) != 1 || sawAuth[0] != "Bearer valid-tok" {
+		t.Fatalf("expected Bearer valid-tok even with OLX_AUTH_PUBLIC=0, got %v", sawAuth)
+	}
+
+	// 2. Empty RequireAuth token cannot even read the cached search result.
+	emptyCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID:      "olx-2",
+		Strict:      true,
+		RequireAuth: true,
+	})
+	if _, err := c.SearchAds(emptyCtx, domain.SearchQuery{Keyword: "golf"}); !errors.Is(err, port.ErrUnauthorized) {
+		t.Fatalf("empty RequireAuth SearchAds: err=%v, want ErrUnauthorized", err)
+	}
+
+	// 3. Expired RequireAuth token returns ErrUnauthorized and NEVER falls back to anonymous.
+	rejectToken.Store(true)
+	if _, err := c.SearchAds(validCtx, domain.SearchQuery{Keyword: "audi"}); !errors.Is(err, port.ErrUnauthorized) {
+		t.Fatalf("expired RequireAuth SearchAds: err=%v, want ErrUnauthorized", err)
+	}
+	for _, a := range sawAuth {
+		if a == "" {
+			t.Fatalf("RequireAuth must never send anonymous requests, got %v", sawAuth)
+		}
+	}
+}

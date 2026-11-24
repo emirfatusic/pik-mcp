@@ -1,15 +1,26 @@
 package mcp
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-oauth2/oauth2/v4"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 // okHandler is the stand-in for the streamable MCP handler behind OAuth.
@@ -25,7 +36,23 @@ func pkcePair() (verifier, challenge string) {
 
 func newOAuthTestServer(t *testing.T) (*httptest.Server, *oauthServer) {
 	t.Helper()
-	oa, err := newOAuthServer("", "gate-token", t.TempDir())
+	exchanger := &fakeCredentialExchanger{
+		accounts: map[string]struct {
+			password string
+			token    string
+			profile  domain.UserProfile
+		}{
+			"testuser": {
+				password: "test-password",
+				token:    "olx-tok-test",
+				profile:  domain.UserProfile{ID: 7, Username: "testuser"},
+			},
+		},
+	}
+	oa, err := newOAuthServerWithConfig("", "gate-token", t.TempDir(), oauthOptions{
+		EnableWrites: true,
+		Exchanger:    exchanger,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +131,12 @@ func TestOAuthFullFlow(t *testing.T) {
 		t.Fatalf("wrong gate token: status %d, want 200 consent page", resp.StatusCode)
 	}
 
-	// 3. Authorize with the correct gate token: redirect with code + state.
-	form = url.Values{"gate_token": {"gate-token"}}
+	// 3. Authorize with the correct gate token + OLX credentials: redirect with code + state.
+	form = url.Values{
+		"gate_token":   {"gate-token"},
+		"olx_username": {"testuser"},
+		"olx_password": {"test-password"},
+	}
 	resp, err = noRedirectClient().PostForm(authURL, form)
 	if err != nil {
 		t.Fatal(err)
@@ -371,5 +402,340 @@ func TestOAuthStaticBearerTokenFallback(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("gate token on /: status %d, want 401", resp.StatusCode)
+	}
+}
+
+type fakeCredentialExchanger struct {
+	accounts map[string]struct {
+		password string
+		token    string
+		profile  domain.UserProfile
+	}
+}
+
+func (f *fakeCredentialExchanger) ExchangeCredentials(_ context.Context, username, password, _ string) (string, domain.UserProfile, error) {
+	acc, ok := f.accounts[username]
+	if !ok || acc.password != password {
+		return "", domain.UserProfile{}, errors.New("invalid credentials")
+	}
+	return acc.token, acc.profile, nil
+}
+
+func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", dataDir)
+
+	exchanger := &fakeCredentialExchanger{
+		accounts: map[string]struct {
+			password string
+			token    string
+			profile  domain.UserProfile
+		}{
+			"alice": {
+				password: "alice-secret-password",
+				token:    "olx-tok-alice",
+				profile:  domain.UserProfile{ID: 101, Username: "alice"},
+			},
+			"bob": {
+				password: "bob-secret-password",
+				token:    "olx-tok-bob",
+				profile:  domain.UserProfile{ID: 202, Username: "bob"},
+			},
+		},
+	}
+
+	oa, err := newOAuthServerWithConfig("", "invite-code", dataDir, oauthOptions{
+		EnableWrites: false,
+		Exchanger:    exchanger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oa.bearerToken = "owner-static-token"
+
+	var lastReqAuth port.RequestAuth
+	var lastHasReqAuth bool
+	inspectHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastReqAuth, lastHasReqAuth = port.RequestAuthFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	ts := httptest.NewServer(oa.Handler(inspectHandler))
+	t.Cleanup(ts.Close)
+	oa.issuer = ts.URL
+
+	clientID := registerClient(t, ts)
+	redirectURI := "http://127.0.0.1:9/cb"
+
+	// 1. GET consent page renders OLX username/password fields and privacy note.
+	verifier, challenge := pkcePair()
+	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=s1&code_challenge=%s&code_challenge_method=S256",
+		ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), challenge)
+	getResp, err := http.Get(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBytes, _ := io.ReadAll(getResp.Body)
+	getResp.Body.Close()
+	page := string(pageBytes)
+	if !strings.Contains(page, `name="olx_username"`) || !strings.Contains(page, `name="olx_password"`) || !strings.Contains(page, "never stored") {
+		t.Fatalf("multi-user consent page missing expected OLX login fields")
+	}
+
+	// 2. Wrong OLX password re-renders consent page (200) and issues no code.
+	badResp, err := noRedirectClient().PostForm(authURL, url.Values{
+		"gate_token":   {"invite-code"},
+		"olx_username": {"alice"},
+		"olx_password": {"wrong-pass"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badBody, _ := io.ReadAll(badResp.Body)
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusOK || !strings.Contains(string(badBody), "OLX.ba sign-in failed") {
+		t.Fatalf("wrong OLX password: status=%d, body=%s", badResp.StatusCode, string(badBody))
+	}
+
+	// Helper to complete PKCE authorization_code flow for a user.
+	authorizeUser := func(username, password string) string {
+		t.Helper()
+		v, ch := pkcePair()
+		u := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=st&code_challenge=%s&code_challenge_method=S256",
+			ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), ch)
+		resp, err := noRedirectClient().PostForm(u, url.Values{
+			"gate_token":    {"invite-code"},
+			"olx_username":  {username},
+			"olx_password":  {password},
+			"granted_scope": {"read"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			t.Fatalf("authorize %s: status %d, want 302", username, resp.StatusCode)
+		}
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := loc.Query().Get("code")
+		if code == "" {
+			t.Fatalf("authorize %s: missing code", username)
+		}
+		tokResp, err := http.PostForm(ts.URL+"/oauth/token", url.Values{
+			"grant_type":    {"authorization_code"},
+			"code":          {code},
+			"redirect_uri":  {redirectURI},
+			"client_id":     {clientID},
+			"code_verifier": {v},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tokResp.Body.Close()
+		if tokResp.StatusCode != http.StatusOK {
+			t.Fatalf("token %s: status %d", username, tokResp.StatusCode)
+		}
+		var tok struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := json.NewDecoder(tokResp.Body).Decode(&tok); err != nil {
+			t.Fatal(err)
+		}
+		return tok.AccessToken
+	}
+
+	aliceMCPToken := authorizeUser("alice", "alice-secret-password")
+	bobMCPToken := authorizeUser("bob", "bob-secret-password")
+
+	// 3. Alice's request gets Alice's strict RequireAuth OLX RequestAuth.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+aliceMCPToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !lastHasReqAuth || !lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != "olx-101" || lastReqAuth.BearerToken != "olx-tok-alice" || lastReqAuth.Username != "alice" {
+		t.Fatalf("alice RequestAuth = %+v (has=%v), want strict+requireAuth olx-101/olx-tok-alice", lastReqAuth, lastHasReqAuth)
+	}
+
+	// 4. Bob's request gets Bob's strict RequireAuth OLX RequestAuth.
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+bobMCPToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !lastHasReqAuth || !lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != "olx-202" || lastReqAuth.BearerToken != "olx-tok-bob" || lastReqAuth.Username != "bob" {
+		t.Fatalf("bob RequestAuth = %+v (has=%v), want strict+requireAuth olx-202/olx-tok-bob", lastReqAuth, lastHasReqAuth)
+	}
+
+	// 5. Owner static bearer token stays on owner mode but still requires OLX auth.
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer owner-static-token")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !lastHasReqAuth || lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != ownerUserID {
+		t.Fatalf("owner static token RequestAuth = %+v (has=%v), want non-strict RequireAuth owner", lastReqAuth, lastHasReqAuth)
+	}
+
+	// 6. Verify passwords are never persisted on disk.
+	aliceAuthPath := filepath.Join(dataDir, "users", "olx-101", "auth.json")
+	aliceAuthRaw, err := os.ReadFile(aliceAuthPath)
+	if err != nil {
+		t.Fatalf("read alice auth.json: %v", err)
+	}
+	if strings.Contains(string(aliceAuthRaw), "alice-secret-password") {
+		t.Fatalf("alice password must never be stored on disk")
+	}
+
+	// 7. Deleting Alice's stored OLX token immediately rejects her MCP requests with 401.
+	if err := os.Remove(aliceAuthPath); err != nil {
+		t.Fatalf("remove alice auth.json: %v", err)
+	}
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+aliceMCPToken)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("alice with missing OLX token: status %d, want 401", resp.StatusCode)
+	}
+	if wa := resp.Header.Get("WWW-Authenticate"); !strings.Contains(wa, "resource_metadata=") {
+		t.Fatalf("missing OLX token WWW-Authenticate %q lacks resource_metadata", wa)
+	}
+
+	// 8. Verify per-user watch store isolation.
+	aliceCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{UserID: "olx-101", Strict: true})
+	bobCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{UserID: "olx-202", Strict: true})
+
+	aliceStore, err := watchStoreForRequest(aliceCtx, nil)
+	if err != nil {
+		t.Fatalf("alice watch store: %v", err)
+	}
+	bobStore, err := watchStoreForRequest(bobCtx, nil)
+	if err != nil {
+		t.Fatalf("bob watch store: %v", err)
+	}
+	if aliceStore.Path() == bobStore.Path() {
+		t.Fatalf("expected distinct watch paths, both got %s", aliceStore.Path())
+	}
+	if _, err := aliceStore.Add(service.WatchAddOptions{Name: "golf", Query: &domain.WatchQuery{Keyword: "golf"}}); err != nil {
+		t.Fatalf("alice add watch: %v", err)
+	}
+	bobList, err := bobStore.List()
+	if err != nil {
+		t.Fatalf("bob list watches: %v", err)
+	}
+	if len(bobList) != 0 {
+		t.Fatalf("bob should not see alice's watches, got %+v", bobList)
+	}
+
+	_ = verifier // silence unused in initial GET check
+}
+
+func TestMultiUserRejectsStaleOwnerOAuthGrant(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", dataDir)
+
+	oa, err := newOAuthServerWithConfig("", "invite-code", dataDir, oauthOptions{
+		Exchanger: &fakeCredentialExchanger{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(oa.Handler(http.HandlerFunc(okHandler)))
+	t.Cleanup(ts.Close)
+	oa.issuer = ts.URL
+
+	clientID := registerClient(t, ts)
+
+	// Simulate a pre-upgrade single-user "owner" access token persisted in tokens.json.
+	ti, err := oa.srv.Manager.GenerateAuthToken(context.Background(), oauth2.Token, &oauth2.TokenGenerateRequest{
+		ClientID: clientID,
+		UserID:   ownerUserID,
+		Scope:    scopeRead,
+	})
+	if err != nil {
+		t.Fatalf("GenerateAuthToken: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+ti.GetAccess())
+	checkResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResp.Body.Close()
+	if checkResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("stale owner OAuth token: status %d, want 401", checkResp.StatusCode)
+	}
+}
+
+func TestOAuthOpenLoginWithoutGateToken(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", dataDir)
+
+	exchanger := &fakeCredentialExchanger{
+		accounts: map[string]struct {
+			password string
+			token    string
+			profile  domain.UserProfile
+		}{
+			"alice": {
+				password: "alice-password",
+				token:    "olx-tok-alice",
+				profile:  domain.UserProfile{ID: 101, Username: "alice"},
+			},
+		},
+	}
+
+	// Empty gateToken = open OLX.ba login without an invite token.
+	oa, err := newOAuthServerWithConfig("", "", dataDir, oauthOptions{
+		Exchanger: exchanger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(oa.Handler(http.HandlerFunc(okHandler)))
+	t.Cleanup(ts.Close)
+	oa.issuer = ts.URL
+
+	clientID := registerClient(t, ts)
+	redirectURI := "http://127.0.0.1:9/cb"
+	_, challenge := pkcePair()
+	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=s1&code_challenge=%s&code_challenge_method=S256",
+		ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), challenge)
+
+	// GET must NOT show the gate_token input when gateToken is empty.
+	getResp, err := http.Get(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBytes, _ := io.ReadAll(getResp.Body)
+	getResp.Body.Close()
+	if strings.Contains(string(pageBytes), `name="gate_token"`) {
+		t.Fatalf("open OAuth consent page should not render gate_token input")
+	}
+
+	// POST with only OLX credentials succeeds without any gate_token.
+	postResp, err := noRedirectClient().PostForm(authURL, url.Values{
+		"olx_username": {"alice"},
+		"olx_password": {"alice-password"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	postResp.Body.Close()
+	if postResp.StatusCode != http.StatusFound {
+		t.Fatalf("open OAuth POST: status %d, want 302", postResp.StatusCode)
 	}
 }

@@ -25,6 +25,7 @@ type AuditEntry struct {
 	Timestamp   string   `json:"timestamp"`
 	Tool        string   `json:"tool"`
 	ListingID   int      `json:"listing_id,omitempty"`
+	UserID      string   `json:"user_id,omitempty"`
 	ClientID    string   `json:"client_id,omitempty"`
 	Outcome     string   `json:"outcome"`
 	DryRunTotal *float64 `json:"dry_run_total,omitempty"`
@@ -130,6 +131,13 @@ func checkWriteScope(ctx context.Context, req *mcpsdk.CallToolRequest, toolName 
 		granted = "none"
 	}
 	return fmt.Errorf("insufficient OAuth scope: tool %q requires %q scope (token granted: %s)", toolName, scopeWrite, granted)
+}
+
+func userIDFromRequest(ctx context.Context, req *mcpsdk.CallToolRequest) string {
+	if ti := tokenInfoFromRequest(ctx, req); ti != nil && strings.TrimSpace(ti.UserID) != "" {
+		return strings.TrimSpace(ti.UserID)
+	}
+	return ""
 }
 
 func clientIDFromRequest(ctx context.Context, req *mcpsdk.CallToolRequest) string {

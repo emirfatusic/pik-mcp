@@ -194,6 +194,31 @@ func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
 	return &q
 }
 
+func watchStoreForRequest(ctx context.Context, req *mcpsdk.CallToolRequest) (*service.WatchStore, error) {
+	uid := userIDFromRequest(ctx, req)
+	if uid == "" {
+		if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
+			uid = strings.TrimSpace(reqAuth.UserID)
+		}
+	}
+	if uid != "" && uid != ownerUserID {
+		path, err := userWatchPath(uid)
+		if err != nil {
+			return nil, err
+		}
+		return service.NewWatchStore(path), nil
+	}
+	return service.DefaultWatchStore()
+}
+
+func watchHistoryStoreForRequest(ctx context.Context, req *mcpsdk.CallToolRequest) (*service.WatchHistoryStore, error) {
+	store, err := watchStoreForRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return store.HistoryStore(), nil
+}
+
 func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "watch_list",
@@ -206,8 +231,8 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			IdempotentHint:  true,
 			OpenWorldHint:   boolPtr(false),
 		},
-	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in watchListArgs) (*mcpsdk.CallToolResult, watchListOutput, error) {
-		store, err := service.DefaultWatchStore()
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in watchListArgs) (*mcpsdk.CallToolResult, watchListOutput, error) {
+		store, err := watchStoreForRequest(ctx, req)
 		if err != nil {
 			return nil, watchListOutput{}, formatToolError(err)
 		}
@@ -243,8 +268,8 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			IdempotentHint:  false,
 			OpenWorldHint:   boolPtr(false),
 		},
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in watchAddArgs) (*mcpsdk.CallToolResult, domain.WatchInfo, error) {
-		store, err := service.DefaultWatchStore()
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in watchAddArgs) (*mcpsdk.CallToolResult, domain.WatchInfo, error) {
+		store, err := watchStoreForRequest(ctx, req)
 		if err != nil {
 			return nil, domain.WatchInfo{}, formatToolError(err)
 		}
@@ -281,7 +306,7 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			IdempotentHint:  false,
 			OpenWorldHint:   boolPtr(true),
 		},
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in watchRunArgs) (*mcpsdk.CallToolResult, any, error) {
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in watchRunArgs) (*mcpsdk.CallToolResult, any, error) {
 		name := strings.TrimSpace(in.Name)
 		if !in.All && name == "" {
 			return nil, nil, fmt.Errorf("name is required (or pass all=true to run all saved watches)")
@@ -289,7 +314,7 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 		if in.All && name != "" {
 			return nil, nil, fmt.Errorf("cannot specify both name and all=true")
 		}
-		store, err := service.DefaultWatchStore()
+		store, err := watchStoreForRequest(ctx, req)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
@@ -321,12 +346,12 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			IdempotentHint:  true,
 			OpenWorldHint:   boolPtr(false),
 		},
-	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in watchRemoveArgs) (*mcpsdk.CallToolResult, watchRemoveOutput, error) {
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in watchRemoveArgs) (*mcpsdk.CallToolResult, watchRemoveOutput, error) {
 		name := strings.TrimSpace(in.Name)
 		if name == "" {
 			return nil, watchRemoveOutput{}, fmt.Errorf("name is required")
 		}
-		store, err := service.DefaultWatchStore()
+		store, err := watchStoreForRequest(ctx, req)
 		if err != nil {
 			return nil, watchRemoveOutput{}, formatToolError(err)
 		}
@@ -350,7 +375,7 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			IdempotentHint:  true,
 			OpenWorldHint:   boolPtr(false),
 		},
-	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in watchHistoryArgs) (*mcpsdk.CallToolResult, any, error) {
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in watchHistoryArgs) (*mcpsdk.CallToolResult, any, error) {
 		watchName := strings.TrimSpace(in.Watch)
 		if watchName == "" && in.ListingID <= 0 {
 			return nil, nil, fmt.Errorf("either watch or listing_id is required")
@@ -369,7 +394,7 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			since = &t
 		}
 
-		histStore, err := service.DefaultWatchHistoryStore()
+		histStore, err := watchHistoryStoreForRequest(ctx, req)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}

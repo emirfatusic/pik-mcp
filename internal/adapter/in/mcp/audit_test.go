@@ -42,6 +42,8 @@ func authorizeAndExchangeToken(t *testing.T, ts *httptest.Server, clientID, requ
 	form := url.Values{
 		"gate_token":    {"gate-token"},
 		"granted_scope": {grantedScope},
+		"olx_username":  {"mustafa"},
+		"olx_password":  {"secret-pw"},
 	}
 	resp, err := noRedirectClient().PostForm(authURL, form)
 	if err != nil {
@@ -157,6 +159,11 @@ func TestOAuthScopesEnforcementAndAuditLog(t *testing.T) {
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tok-olx-api",
+				"user":  map[string]any{"id": 42, "username": "mustafa"},
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/me":
 			_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]any{"id": 42, "username": "mustafa", "credit": 100.0}})
 		case r.Method == http.MethodPost && r.URL.Path == "/listings":
@@ -186,9 +193,12 @@ func TestOAuthScopesEnforcementAndAuditLog(t *testing.T) {
 		&mcpsdk.StreamableHTTPOptions{Stateless: true},
 	)
 
-	oa, err := newOAuthServerWithOptions("", "gate-token", cfgDir, true)
+	oa, err := newOAuthServerWithConfig("", "gate-token", cfgDir, oauthOptions{
+		EnableWrites: true,
+		Exchanger:    gw,
+	})
 	if err != nil {
-		t.Fatalf("newOAuthServer: %v", err)
+		t.Fatalf("newOAuthServerWithConfig: %v", err)
 	}
 	ts := httptest.NewServer(oa.Handler(streamHandler))
 	defer ts.Close()

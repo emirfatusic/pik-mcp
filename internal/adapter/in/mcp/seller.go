@@ -331,6 +331,7 @@ func runWriteTool[T any](
 	fn func(context.Context, *writeAuditMeta) (T, error),
 ) (*mcpsdk.CallToolResult, T, error) {
 	var zero T
+	userID := userIDFromRequest(ctx, req)
 	clientID := clientIDFromRequest(ctx, req)
 	meta := &writeAuditMeta{listingID: initialListingID}
 
@@ -338,6 +339,7 @@ func runWriteTool[T any](
 		recordAudit(AuditEntry{
 			Tool:      toolName,
 			ListingID: meta.listingID,
+			UserID:    userID,
 			ClientID:  clientID,
 			Outcome:   "denied_scope",
 			Error:     err.Error(),
@@ -354,6 +356,7 @@ func runWriteTool[T any](
 			recordAudit(AuditEntry{
 				Tool:        toolName,
 				ListingID:   meta.listingID,
+				UserID:      userID,
 				ClientID:    clientID,
 				Outcome:     outcome,
 				DryRunTotal: meta.dryRunTotal,
@@ -370,6 +373,7 @@ func runWriteTool[T any](
 		recordAudit(AuditEntry{
 			Tool:        toolName,
 			ListingID:   meta.listingID,
+			UserID:      userID,
 			ClientID:    clientID,
 			Outcome:     "elicitation_required",
 			DryRunTotal: meta.dryRunTotal,
@@ -384,6 +388,7 @@ func runWriteTool[T any](
 		recordAudit(AuditEntry{
 			Tool:        toolName,
 			ListingID:   meta.listingID,
+			UserID:      userID,
 			ClientID:    clientID,
 			Outcome:     outcome,
 			DryRunTotal: meta.dryRunTotal,
@@ -395,6 +400,7 @@ func runWriteTool[T any](
 	recordAudit(AuditEntry{
 		Tool:        toolName,
 		ListingID:   meta.listingID,
+		UserID:      userID,
 		ClientID:    clientID,
 		Outcome:     "success",
 		DryRunTotal: meta.dryRunTotal,

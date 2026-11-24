@@ -25,6 +25,8 @@ import (
 	"github.com/go-oauth2/oauth2/v4/store"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 const (
@@ -40,8 +42,9 @@ const (
 
 // oauthServer is an embedded OAuth 2.0 authorization server (authorization
 // code + PKCE, public clients via dynamic registration) fronting the MCP
-// endpoint. There is a single owner: the consent page is gated by the CLI
-// --token, and every grant gets the fixed user "owner".
+// endpoint. Every user signs in with their own OLX.ba account on the consent
+// page, their OAuth grant is bound to their OLX.ba user ID, and all MCP
+// requests strictly require that user's OLX.ba session (no anonymous fallback).
 type oauthServer struct {
 	srv          *oauthserver.Server
 	issuer       string
@@ -49,17 +52,19 @@ type oauthServer struct {
 	bearerToken  string
 	clients      *fileClientStore
 	enableWrites bool
+	exchanger    port.OlxCredentialExchanger
+	users        *userAuthStore
 }
 
-// newOAuthServer wires the authorization server. issuer is the public base
-// URL clients see (the tunnel URL, or the loopback address when serving
-// locally); gateToken is the token required on the consent page; dataDir
-// persists clients and tokens across restarts.
-func newOAuthServer(issuer, gateToken, dataDir string) (*oauthServer, error) {
-	return newOAuthServerWithOptions(issuer, gateToken, dataDir, true)
+type oauthOptions struct {
+	EnableWrites bool
+	Exchanger    port.OlxCredentialExchanger
 }
 
-func newOAuthServerWithOptions(issuer, gateToken, dataDir string, enableWrites bool) (*oauthServer, error) {
+func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptions) (*oauthServer, error) {
+	if opts.Exchanger == nil {
+		return nil, errors.New("OAuth requires an OLX credential exchanger")
+	}
 	mgr := manage.NewDefaultManager()
 	mgr.SetAuthorizeCodeExp(oauthCodeExp)
 	mgr.SetAuthorizeCodeTokenCfg(&manage.Config{
@@ -115,7 +120,9 @@ func newOAuthServerWithOptions(issuer, gateToken, dataDir string, enableWrites b
 		issuer:       strings.TrimSuffix(issuer, "/"),
 		gateToken:    gateToken,
 		clients:      clients,
-		enableWrites: enableWrites,
+		enableWrites: opts.EnableWrites,
+		exchanger:    opts.Exchanger,
+		users:        newUserAuthStore(dataDir),
 	}
 	srv.SetUserAuthorizationHandler(func(w http.ResponseWriter, r *http.Request) (string, error) {
 		return o.consent(w, r)
@@ -148,7 +155,7 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 		}
 		auth.RequireBearerToken(o.verifier, &auth.RequireBearerTokenOptions{
 			ResourceMetadataURL: o.issuer + "/oauth/resource_metadata",
-		})(mcpHandler).ServeHTTP(w, r)
+		})(o.attachUserAuth(mcpHandler)).ServeHTTP(w, r)
 	}))
 
 	prmHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -241,24 +248,97 @@ func (o *oauthServer) verifier(ctx context.Context, token string, req *http.Requ
 	}, nil
 }
 
-// consent is the UserAuthorizationHandler: the single-owner approval page.
-// GET renders the form; POST approves when the gate token matches.
+func (o *oauthServer) writeUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/oauth/resource_metadata"`, o.issuer))
+	http.Error(w, "OLX.ba authentication required", http.StatusUnauthorized)
+}
+
+// attachUserAuth enforces strict per-user OLX.ba authentication: every request
+// must have a valid stored OLX.ba session, stale single-user "owner" OAuth
+// grants are rejected, and anonymous fallback is disabled on all OLX requests.
+func (o *oauthServer) attachUserAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ti := auth.TokenInfoFromContext(r.Context())
+		if ti == nil {
+			o.writeUnauthorized(w)
+			return
+		}
+		uid := strings.TrimSpace(ti.UserID)
+		isStaticBearer := ti.Extra != nil && ti.Extra["client_id"] == "bearer-token"
+		if isStaticBearer && uid == ownerUserID {
+			r = r.WithContext(port.WithRequestAuth(r.Context(), port.RequestAuth{
+				UserID:      ownerUserID,
+				RequireAuth: true,
+			}))
+		} else {
+			if uid == "" || uid == ownerUserID || o.users == nil {
+				o.writeUnauthorized(w)
+				return
+			}
+			stored, ok, err := o.users.Load(uid)
+			if err != nil || !ok || strings.TrimSpace(stored.Token) == "" {
+				o.writeUnauthorized(w)
+				return
+			}
+			r = r.WithContext(port.WithRequestAuth(r.Context(), port.RequestAuth{
+				UserID:      uid,
+				BearerToken: stored.Token,
+				Username:    stored.Username,
+				Strict:      true,
+				RequireAuth: true,
+			}))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// consent is the UserAuthorizationHandler: the approval page.
+// GET renders the form; POST approves when the gate token and the caller's
+// OLX.ba credentials are valid.
 func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, error) {
 	switch r.Method {
 	case http.MethodGet:
 		o.consentPage(w, r, "")
 		return "", nil
 	case http.MethodPost:
-		got := r.FormValue("gate_token")
-		if !constEqual(got, o.gateToken) {
-			o.consentPage(w, r, "invalid access token")
-			return "", nil
+		if o.gateToken != "" {
+			got := r.FormValue("gate_token")
+			if !constEqual(got, o.gateToken) {
+				o.consentPage(w, r, "invalid access token")
+				return "", nil
+			}
 		}
 		if _, err := normalizeGrantedScope(r.FormValue("granted_scope"), r.FormValue("scope")); err != nil {
 			o.consentPage(w, r, err.Error())
 			return "", nil
 		}
-		return "owner", nil
+
+		username := strings.TrimSpace(r.FormValue("olx_username"))
+		password := r.FormValue("olx_password")
+		if username == "" || password == "" {
+			o.consentPage(w, r, "OLX.ba username/email and password are required")
+			return "", nil
+		}
+		if o.exchanger == nil || o.users == nil {
+			o.consentPage(w, r, "OLX.ba login is not configured on this server")
+			return "", nil
+		}
+
+		tok, profile, err := o.exchanger.ExchangeCredentials(r.Context(), username, password, "olx-ba-mcp")
+		if err != nil {
+			o.consentPage(w, r, "OLX.ba sign-in failed: "+err.Error())
+			return "", nil
+		}
+		resolvedUser := strings.TrimSpace(profile.Username)
+		if resolvedUser == "" {
+			resolvedUser = username
+		}
+		userID := deriveMultiUserID(profile, resolvedUser)
+		if err := o.users.Save(userID, tok, resolvedUser); err != nil {
+			o.consentPage(w, r, "failed to save OLX.ba session: "+err.Error())
+			return "", nil
+		}
+		return userID, nil
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return "", nil
@@ -317,13 +397,15 @@ func isScopeSubset(requested, granted string) bool {
 }
 
 type consentData struct {
-	ClientName     string
-	RedirectURI    string
-	RequestedScope string
-	DefaultGrant   string
-	EnableWrites   bool
-	Error          string
-	Fields         map[string]string // hidden echo of the authorize params
+	ClientName       string
+	RedirectURI      string
+	RequestedScope   string
+	DefaultGrant     string
+	EnableWrites     bool
+	RequireGateToken bool
+	OLXUsername      string
+	Error            string
+	Fields           map[string]string // hidden echo of the authorize params
 }
 
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
@@ -341,10 +423,20 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <fieldset style="margin: 1rem 0; padding: .75rem 1rem; border: 1px solid #ccc">
 <legend>Access scope</legend>
 <p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read"{{if eq .DefaultGrant "read"}} checked{{end}}> <strong><code>read</code></strong> — Search, analytics, watches, and read-only account inspection</label></p>
-<p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read write"{{if eq .DefaultGrant "read write"}} checked{{end}}> <strong><code>read write</code></strong> — Includes seller write mutations (create, edit, publish, delete, sponsor){{if not .EnableWrites}} <em>(server started without --enable-writes)</em>{{end}}</label></p>
+<p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read write"{{if eq .DefaultGrant "read write"}} checked{{end}}> <strong><code>read write</code></strong> — Includes seller write mutations on your own account (create, edit, publish, delete, sponsor)</label></p>
 </fieldset>
-<p><label for="gate_token">Access token (printed by the server at startup):<br>
+{{if .RequireGateToken}}
+<p><label for="gate_token">Server invite token:<br>
 <input type="password" id="gate_token" name="gate_token" autocomplete="off" required style="width: 100%; padding: .5rem"></label></p>
+{{end}}
+<fieldset style="margin: 1rem 0; padding: .75rem 1rem; border: 1px solid #ccc">
+<legend>Your OLX.ba account</legend>
+<p style="margin: .4rem 0"><label for="olx_username">OLX.ba username or email:<br>
+<input type="text" id="olx_username" name="olx_username" value="{{.OLXUsername}}" autocomplete="username" required style="width: 100%; padding: .5rem"></label></p>
+<p style="margin: .4rem 0"><label for="olx_password">OLX.ba password:<br>
+<input type="password" id="olx_password" name="olx_password" autocomplete="current-password" required style="width: 100%; padding: .5rem"></label></p>
+<p style="margin: .4rem 0; font-size: .85rem; color: #555">Your password is sent directly to OLX.ba to obtain a session token and is never stored on this server.</p>
+</fieldset>
 <p><button type="submit" style="padding: .5rem 1.5rem">Allow access</button></p>
 </form>
 </body></html>`))
@@ -358,8 +450,8 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 	}
 	reqScope := strings.TrimSpace(r.FormValue("scope"))
 	defaultGrant := scopeRead
-	if granted, err := normalizeGrantedScope(r.FormValue("granted_scope"), reqScope); err == nil {
-		if granted == scopeRead+" "+scopeWrite && (r.FormValue("granted_scope") != "" || o.enableWrites) {
+	if r.FormValue("granted_scope") != "" {
+		if granted, err := normalizeGrantedScope(r.FormValue("granted_scope"), reqScope); err == nil && granted == scopeRead+" "+scopeWrite {
 			defaultGrant = granted
 		}
 	}
@@ -375,13 +467,15 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if err := consentTmpl.Execute(w, consentData{
-		ClientName:     name,
-		RedirectURI:    r.FormValue("redirect_uri"),
-		RequestedScope: reqScope,
-		DefaultGrant:   defaultGrant,
-		EnableWrites:   o.enableWrites,
-		Error:          errMsg,
-		Fields:         fields,
+		ClientName:       name,
+		RedirectURI:      r.FormValue("redirect_uri"),
+		RequestedScope:   reqScope,
+		DefaultGrant:     defaultGrant,
+		EnableWrites:     o.enableWrites,
+		RequireGateToken: o.gateToken != "",
+		OLXUsername:      strings.TrimSpace(r.FormValue("olx_username")),
+		Error:            errMsg,
+		Fields:           fields,
 	}); err != nil {
 		// Body already started; nothing useful to do.
 		return

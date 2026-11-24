@@ -50,7 +50,7 @@ pik mcp --http :8080 --tunnel --oauth
 
 - `--tunnel` starts an ephemeral `*.trycloudflare.com` tunnel (for a stable URL, use a named Cloudflare tunnel on your own domain).
 - `--oauth` enables OAuth 2.0 Authorization Code + PKCE with Dynamic Client Registration (discovery at `<server-url>/.well-known/oauth-authorization-server`).
-- A one-time consent token is printed on startup (unless `--token` is passed). When authorizing in the browser, choose either `read` (read-only) or `read write` (permits write tools when `--enable-writes` is active).
+- **Open multi-user & strict OLX.ba login-only:** Every user signs in directly with their own OLX.ba username/email and password on the OAuth consent page and individually chooses `read` (default, read-only) or `read write` (enables seller write tools on their own account). Pass `--token <invite>` only if you also want an invite code on the consent page. The OLX.ba password is exchanged directly with OLX.ba for a session token and is never stored. Requests without a valid OLX.ba session (including stale single-user grants or expired OLX tokens) are rejected with `401` with no anonymous search fallback. Each user's OLX.ba token and saved watches/history are isolated under `~/.config/olx-ba/users/<user-id>/` while the public search cache remains shared.
 - Registered clients and OAuth tokens persist under `~/.config/olx-ba/`.
 
 ### 3. Streamable HTTP + Static Token
@@ -76,7 +76,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 | **Saved Watches & History (5)** | `watch_list`, `watch_add`, `watch_run`, `watch_remove`, `watch_history` |
 | **Account Reads (5, authenticated)** | `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
 
-`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `strict_city`, `exclude_noise`, `exclude_brand`, `exclude_model`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, bounded `all_pages`, `dedupe`, `fields` projection, compact/full shaping, and year/km/`price_per_m2` sorting. `find_deals` also accepts `exclude_brand` and `exclude_model` alongside its benchmark and unit-pricing filters.
+`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `strict_city`, `exclude_noise`, `exclude_brand`, `exclude_model`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, freshness filters (`created_since`, `refreshed_since`, `updated_since`, `max_age_days`, `max_refresh_age_days`), `verify_details` (hydrate live details before ranking), `fresh` (bypass stale HTTP cache, default `true`), bounded `all_pages`, `dedupe`, `fields` projection, compact/full shaping, and year/km/`price_per_m2` sorting. `get_listing` is the authoritative source of truth for price, active status, `created_at`, `price_changes`, and provenance-tagged `field_facts` (`structured_attribute` vs `title`/`description` vs `missing`: `"nije navedeno"`). `find_deals` also accepts `exclude_brand`, `exclude_model`, and freshness filters alongside its benchmark and unit-pricing filters.
 
 ### Seller Write Tools (14 Tools — Opt-In Only)
 
