@@ -20,6 +20,7 @@ const ownerUserID = "owner"
 type storedUserAuth struct {
 	Token    string    `json:"token"`
 	Username string    `json:"username,omitempty"`
+	Email    string    `json:"email,omitempty"`
 	SavedAt  time.Time `json:"saved_at"`
 }
 
@@ -77,7 +78,7 @@ func (s *userAuthStore) authPath(userID string) (string, error) {
 }
 
 // Save atomically persists a user's OLX.ba bearer token (0600).
-func (s *userAuthStore) Save(userID, token, username string) error {
+func (s *userAuthStore) Save(userID, token, username, email string) error {
 	path, err := s.authPath(userID)
 	if err != nil {
 		return err
@@ -98,6 +99,7 @@ func (s *userAuthStore) Save(userID, token, username string) error {
 	raw, err := json.MarshalIndent(storedUserAuth{
 		Token:    token,
 		Username: strings.TrimSpace(username),
+		Email:    strings.ToLower(strings.TrimSpace(email)),
 		SavedAt:  time.Now().UTC(),
 	}, "", "  ")
 	if err != nil {

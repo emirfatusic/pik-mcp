@@ -285,6 +285,7 @@ type RequestAuth struct {
 	UserID      string
 	BearerToken string
 	Username    string
+	Email       string
 	Strict      bool
 	RequireAuth bool
 }

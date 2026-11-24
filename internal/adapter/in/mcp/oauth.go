@@ -284,6 +284,7 @@ func (o *oauthServer) attachUserAuth(next http.Handler) http.Handler {
 				UserID:      uid,
 				BearerToken: stored.Token,
 				Username:    stored.Username,
+				Email:       stored.Email,
 				Strict:      true,
 				RequireAuth: true,
 			}))
@@ -333,8 +334,12 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 		if resolvedUser == "" {
 			resolvedUser = username
 		}
+		resolvedEmail := strings.ToLower(strings.TrimSpace(profile.Email))
+		if resolvedEmail == "" && strings.Contains(username, "@") {
+			resolvedEmail = strings.ToLower(strings.TrimSpace(username))
+		}
 		userID := deriveMultiUserID(profile, resolvedUser)
-		if err := o.users.Save(userID, tok, resolvedUser); err != nil {
+		if err := o.users.Save(userID, tok, resolvedUser, resolvedEmail); err != nil {
 			o.consentPage(w, r, "failed to save OLX.ba session: "+err.Error())
 			return "", nil
 		}
@@ -410,36 +415,359 @@ type consentData struct {
 
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Authorize OLX MCP</title>
-<meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem">
-<h1>Authorize OLX MCP</h1>
-{{if .Error}}<p style="color: #b00"><strong>{{.Error}}</strong></p>{{end}}
-<p><strong>{{.ClientName}}</strong> is requesting access to your OLX.ba MCP server.</p>
-<p>Redirect URI: <code>{{.RedirectURI}}</code></p>
-{{if .RequestedScope}}<p>Requested scope: <code>{{.RequestedScope}}</code></p>{{end}}
-<form method="post" action="/oauth/authorize">
-{{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-<fieldset style="margin: 1rem 0; padding: .75rem 1rem; border: 1px solid #ccc">
-<legend>Access scope</legend>
-<p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read"{{if eq .DefaultGrant "read"}} checked{{end}}> <strong><code>read</code></strong> — Search, analytics, watches, and read-only account inspection</label></p>
-<p style="margin: .4rem 0"><label><input type="radio" name="granted_scope" value="read write"{{if eq .DefaultGrant "read write"}} checked{{end}}> <strong><code>read write</code></strong> — Includes seller write mutations on your own account (create, edit, publish, delete, sponsor)</label></p>
-</fieldset>
-{{if .RequireGateToken}}
-<p><label for="gate_token">Server invite token:<br>
-<input type="password" id="gate_token" name="gate_token" autocomplete="off" required style="width: 100%; padding: .5rem"></label></p>
-{{end}}
-<fieldset style="margin: 1rem 0; padding: .75rem 1rem; border: 1px solid #ccc">
-<legend>Your OLX.ba account</legend>
-<p style="margin: .4rem 0"><label for="olx_username">OLX.ba username or email:<br>
-<input type="text" id="olx_username" name="olx_username" value="{{.OLXUsername}}" autocomplete="username" required style="width: 100%; padding: .5rem"></label></p>
-<p style="margin: .4rem 0"><label for="olx_password">OLX.ba password:<br>
-<input type="password" id="olx_password" name="olx_password" autocomplete="current-password" required style="width: 100%; padding: .5rem"></label></p>
-<p style="margin: .4rem 0; font-size: .85rem; color: #555">Your password is sent directly to OLX.ba to obtain a session token and is never stored on this server.</p>
-</fieldset>
-<p><button type="submit" style="padding: .5rem 1.5rem">Allow access</button></p>
-</form>
-</body></html>`))
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sign in — OLX.ba MCP</title>
+<style>
+:root {
+  --bg: #f4f6f8;
+  --bg-accent: radial-gradient(circle at 18% 0%, rgba(0, 164, 159, 0.14), transparent 46%),
+               radial-gradient(circle at 85% 100%, rgba(0, 47, 52, 0.10), transparent 48%);
+  --card: #ffffff;
+  --border: #dfe5ea;
+  --border-strong: #c2ccd4;
+  --text: #0f1f24;
+  --muted: #54666e;
+  --brand: #002f34;
+  --brand-hover: #00434a;
+  --brand-text: #ffffff;
+  --accent: #008a85;
+  --accent-soft: rgba(0, 138, 133, 0.08);
+  --accent-border: #008a85;
+  --input-bg: #ffffff;
+  --err-bg: #fef2f2;
+  --err-border: #fecaca;
+  --err-text: #991b1b;
+  --shadow: 0 12px 32px -12px rgba(0, 47, 52, 0.14), 0 2px 6px rgba(0, 47, 52, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1417;
+    --bg-accent: radial-gradient(circle at 18% 0%, rgba(35, 229, 219, 0.12), transparent 46%),
+                 radial-gradient(circle at 85% 100%, rgba(0, 164, 159, 0.10), transparent 48%);
+    --card: #111d21;
+    --border: #22333a;
+    --border-strong: #324a54;
+    --text: #ecf3f5;
+    --muted: #93a8b1;
+    --brand: #23e5db;
+    --brand-hover: #47efe6;
+    --brand-text: #042124;
+    --accent: #23e5db;
+    --accent-soft: rgba(35, 229, 219, 0.10);
+    --accent-border: #23e5db;
+    --input-bg: #0c161a;
+    --err-bg: rgba(185, 28, 28, 0.18);
+    --err-border: rgba(248, 113, 113, 0.45);
+    --err-text: #fecaca;
+    --shadow: 0 18px 42px -16px rgba(0, 0, 0, 0.6);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem 1rem;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg);
+  background-image: var(--bg-accent);
+  color: var(--text);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.card {
+  width: 100%;
+  max-width: 27rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 1.75rem;
+  box-shadow: var(--shadow);
+}
+.header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: #002f34;
+  color: #23e5db;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 0.9rem;
+  letter-spacing: -0.03em;
+  flex-shrink: 0;
+  border: 1px solid rgba(35, 229, 219, 0.28);
+}
+.title-wrap h1 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.client-pill {
+  display: inline-block;
+  font-weight: 600;
+  color: var(--text);
+}
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+  color: var(--err-text);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.875rem;
+  margin-bottom: 1.1rem;
+}
+.alert svg { flex-shrink: 0; margin-top: 0.1rem; }
+.field { margin-bottom: 0.95rem; }
+.field label {
+  display: block;
+  font-size: 0.825rem;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+.input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.input {
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.input-pw { padding-right: 2.75rem; }
+.input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.pw-toggle {
+  position: absolute;
+  right: 0.45rem;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0.35rem;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+}
+.pw-toggle:hover { color: var(--text); }
+.pw-toggle:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+.section-label {
+  font-size: 0.825rem;
+  font-weight: 600;
+  margin: 1.15rem 0 0.45rem;
+  display: block;
+}
+.scopes {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1.15rem;
+}
+.scope-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.scope-card:hover { border-color: var(--border-strong); }
+.scope-card:has(input:checked) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.scope-card input {
+  margin: 0.22rem 0 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.scope-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.scope-desc {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 0.12rem;
+}
+.privacy {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.79rem;
+  color: var(--muted);
+  margin: 0 0 1.15rem;
+}
+.privacy svg { flex-shrink: 0; margin-top: 0.1rem; color: var(--accent); }
+.submit {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--brand-text);
+  background: var(--brand);
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.08s ease, opacity 0.15s ease;
+}
+.submit:hover { background: var(--brand-hover); }
+.submit:active { transform: translateY(1px); }
+.submit:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+.submit:disabled { opacity: 0.65; cursor: progress; }
+.meta {
+  margin-top: 1.1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.meta summary { cursor: pointer; user-select: none; }
+.meta p { margin: 0.45rem 0 0; word-break: break-all; }
+.meta code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="header">
+    <div class="logo" aria-hidden="true">OLX</div>
+    <div class="title-wrap">
+      <h1>Sign in with OLX.ba</h1>
+      <p class="subtitle"><span class="client-pill">{{.ClientName}}</span> wants to connect to OLX.ba MCP</p>
+    </div>
+  </div>
+
+  {{if .Error}}
+  <div class="alert" role="alert">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    <span>{{.Error}}</span>
+  </div>
+  {{end}}
+
+  <form method="post" action="/oauth/authorize" id="auth-form">
+    {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+
+    {{if .RequireGateToken}}
+    <div class="field">
+      <label for="gate_token">Server invite token</label>
+      <input class="input" type="password" id="gate_token" name="gate_token" autocomplete="off" required>
+    </div>
+    {{end}}
+
+    <div class="field">
+      <label for="olx_username">OLX.ba username or email</label>
+      <input class="input" type="text" id="olx_username" name="olx_username" value="{{.OLXUsername}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    </div>
+
+    <div class="field">
+      <label for="olx_password">OLX.ba password</label>
+      <div class="input-wrap">
+        <input class="input input-pw" type="password" id="olx_password" name="olx_password" autocomplete="current-password" required>
+        <button class="pw-toggle" type="button" id="pw-toggle" aria-label="Show password" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <span class="section-label">Permissions</span>
+    <div class="scopes" role="radiogroup" aria-label="Access scope">
+      <label class="scope-card">
+        <input type="radio" name="granted_scope" value="read"{{if eq .DefaultGrant "read"}} checked{{end}}>
+        <span>
+          <span class="scope-title">Read only <span class="badge">Recommended</span></span>
+          <span class="scope-desc">Search listings, analytics, saved watches, and view your own account.</span>
+        </span>
+      </label>
+      <label class="scope-card">
+        <input type="radio" name="granted_scope" value="read write"{{if eq .DefaultGrant "read write"}} checked{{end}}>
+        <span>
+          <span class="scope-title">Read &amp; write</span>
+          <span class="scope-desc">Also create, edit, publish, hide, delete, and sponsor your own listings.</span>
+        </span>
+      </label>
+    </div>
+
+    <p class="privacy">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span>Your password is sent directly to OLX.ba to obtain a session token and is never stored on this server.</span>
+    </p>
+
+    <button class="submit" type="submit" id="submit-btn">Sign in &amp; Allow Access</button>
+  </form>
+
+  <details class="meta">
+    <summary>Connection details</summary>
+    <p>Redirect URI: <code>{{.RedirectURI}}</code></p>
+    {{if .RequestedScope}}<p>Requested scope: <code>{{.RequestedScope}}</code></p>{{end}}
+  </details>
+</main>
+<script>
+(function () {
+  var btn = document.getElementById('pw-toggle');
+  var pw = document.getElementById('olx_password');
+  if (btn && pw) {
+    btn.addEventListener('click', function () {
+      var show = pw.type === 'password';
+      pw.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', String(show));
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+  }
+  var form = document.getElementById('auth-form');
+  var submit = document.getElementById('submit-btn');
+  if (form && submit) {
+    form.addEventListener('submit', function () {
+      submit.disabled = true;
+      submit.textContent = 'Signing in\u2026';
+    });
+  }
+})();
+</script>
+</body>
+</html>`))
 
 func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg string) {
 	name := r.FormValue("client_id")

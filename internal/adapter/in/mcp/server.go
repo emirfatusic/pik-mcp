@@ -1139,7 +1139,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	}, &mcpsdk.ServerOptions{
 		Instructions: instructions,
 	})
-	server.AddReceivingMiddleware(elicitTimeoutMiddleware())
+	server.AddReceivingMiddleware(elicitTimeoutMiddleware(), queryLogMiddleware())
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "search_listings",
