@@ -127,10 +127,10 @@ func (a Ad) AvailabilityKnown() bool {
 	return a.Status != "" || a.Available
 }
 
-// IsAvailable reports whether the ad is effectively available, returning false
-// whenever Status is non-empty and not "active" (e.g. inactive, finished,
-// expired, hidden, sold, reserved) regardless of the raw Available boolean,
-// while honoring active real-estate listings where OLX emits available=false.
+// IsAvailable reports whether the ad is effectively available, treating
+// status="active" as available regardless of OLX's raw Available flag and
+// returning false whenever Status is non-empty and not "active" (e.g.
+// inactive, finished, expired, hidden, sold, reserved).
 func (a Ad) IsAvailable() bool {
 	return IsEffectivelyAvailable(a.CategoryID, a.Available, a.Status)
 }

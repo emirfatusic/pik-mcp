@@ -19,26 +19,26 @@ func TestIsRealEstateCategoryAndAvailability(t *testing.T) {
 	}
 
 	res := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilityAvailable})
-	if len(res.Ads) != 2 {
-		t.Fatalf("expected 2 available ads (active real estate), got %d: %+v", len(res.Ads), res.Ads)
+	if len(res.Ads) != 3 {
+		t.Fatalf("expected 3 available ads (active status regardless of raw available flag), got %d: %+v", len(res.Ads), res.Ads)
 	}
-	if res.Ads[0].ID != 1 || res.Ads[1].ID != 5 {
+	if res.Ads[0].ID != 1 || res.Ads[1].ID != 4 || res.Ads[2].ID != 5 {
 		t.Fatalf("unexpected kept ad IDs: %+v", res.Ads)
 	}
 
-	// Pre-detail HasPrice filter should remove Price==0 while keeping active real estate.
+	// Pre-detail HasPrice filter should remove Price==0 while keeping active ads.
 	pre := ApplyPreDetailFilters(ads, ListingFilters{
 		Availability: AvailabilityAvailable,
 		HasPrice:     true,
 		ExcludeNoise: true,
 	})
-	if len(pre.Ads) != 1 || pre.Ads[0].ID != 1 {
-		t.Fatalf("expected only ad 1 after HasPrice+ExcludeNoise pre-filter, got %+v", pre.Ads)
+	if len(pre.Ads) != 2 || pre.Ads[0].ID != 1 || pre.Ads[1].ID != 4 {
+		t.Fatalf("expected ads 1 and 4 after HasPrice+ExcludeNoise pre-filter, got %+v", pre.Ads)
 	}
 
 	soldRes := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilitySold})
-	if len(soldRes.Ads) != 3 {
-		t.Fatalf("expected 3 sold/inactive ads (IDs 2, 3, 4), got %d", len(soldRes.Ads))
+	if len(soldRes.Ads) != 2 {
+		t.Fatalf("expected 2 sold/inactive ads (IDs 2, 3), got %d", len(soldRes.Ads))
 	}
 
 	ps := ComputePriceStats([]Ad{ads[0], ads[2], ads[4]})

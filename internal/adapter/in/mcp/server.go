@@ -1214,7 +1214,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		"- Freshness: live search/detail tools bypass stale HTTP cache by default (fresh=true) and emit fetched_at, price.price_updated_at, created_at (never swapped with bumped_at/refreshed_at), and verified_active (false until detail is fetched).\n" +
 		"- Pre-ranking workflow: (1) search_listings with budget/noise filters, (2) filter by refreshed_since/max_refresh_age_days or created_since/max_age_days, (3) verify shortlisted candidates via verify_details=true, get_listing, or compare_listings in the current session, (4) check price.confirmed, verified_active, and field_facts (missing='nije navedeno' vs structured_attribute vs description claims) before ranking.\n" +
 		"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
-		"- Real-estate categories treat active listings where OLX sets available=false and status='active' as active.\n" +
+		"- Active listings with status='active' are treated as available even when OLX emits available=false.\n" +
 		"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed."
 
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{

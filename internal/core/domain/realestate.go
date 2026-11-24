@@ -36,17 +36,18 @@ func IsInactiveStatus(status string) bool {
 	return s != "" && s != "active"
 }
 
-// IsEffectivelyAvailable reports whether a listing is active/available,
-// treating active real-estate ads where OLX emits available=false and
-// status="active" as available.
-func IsEffectivelyAvailable(categoryID int, available bool, status string) bool {
-	if IsInactiveStatus(status) {
-		return false
+// IsEffectivelyAvailable reports whether a listing is active/available.
+// OLX frequently emits available=false alongside status="active" (even on
+// normal active listings across categories, not just real estate), so when
+// status is present it is authoritative: "active" returns true and any other
+// non-empty status returns false. When status is empty, it falls back to the
+// raw available boolean.
+func IsEffectivelyAvailable(_ int, available bool, status string) bool {
+	s := strings.TrimSpace(status)
+	if s != "" {
+		return strings.EqualFold(s, "active")
 	}
-	if available {
-		return true
-	}
-	return IsRealEstateCategory(categoryID) && strings.EqualFold(strings.TrimSpace(status), "active")
+	return available
 }
 
 var titleAreaRe = regexp.MustCompile(`(?i)\b(\d+(?:[.,]\d+)?)\s*(?:m2|m²|kvm|kvadrata|kv\.?\s*m)\b`)

@@ -62,12 +62,13 @@ func TestAttributeSetFindTolerant(t *testing.T) {
 func TestApplyFiltersAvailability(t *testing.T) {
 	ads := []Ad{
 		{ID: 1, Title: "available", Available: true, Status: "active"},
-		{ID: 2, Title: "sold", Available: false, Status: "active"},
+		{ID: 2, Title: "sold", Available: false, Status: "sold"},
 		{ID: 3, Title: "unknown"}, // no availability signal
+		{ID: 4, Title: "active-avail-false", Available: false, Status: "active"},
 	}
 	got := ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilityAvailable})
-	if len(got.Ads) != 2 {
-		t.Fatalf("available filter kept %d, want 2: %+v", len(got.Ads), got.Ads)
+	if len(got.Ads) != 3 {
+		t.Fatalf("available filter kept %d, want 3: %+v", len(got.Ads), got.Ads)
 	}
 	got = ApplyFilters(ads, nil, ListingFilters{Availability: AvailabilitySold})
 	if len(got.Ads) != 1 || got.Ads[0].ID != 2 {

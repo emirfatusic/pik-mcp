@@ -446,15 +446,15 @@ func TestSimilarCmdQueryModeAndPriceStats(t *testing.T) {
 				Ads: []domain.Ad{
 					{ID: 1, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 500, UserType: "private", Available: true, Status: "active"},
 					{ID: 2, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 600, UserType: "shop", Available: true, Status: "active"},
-					{ID: 3, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 450, UserType: "private", Available: false, Status: "active"},
+					{ID: 3, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 450, UserType: "private", Available: false, Status: "sold"},
 					{ID: 4, Title: "HP ZBook 15 G4 za dijelove neispravan", Price: 150, UserType: "private", Available: true, Status: "active"},
 				},
 				Meta: domain.SearchMeta{Total: 4, LastPage: 1},
 			},
 			listing: map[int]domain.ListingDetail{
-				1: {ID: 1, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 500, Available: true, User: domain.User{Type: "private"}},
-				2: {ID: 2, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 600, Available: true, User: domain.User{Type: "shop"}},
-				3: {ID: 3, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 450, Available: false, User: domain.User{Type: "private"}},
+				1: {ID: 1, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 500, Available: true, Status: "active", User: domain.User{Type: "private"}},
+				2: {ID: 2, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 600, Available: true, Status: "active", User: domain.User{Type: "shop"}},
+				3: {ID: 3, Title: "HP ZBook 15 G4 i7-7700HQ", Price: 450, Available: false, Status: "sold", User: domain.User{Type: "private"}},
 			},
 		},
 	}

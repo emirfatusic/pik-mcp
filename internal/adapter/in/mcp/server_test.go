@@ -100,7 +100,7 @@ func TestRunMCPSearchAvailabilityAndValidation(t *testing.T) {
 		result: domain.SearchResult{
 			Ads: []domain.Ad{
 				{ID: 1, Title: "available", Price: 1000, Available: true, Status: "active"},
-				{ID: 2, Title: "sold", Price: 900, Available: false, Status: "active"},
+				{ID: 2, Title: "sold", Price: 900, Available: false, Status: "sold"},
 			},
 			Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 40},
 		},

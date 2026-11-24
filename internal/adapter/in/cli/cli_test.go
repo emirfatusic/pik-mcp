@@ -281,7 +281,7 @@ func TestSearchCmdJSONDefaultsToAvailable(t *testing.T) {
 	gw := &fakeGateway{result: domain.SearchResult{
 		Ads: []domain.Ad{
 			{ID: 1, Title: "available", Price: 1000, Available: true, Status: "active"},
-			{ID: 2, Title: "sold", Price: 900, Available: false, Status: "active"},
+			{ID: 2, Title: "sold", Price: 900, Available: false, Status: "sold"},
 		},
 		Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 40},
 	}}
@@ -594,6 +594,10 @@ func makePagedTestGateway() *pagedFakeGateway {
 		ads := make([]domain.Ad, 0, 40)
 		for i := 0; i < 40; i++ {
 			avail := i < 25 // 25 active, 15 sold per page
+			status := "active"
+			if !avail {
+				status = "sold"
+			}
 			price := float64(500 + (6-pg)*100 + i)
 			if pg == 5 && i < 5 {
 				price = float64(100 + i) // cheapest items sit on page 5
@@ -604,7 +608,7 @@ func makePagedTestGateway() *pagedFakeGateway {
 				Price:     price,
 				BrandName: "Lenovo",
 				Available: avail,
-				Status:    "active",
+				Status:    status,
 			})
 			id++
 		}

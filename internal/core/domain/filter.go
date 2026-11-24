@@ -204,16 +204,9 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, brandSpec, modelSpec ent
 		if IsInactiveStatus(ad.Status) {
 			return false
 		}
-		if !IsRealEstateCategory(ad.CategoryID) && ad.AvailabilityKnown() && !ad.Available {
-			return false
-		}
 		verified["available"] = true
 	case AvailabilitySold:
-		if IsRealEstateCategory(ad.CategoryID) {
-			if !IsInactiveStatus(ad.Status) && !(ad.Status == "" && ad.AvailabilityKnown() && !ad.Available) {
-				return false
-			}
-		} else if !IsInactiveStatus(ad.Status) && (!ad.AvailabilityKnown() || ad.Available) {
+		if !IsInactiveStatus(ad.Status) {
 			return false
 		}
 		verified["available"] = true

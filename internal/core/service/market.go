@@ -1173,8 +1173,8 @@ func interleaveCandidates(groups [][]domain.Ad, maxCandidates int) []domain.Ad {
 }
 
 // KeepCandidateAfterHydrate reports whether a hydrated candidate should remain
-// when includeSold is false, respecting real-estate ads where available=false
-// often accompanies status="active".
+// when includeSold is false, treating status="active" as available even when
+// OLX emits available=false.
 func KeepCandidateAfterHydrate(ad domain.Ad, detail *domain.ListingDetail, includeSold bool) bool {
 	if includeSold || detail == nil {
 		return true
