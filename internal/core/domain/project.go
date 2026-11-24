@@ -15,6 +15,9 @@ var fieldAliases = map[string]string{
 	"avail": "available", "availability": "available",
 	"date": "created_at", "created": "created_at",
 	"renewed_at": "bumped_at", "renewed": "bumped_at", "bumped": "bumped_at",
+	"refreshed": "refreshed_at", "refreshed_at": "refreshed_at",
+	"last_seen": "last_seen_at", "last_seen_at": "last_seen_at",
+	"fetched_at": "fetched_at", "verified_active": "verified_active", "details_fetched": "details_fetched",
 	"link": "url", "photos": "photo_count", "photo_count": "photo_count",
 	"seller_type": "seller.type",
 	"brand_name":  "brand", "model_name": "model",
@@ -264,6 +267,21 @@ func ShapeSearchDocument(doc SearchDocument, fields []string, compact bool) (any
 			"schema_version": doc.SchemaVersion,
 			"items":          itemsAny,
 			"meta":           doc.Meta,
+		}
+		if doc.FetchedAt != "" {
+			out["fetched_at"] = doc.FetchedAt
+		}
+		if doc.FromCache != nil {
+			out["from_cache"] = *doc.FromCache
+		}
+		if doc.Source != "" {
+			out["source"] = doc.Source
+		}
+		if doc.AuthoritativeSource != "" {
+			out["authoritative_source"] = doc.AuthoritativeSource
+		}
+		if len(doc.Warnings) > 0 {
+			out["warnings"] = doc.Warnings
 		}
 		if len(doc.Filters) > 0 {
 			out["filters"] = doc.Filters

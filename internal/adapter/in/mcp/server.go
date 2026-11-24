@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -49,6 +50,13 @@ type searchArgs struct {
 	MinCPUGen         int      `json:"min_cpu_gen,omitempty" jsonschema:"minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)"`
 	RAMType           string   `json:"ram_type,omitempty" jsonschema:"RAM type filter, e.g. 'ddr4', 'ddr5', 'lpddr5' (comma-separated for OR)"`
 	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
+	CreatedSince      string   `json:"created_since,omitempty" jsonschema:"only listings published on/after YYYY-MM-DD or RFC3339 (hydrates details for exact created_at)"`
+	RefreshedSince    string   `json:"refreshed_since,omitempty" jsonschema:"only listings refreshed/bumped on/after YYYY-MM-DD or RFC3339"`
+	UpdatedSince      string   `json:"updated_since,omitempty" jsonschema:"only listings updated on/after YYYY-MM-DD or RFC3339 (hydrates details)"`
+	MaxAgeDays        int      `json:"max_age_days,omitempty" jsonschema:"maximum publication age in days since created_at (hydrates details)"`
+	MaxRefreshAgeDays int      `json:"max_refresh_age_days,omitempty" jsonschema:"maximum days since last refresh/bump"`
+	VerifyDetails     bool     `json:"verify_details,omitempty" jsonschema:"hydrate live details for matched ads to verify price, active status, created_at, and specs before ranking"`
+	Fresh             *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache for live search/detail fetches (default true)"`
 	AllPages          bool     `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
 	Dedupe            *bool    `json:"dedupe,omitempty" jsonschema:"group duplicate ads around the best row (default true)"`
@@ -103,6 +111,12 @@ type dealsArgs struct {
 	Details           bool     `json:"details,omitempty" jsonschema:"include hydrated detail objects on returned deals"`
 	VerifyDetails     *bool    `json:"verify_details,omitempty" jsonschema:"verify top deal details (city, customs, description traps) after benchmarking (default true)"`
 	ExactModel        bool     `json:"exact_model,omitempty" jsonschema:"hydrate candidates upfront to benchmark by exact OLX model ID instead of title keywords (when available)"`
+	CreatedSince      string   `json:"created_since,omitempty" jsonschema:"only deals published on/after YYYY-MM-DD or RFC3339"`
+	RefreshedSince    string   `json:"refreshed_since,omitempty" jsonschema:"only deals refreshed/bumped on/after YYYY-MM-DD or RFC3339"`
+	UpdatedSince      string   `json:"updated_since,omitempty" jsonschema:"only deals updated on/after YYYY-MM-DD or RFC3339"`
+	MaxAgeDays        int      `json:"max_age_days,omitempty" jsonschema:"maximum publication age in days"`
+	MaxRefreshAgeDays int      `json:"max_refresh_age_days,omitempty" jsonschema:"maximum days since last refresh/bump"`
+	Fresh             *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache for live candidate/detail verification (default true)"`
 }
 
 type similarArgs struct {
@@ -123,6 +137,7 @@ type similarArgs struct {
 	MaxCandidates int     `json:"max_candidates,omitempty" jsonschema:"max top candidates to hydrate (default 20)"`
 	MaxPages      int     `json:"max_pages,omitempty" jsonschema:"max pages per query (default 2)"`
 	Limit         int     `json:"limit,omitempty" jsonschema:"maximum comparable listings to return (default 15)"`
+	Fresh         *bool   `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache for live detail verification (default true)"`
 }
 
 type suggestPriceArgs struct {
@@ -182,6 +197,7 @@ type listingArgs struct {
 	ID     int      `json:"id" jsonschema:"listing ID (from search_listings or an olx.ba URL)"`
 	Fields []string `json:"fields,omitempty" jsonschema:"optional list of fields to project, e.g. ['id','title','price','description','attributes']"`
 	Full   bool     `json:"full,omitempty" jsonschema:"include seller medals, all city entries, slug, and null fields (default compact)"`
+	Fresh  *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live detail from OLX (default true)"`
 }
 
 type listCategoriesArgs struct {
@@ -232,9 +248,76 @@ type brandsOutput struct {
 	Meta   domain.BrandMeta `json:"meta"`
 }
 
+func parseFreshnessDate(raw string) (*time.Time, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		u := t.UTC()
+		return &u, nil
+	}
+	if t, err := time.Parse("2006-01-02", s); err == nil {
+		u := t.UTC()
+		return &u, nil
+	}
+	return nil, fmt.Errorf("invalid date %q (expected YYYY-MM-DD or RFC3339)", raw)
+}
+
+func parseFreshnessFilters(createdSince, refreshedSince, updatedSince string, maxAgeDays, maxRefreshAgeDays int) (created, refreshed, updated *time.Time, err error) {
+	if maxAgeDays < 0 || maxRefreshAgeDays < 0 {
+		return nil, nil, nil, fmt.Errorf("max_age_days and max_refresh_age_days must be zero or positive")
+	}
+	created, err = parseFreshnessDate(createdSince)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("created_since: %w", err)
+	}
+	refreshed, err = parseFreshnessDate(refreshedSince)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("refreshed_since: %w", err)
+	}
+	updated, err = parseFreshnessDate(updatedSince)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("updated_since: %w", err)
+	}
+	now := time.Now().UTC()
+	if maxAgeDays > 0 {
+		cutoff := now.Add(-time.Duration(maxAgeDays) * 24 * time.Hour)
+		if created == nil || cutoff.After(*created) {
+			created = &cutoff
+		}
+	}
+	if maxRefreshAgeDays > 0 {
+		cutoff := now.Add(-time.Duration(maxRefreshAgeDays) * 24 * time.Hour)
+		if refreshed == nil || cutoff.After(*refreshed) {
+			refreshed = &cutoff
+		}
+	}
+	return created, refreshed, updated, nil
+}
+
+func isEmptyMCPStubDetail(d *domain.ListingDetail) bool {
+	return d == nil || (d.ID == 0 && d.Title == "" && d.Status == "" && d.Price == 0 && d.CreatedAt == 0 && d.Additional.CreatedAt == 0 && d.Additional.UpdatedAt == 0 && len(d.Attributes) == 0)
+}
+
 // runMCPSearch mirrors the CLI search pipeline (validated attrs, availability,
 // sorting, dedupe, paging) and returns the same schema-v1 document.
 func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (domain.SearchDocument, error) {
+	createdSince, refreshedSince, updatedSince, err := parseFreshnessFilters(
+		in.CreatedSince, in.RefreshedSince, in.UpdatedSince, in.MaxAgeDays, in.MaxRefreshAgeDays,
+	)
+	if err != nil {
+		return domain.SearchDocument{}, err
+	}
+	fresh := true
+	if in.Fresh != nil {
+		fresh = *in.Fresh
+	}
+	liveCtx, tracker := port.WithFetchTracker(ctx)
+	if fresh {
+		liveCtx = port.WithNoCache(liveCtx)
+	}
+
 	q := in.toQuery()
 	if q.PerPage <= 0 && !in.AllPages {
 		q.PerPage = 20
@@ -353,7 +436,7 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	pages := 0
 	for {
 		q.Page = page
-		res, err := gateway.SearchAds(ctx, q)
+		res, err := gateway.SearchAds(liveCtx, q)
 		if err != nil {
 			return domain.SearchDocument{}, err
 		}
@@ -399,6 +482,8 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 
 	filters := domain.ListingFilters{
 		Availability:    availability,
+		MinPrice:        q.PriceFrom,
+		MaxPrice:        q.PriceTo,
 		HasPrice:        in.HasPrice,
 		StrictCity:      in.StrictCity,
 		ExcludeNoise:    in.ExcludeNoise,
@@ -409,6 +494,24 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		ExcludeModels:   exModelNames,
 		CPU:             in.CPU,
 		RAMType:         in.RAMType,
+		CreatedSince:    createdSince,
+		RefreshedSince:  refreshedSince,
+		UpdatedSince:    updatedSince,
+	}
+	if createdSince != nil {
+		reports = append(reports, domain.FilterReport{
+			Name: "created_since", Value: createdSince.Format(time.RFC3339), Kind: "date", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if refreshedSince != nil {
+		reports = append(reports, domain.FilterReport{
+			Name: "refreshed_since", Value: refreshedSince.Format(time.RFC3339), Kind: "date", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if updatedSince != nil {
+		reports = append(reports, domain.FilterReport{
+			Name: "updated_since", Value: updatedSince.Format(time.RFC3339), Kind: "date", Source: domain.FilterClient, Applied: true,
+		})
 	}
 	if rawBrands := domain.SplitCommaValues(in.ExcludeBrand); len(rawBrands) > 0 {
 		reports = append(reports, domain.FilterReport{
@@ -450,21 +553,66 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	for i := range ads {
 		ads[i].Enrich()
 	}
-	ads = domain.ApplyFilters(ads, nil, filters).Ads
+	var docWarnings []string
+	var hydrated map[int]*domain.ListingDetail
+	needDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil
+	if needDetails {
+		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
+		// On OLX, date >= created_at, so cards bumped before created_since cannot be created on/after created_since.
+		if createdSince != nil {
+			kept := ads[:0]
+			for _, ad := range ads {
+				if ad.CreatedAt > 0 {
+					if ad.CreatedAt >= createdSince.Unix() {
+						kept = append(kept, ad)
+					}
+					continue
+				}
+				if ad.Date == 0 || ad.Date >= createdSince.Unix() {
+					kept = append(kept, ad)
+				}
+			}
+			ads = kept
+		}
+		const maxSearchDetailHydrate = 50
+		toHydrate := ads
+		if len(toHydrate) > maxSearchDetailHydrate {
+			toHydrate = toHydrate[:maxSearchDetailHydrate]
+			docWarnings = append(docWarnings, fmt.Sprintf("detail verification capped at first %d of %d matched listings", maxSearchDetailHydrate, len(ads)))
+		}
+		if len(toHydrate) > 0 {
+			hydrated = service.HydrateDetails(liveCtx, gateway, toHydrate, 4, nil, nil)
+			for id, d := range hydrated {
+				if isEmptyMCPStubDetail(d) {
+					delete(hydrated, id)
+				}
+			}
+		}
+		ads = domain.ApplyFilters(ads, hydrated, filters).Ads
+	} else {
+		ads = domain.ApplyFilters(ads, nil, filters).Ads
+	}
 	if sortField == domain.SortByPricePerM2 {
 		const maxAutoAreaHydrate = 100
 		var missing []domain.Ad
 		for _, ad := range ads {
 			if ad.Price > 0 && domain.IsRealEstateCategory(ad.CategoryID) {
-				if area, _ := domain.ExtractAreaM2(ad, nil); area == nil {
+				if area, _ := domain.ExtractAreaM2(ad, hydrated[ad.ID]); area == nil {
 					missing = append(missing, ad)
 				}
 			}
 		}
 		if len(missing) > 0 && len(missing) <= maxAutoAreaHydrate {
-			extra := service.HydrateDetails(ctx, gateway, missing, 2, nil, nil)
+			extra := service.HydrateDetails(liveCtx, gateway, missing, 2, nil, nil)
 			if len(extra) > 0 {
-				ads = domain.ApplyFilters(ads, extra, filters).Ads
+				if hydrated == nil {
+					hydrated = extra
+				} else {
+					for id, d := range extra {
+						hydrated[id] = d
+					}
+				}
+				ads = domain.ApplyFilters(ads, hydrated, filters).Ads
 			}
 		}
 	}
@@ -502,15 +650,37 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		})
 	}
 
+	searchFetchedAt := time.Now().UTC()
+	searchFromCache := false
+	if rec, ok := tracker.LatestForSubstring("/search"); ok && !rec.FetchedAt.IsZero() {
+		searchFetchedAt = rec.FetchedAt
+		searchFromCache = rec.FromCache
+	}
 	items := make([]domain.SearchItem, 0, len(ads))
 	for _, ad := range ads {
-		items = append(items, domain.NewSearchItem(ad, nil))
+		d := hydrated[ad.ID]
+		item := domain.NewSearchItem(ad, d)
+		itemFetchedAt := searchFetchedAt
+		itemFromCache := searchFromCache
+		if d != nil {
+			if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", ad.ID)); ok && !rec.FetchedAt.IsZero() {
+				itemFetchedAt = rec.FetchedAt
+				itemFromCache = rec.FromCache
+			}
+		}
+		item.StampFetch(itemFetchedAt, itemFromCache)
+		items = append(items, item)
 	}
 	return domain.SearchDocument{
-		SchemaVersion: domain.SchemaVersion,
-		Items:         items,
-		Meta:          stats,
-		Filters:       reports,
+		SchemaVersion:       domain.SchemaVersion,
+		FetchedAt:           searchFetchedAt.Format(time.RFC3339),
+		FromCache:           boolPtr(searchFromCache),
+		Source:              "search",
+		AuthoritativeSource: "get_listing (detail)",
+		Items:               items,
+		Meta:                stats,
+		Filters:             reports,
+		Warnings:            docWarnings,
 	}, nil
 }
 
@@ -627,6 +797,17 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		return domain.DealsDocument{}, err
 	}
 
+	createdSince, refreshedSince, updatedSince, err := parseFreshnessFilters(
+		in.CreatedSince, in.RefreshedSince, in.UpdatedSince, in.MaxAgeDays, in.MaxRefreshAgeDays,
+	)
+	if err != nil {
+		return domain.DealsDocument{}, err
+	}
+	fresh := true
+	if in.Fresh != nil {
+		fresh = *in.Fresh
+	}
+
 	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
 		Keyword:           in.Keyword,
 		CategoryIDs:       catIDs,
@@ -673,13 +854,28 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		VerifyDetails:     verifyDetails,
 		ExactModel:        in.ExactModel,
 		PerUnit:           in.PerUnit,
+		CreatedSince:      createdSince,
+		RefreshedSince:    refreshedSince,
+		UpdatedSince:      updatedSince,
+		Fresh:             fresh,
 	})
 	if err != nil {
 		return domain.DealsDocument{}, err
 	}
+	sessionVerified := verifyDetails
+	var warnings []string
+	for _, d := range deals {
+		if d.DetailsFetched == nil || !*d.DetailsFetched {
+			sessionVerified = false
+		}
+		warnings = append(warnings, d.Warnings...)
+	}
 	return domain.DealsDocument{
-		SchemaVersion: domain.SchemaVersion,
-		Items:         deals,
+		SchemaVersion:   domain.SchemaVersion,
+		FetchedAt:       time.Now().UTC().Format(time.RFC3339),
+		SessionVerified: sessionVerified,
+		Items:           deals,
+		Warnings:        domain.DedupeStrings(warnings),
 	}, nil
 }
 
@@ -719,6 +915,10 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 	if limit == 0 {
 		limit = 15
 	}
+	fresh := true
+	if in.Fresh != nil {
+		fresh = *in.Fresh
+	}
 	return service.FindSimilar(ctx, gateway, service.SimilarRequest{
 		IDOrURL:       in.IDOrURL,
 		Query:         in.Query,
@@ -737,7 +937,36 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 		MaxCandidates: in.MaxCandidates,
 		MaxPages:      in.MaxPages,
 		Limit:         limit,
+		Fresh:         fresh,
 	})
+}
+
+func runMCPGetListing(ctx context.Context, gateway port.OlxGateway, in listingArgs) (*domain.DetailDoc, error) {
+	if in.ID <= 0 {
+		return nil, fmt.Errorf("id must be a positive listing ID")
+	}
+	fresh := true
+	if in.Fresh != nil {
+		fresh = *in.Fresh
+	}
+	liveCtx, tracker := port.WithFetchTracker(ctx)
+	if fresh {
+		liveCtx = port.WithNoCache(liveCtx)
+	}
+	d, err := gateway.Listing(liveCtx, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	service.NormalizeListingAttributeTypes(ctx, gateway, &d)
+	doc := domain.NewDetailDoc(d)
+	fetchedAt := time.Now().UTC()
+	fromCache := false
+	if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", in.ID)); ok && !rec.FetchedAt.IsZero() {
+		fetchedAt = rec.FetchedAt
+		fromCache = rec.FromCache
+	}
+	doc.StampFetch(fetchedAt, fromCache)
+	return doc, nil
 }
 
 func runMCPSuggestPrice(ctx context.Context, gateway port.OlxGateway, in suggestPriceArgs) (domain.PriceSuggestion, error) {
@@ -895,8 +1124,11 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		"- Never ask the user to paste their OLX password into chat; prefer MCP elicitation or running `pik login` in a terminal (takes effect immediately without restarting the MCP server).\n\n" +
 		"Context efficiency:\n" +
 		"- search_listings (default per_page=20), list_user_listings, list_my_listings, get_listing, list_cities, and list_categories return compact outputs by default; use fields (e.g. ['id','title','price','city']) to project specific fields, or full=true / max_depth=-1 when complete payloads are needed.\n\n" +
-		"Defaults & conventions:\n" +
+		"Defaults, freshness & source-of-truth conventions:\n" +
 		"- All prices are in KM (BAM); SearchDocument and DetailDoc also include amount_eur (1 EUR = 1.95583 KM).\n" +
+		"- AUTHORITATIVE SOURCE: get_listing (DetailDoc) is the source of truth over search_listings (SearchItem) for price, status, created_at, and attributes.\n" +
+		"- Freshness: live search/detail tools bypass stale HTTP cache by default (fresh=true) and emit fetched_at, price.price_updated_at, created_at (never swapped with bumped_at/refreshed_at), and verified_active (false until detail is fetched).\n" +
+		"- Pre-ranking workflow: (1) search_listings with budget/noise filters, (2) filter by refreshed_since/max_refresh_age_days or created_since/max_age_days, (3) verify shortlisted candidates via verify_details=true, get_listing, or compare_listings in the current session, (4) check price.confirmed, verified_active, and field_facts (missing='nije navedeno' vs structured_attribute vs description claims) before ranking.\n" +
 		"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
 		"- Real-estate categories treat active listings where OLX sets available=false and status='active' as active.\n" +
 		"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed."
@@ -934,18 +1166,14 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing",
 		Title:       "Get listing detail",
-		Description: "Return the detail of one listing: all attributes with tri-state equipment values, description, price history, seller, images and city. Compact by default (omits seller medals and null fields); pass full=true or fields for specific shaping.",
+		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Compact by default (omits seller medals and null fields); pass full=true or fields for specific shaping.",
 		Annotations: readOnlyAnnotations("Get listing detail"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, any, error) {
-		if in.ID <= 0 {
-			return nil, nil, fmt.Errorf("id must be a positive listing ID")
-		}
-		d, err := gateway.Listing(ctx, in.ID)
+		doc, err := runMCPGetListing(ctx, gateway, in)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
-		service.NormalizeListingAttributeTypes(ctx, gateway, &d)
-		shaped, err := domain.CompactDetailDoc(domain.NewDetailDoc(d), domain.SplitFieldsSlice(in.Fields), in.Full)
+		shaped, err := domain.CompactDetailDoc(doc, domain.SplitFieldsSlice(in.Fields), in.Full)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}

@@ -43,6 +43,13 @@ type Ref struct {
 	Slug string `json:"slug,omitempty"`
 }
 
+// PriceChange records one historical price point emitted by OLX in
+// ListingDetail.price_history.
+type PriceChange struct {
+	Price     float64 `json:"price"`
+	CreatedAt int64   `json:"created_at"`
+}
+
 // ListingDetail is the wire shape of GET /api/listings/{id}. The core keeps
 // it as a transport-friendly struct; DetailDocument (schema.go) is the stable
 // machine output.
@@ -60,6 +67,7 @@ type ListingDetail struct {
 	Price                 float64         `json:"price"`
 	DisplayPrice          string          `json:"display_price"`
 	RegularPrice          *float64        `json:"regular_price"`
+	PriceChanges          []PriceChange   `json:"price_history"`
 	HasDiscount           bool            `json:"has_discount"`
 	HasListingDiscount    bool            `json:"has_listing_discount"`
 	ListingDiscountEndsAt json.RawMessage `json:"listing_discount_ends_at"`
@@ -114,10 +122,31 @@ func (d ListingDetail) HasDelivery() bool {
 		return true
 	}
 	s := strings.TrimSpace(d.Shipping)
-	if s == "" || s == "0" || strings.EqualFold(s, "none") || strings.EqualFold(s, "no") || strings.EqualFold(s, "false") {
+	if s == "" || s == "0" || strings.EqualFold(s, "none") || strings.EqualFold(s, "no") || strings.EqualFold(s, "false") || strings.EqualFold(s, "no_shipping") {
 		return false
 	}
 	return true
+}
+
+// PriceUpdatedAt returns the latest known price-change timestamp (from
+// price_history, then additional.updated_at, then date).
+func (d ListingDetail) PriceUpdatedAt() int64 {
+	var best int64
+	for _, ch := range d.PriceChanges {
+		if ch.CreatedAt > best {
+			best = ch.CreatedAt
+		}
+	}
+	if best > 0 {
+		return best
+	}
+	if d.Additional.UpdatedAt > 0 {
+		return d.Additional.UpdatedAt
+	}
+	if d.Date > 0 {
+		return d.Date
+	}
+	return d.CreatedAt
 }
 
 // MainCity returns the first city attached to the listing, if any.

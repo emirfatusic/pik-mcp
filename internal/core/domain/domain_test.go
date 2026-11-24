@@ -577,8 +577,17 @@ func TestDiscountNoisePriceStatsAndCategory(t *testing.T) {
 func TestBumpedAtPriceBreakdownsAndDescriptionSpecMatching(t *testing.T) {
 	ad := Ad{ID: 1, Title: "HP ZBook 15 G4", Date: 1700003600, Available: true}
 	cardItem := NewSearchItem(ad, nil)
-	if cardItem.BumpedAt == nil || cardItem.CreatedAt == nil || *cardItem.BumpedAt != *cardItem.CreatedAt {
-		t.Fatalf("expected BumpedAt and CreatedAt from ad.Date, got bumped=%v created=%v", cardItem.BumpedAt, cardItem.CreatedAt)
+	if cardItem.BumpedAt == nil || cardItem.RefreshedAt == nil || *cardItem.BumpedAt != *cardItem.RefreshedAt {
+		t.Fatalf("expected BumpedAt and RefreshedAt from ad.Date, got bumped=%v refreshed=%v", cardItem.BumpedAt, cardItem.RefreshedAt)
+	}
+	if cardItem.CreatedAt != nil {
+		t.Fatalf("expected CreatedAt nil on unhydrated card without ad.CreatedAt, got %q", *cardItem.CreatedAt)
+	}
+	if cardItem.DetailsFetched == nil || *cardItem.DetailsFetched {
+		t.Fatalf("expected DetailsFetched=false on unhydrated card, got %v", cardItem.DetailsFetched)
+	}
+	if cardItem.VerifiedActive == nil || *cardItem.VerifiedActive {
+		t.Fatalf("expected VerifiedActive=false on unhydrated card, got %v", cardItem.VerifiedActive)
 	}
 
 	det := &ListingDetail{

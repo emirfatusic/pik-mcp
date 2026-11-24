@@ -30,6 +30,7 @@ type CompareOptions struct {
 	NearPoint    *domain.GeoPoint
 	Currency     string
 	IncludeEmpty bool
+	Fresh        bool
 }
 
 // ResolveNearPoint resolves a city name or "lat,lon" string into a GeoPoint.
@@ -128,6 +129,10 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 	}
 
 	// Fetch listing details concurrently with a polite concurrency cap.
+	fetchCtx, tracker := port.WithFetchTracker(ctx)
+	if opts.Fresh {
+		fetchCtx = port.WithNoCache(fetchCtx)
+	}
 	type fetchResult struct {
 		detail domain.ListingDetail
 		err    error
@@ -142,7 +147,7 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			d, err := gateway.Listing(ctx, id)
+			d, err := gateway.Listing(fetchCtx, id)
 			fetched[i] = fetchResult{detail: d, err: err}
 		}()
 	}
@@ -216,7 +221,10 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 	}
 
 	// Build column summaries.
+	now := time.Now().UTC()
 	summaries := make([]domain.CompareListingSummary, len(details))
+	anyFromCache := false
+	hasFetchMeta := false
 	for i, d := range details {
 		cityName := ""
 		if c := d.MainCity(); c != nil {
@@ -226,17 +234,60 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 		if strings.EqualFold(d.User.Type, "shop") {
 			sellerType = "shop"
 		}
+		pi := domain.PriceFromDetail(d)
+		priceConfirmed := pi.Confirmed != nil && *pi.Confirmed
+		if !priceConfirmed {
+			msg := fmt.Sprintf("listing %d price is unconfirmed", d.ID)
+			if pi.Warning != "" {
+				msg = fmt.Sprintf("listing %d: %s", d.ID, pi.Warning)
+			}
+			warnings = append(warnings, msg)
+		}
+		fetchedAt := now
+		if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", d.ID)); ok && !rec.FetchedAt.IsZero() {
+			fetchedAt = rec.FetchedAt
+			hasFetchMeta = true
+			if rec.FromCache {
+				anyFromCache = true
+			}
+		}
+		fetchedStr := fetchedAt.Format(time.RFC3339)
+		var createdStr, updatedStr, refreshedStr *string
+		pub := d.CreatedAt
+		if pub <= 0 {
+			pub = d.Additional.CreatedAt
+		}
+		if pub > 0 {
+			s := time.Unix(pub, 0).UTC().Format(time.RFC3339)
+			createdStr = &s
+		}
+		if d.Additional.UpdatedAt > 0 {
+			s := time.Unix(d.Additional.UpdatedAt, 0).UTC().Format(time.RFC3339)
+			updatedStr = &s
+		}
+		if d.Date > 0 {
+			s := time.Unix(d.Date, 0).UTC().Format(time.RFC3339)
+			refreshedStr = &s
+		}
+		effAvail := domain.IsEffectivelyAvailable(d.CategoryID, d.Available, d.Status)
 		summaries[i] = domain.CompareListingSummary{
-			ID:         d.ID,
-			Title:      d.Title,
-			URL:        d.URL(),
-			Price:      convertMoney(d.Price, currency),
-			Currency:   currency,
-			CategoryID: d.CategoryID,
-			City:       cityName,
-			SellerType: sellerType,
-			Available:  domain.IsEffectivelyAvailable(d.CategoryID, d.Available, d.Status),
-			Status:     d.Status,
+			ID:             d.ID,
+			Title:          d.Title,
+			URL:            d.URL(),
+			Price:          convertMoney(pi.Amount, currency),
+			Currency:       currency,
+			PriceConfirmed: priceConfirmed,
+			PriceUpdatedAt: pi.PriceUpdatedAt,
+			CategoryID:     d.CategoryID,
+			City:           cityName,
+			SellerType:     sellerType,
+			Available:      effAvail,
+			VerifiedActive: effAvail,
+			Status:         d.Status,
+			CreatedAt:      createdStr,
+			UpdatedAt:      updatedStr,
+			RefreshedAt:    refreshedStr,
+			FetchedAt:      &fetchedStr,
 		}
 	}
 
@@ -303,6 +354,7 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 	deliveryVals := make([]any, len(details))
 	viewsVals := make([]any, len(details))
 	publishedVals := make([]any, len(details))
+	refreshedVals := make([]any, len(details))
 	updatedVals := make([]any, len(details))
 	photosVals := make([]any, len(details))
 
@@ -346,11 +398,11 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 		if pub <= 0 {
 			pub = d.Additional.CreatedAt
 		}
-		if pub <= 0 {
-			pub = d.Date
-		}
 		if pub > 0 {
 			publishedVals[i] = time.Unix(pub, 0).UTC().Format("2006-01-02")
+		}
+		if d.Date > 0 {
+			refreshedVals[i] = time.Unix(d.Date, 0).UTC().Format("2006-01-02")
 		}
 		if d.Additional.UpdatedAt > 0 {
 			updatedVals[i] = time.Unix(d.Additional.UpdatedAt, 0).UTC().Format("2006-01-02")
@@ -367,6 +419,7 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 	addRow("delivery", "Delivery", domain.CompareKindCore, deliveryVals, false)
 	addRow("views", "Views", domain.CompareKindCore, viewsVals, false)
 	addRow("published", "Published", domain.CompareKindCore, publishedVals, true)
+	addRow("refreshed", "Refreshed", domain.CompareKindCore, refreshedVals, true)
 	addRow("updated", "Updated", domain.CompareKindCore, updatedVals, true)
 	addRow("photos", "Photos", domain.CompareKindCore, photosVals, false)
 
@@ -462,12 +515,21 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 		addRow("attr:"+code, label, domain.CompareKindAttribute, vals, true)
 	}
 
+	var fromCachePtr *bool
+	if hasFetchMeta {
+		v := anyFromCache
+		fromCachePtr = &v
+	}
+	nowStr := now.Format(time.RFC3339)
 	return domain.CompareDocument{
-		SchemaVersion: domain.SchemaVersion,
-		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
-		Listings:      summaries,
-		Rows:          rows,
-		Warnings:      warnings,
+		SchemaVersion:   domain.SchemaVersion,
+		GeneratedAt:     nowStr,
+		FetchedAt:       nowStr,
+		FromCache:       fromCachePtr,
+		SessionVerified: true,
+		Listings:        summaries,
+		Rows:            rows,
+		Warnings:        warnings,
 	}, nil
 }
 

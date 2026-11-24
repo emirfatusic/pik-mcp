@@ -545,7 +545,7 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 		}
 	})
 
-	t.Run("default table uses AGE while JSON and JSONL retain ISO created_at", func(t *testing.T) {
+	t.Run("default table uses AGE while JSON and JSONL retain ISO timestamps", func(t *testing.T) {
 		twoDaysAgo := now.Add(-2*24*time.Hour - time.Hour).Truncate(time.Second)
 		gw := &fakeGateway{
 			result: domain.SearchResult{
@@ -583,8 +583,11 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 		if err := json.Unmarshal(jsonOut.Bytes(), &doc); err != nil {
 			t.Fatalf("decode json: %v", err)
 		}
-		if doc.Items[0]["created_at"] != wantISO {
-			t.Errorf("json created_at = %#v, want %q", doc.Items[0]["created_at"], wantISO)
+		if doc.Items[0]["created_at"] != nil {
+			t.Errorf("unhydrated json created_at = %#v, want nil (must not swap with bumped_at)", doc.Items[0]["created_at"])
+		}
+		if doc.Items[0]["bumped_at"] != wantISO || doc.Items[0]["refreshed_at"] != wantISO {
+			t.Errorf("json bumped_at/refreshed_at = %#v / %#v, want %q", doc.Items[0]["bumped_at"], doc.Items[0]["refreshed_at"], wantISO)
 		}
 		if _, hasAge := doc.Items[0]["age"]; hasAge {
 			t.Errorf("default schema v1 json should not inject derived age field, got %#v", doc.Items[0])
@@ -598,8 +601,11 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 		if err := json.Unmarshal([]byte(strings.Split(strings.TrimSpace(jsonlOut.String()), "\n")[0]), &lineItem); err != nil {
 			t.Fatalf("decode jsonl: %v", err)
 		}
-		if lineItem["created_at"] != wantISO {
-			t.Errorf("jsonl created_at = %#v, want %q", lineItem["created_at"], wantISO)
+		if lineItem["created_at"] != nil {
+			t.Errorf("unhydrated jsonl created_at = %#v, want nil", lineItem["created_at"])
+		}
+		if lineItem["bumped_at"] != wantISO || lineItem["refreshed_at"] != wantISO {
+			t.Errorf("jsonl bumped_at/refreshed_at = %#v / %#v, want %q", lineItem["bumped_at"], lineItem["refreshed_at"], wantISO)
 		}
 	})
 }

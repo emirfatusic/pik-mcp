@@ -34,7 +34,8 @@ type Ad struct {
 	PriceMax            float64  `json:"price_max"`
 	ShowPrice           bool     `json:"show_price"`
 
-	Date        int64          `json:"date"` // unix timestamp the card was bumped
+	Date        int64          `json:"date"`                 // unix timestamp the card was bumped/refreshed
+	CreatedAt   int64          `json:"created_at,omitempty"` // optional unix timestamp when OLX or fixtures supply it
 	Image       string         `json:"image"`
 	Images      []string       `json:"images"`
 	Sponsored   int            `json:"sponsored"`
@@ -81,6 +82,9 @@ type Ad struct {
 	Condition       string     `json:"-"`
 	Tech            *TechSpecs `json:"-"`
 	DuplicateOf     *int       `json:"-"`
+	SearchPrice     *float64   `json:"-"`
+	SearchTitle     string     `json:"-"`
+	SearchStatus    string     `json:"-"`
 }
 
 // URL returns the public article URL for the ad.

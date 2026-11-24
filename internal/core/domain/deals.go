@@ -153,8 +153,11 @@ func SelectBucketDeals(deals []DealItem, buckets []BudgetBucket, perBucket int) 
 
 // DealsDocument is the schema-v1 JSON output of `pik deals --json` and MCP `find_deals`.
 type DealsDocument struct {
-	SchemaVersion int        `json:"schema_version"`
-	Items         []DealItem `json:"items"`
+	SchemaVersion   int        `json:"schema_version"`
+	FetchedAt       string     `json:"fetched_at,omitempty"`
+	SessionVerified bool       `json:"session_verified"`
+	Items           []DealItem `json:"items"`
+	Warnings        []string   `json:"warnings,omitempty"`
 }
 
 // ComputeFloatStats returns min, quartiles, median, mean, and max for a slice

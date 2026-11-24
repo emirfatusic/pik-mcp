@@ -20,23 +20,33 @@ type CompareRow struct {
 
 // CompareListingSummary is the column header summary for one compared listing.
 type CompareListingSummary struct {
-	ID         int     `json:"id"`
-	Title      string  `json:"title"`
-	URL        string  `json:"url"`
-	Price      float64 `json:"price"`
-	Currency   string  `json:"currency"`
-	CategoryID int     `json:"category_id"`
-	City       string  `json:"city,omitempty"`
-	SellerType string  `json:"seller_type,omitempty"`
-	Available  bool    `json:"available"`
-	Status     string  `json:"status"`
+	ID             int     `json:"id"`
+	Title          string  `json:"title"`
+	URL            string  `json:"url"`
+	Price          float64 `json:"price"`
+	Currency       string  `json:"currency"`
+	PriceConfirmed bool    `json:"price_confirmed"`
+	PriceUpdatedAt *string `json:"price_updated_at,omitempty"`
+	CategoryID     int     `json:"category_id"`
+	City           string  `json:"city,omitempty"`
+	SellerType     string  `json:"seller_type,omitempty"`
+	Available      bool    `json:"available"`
+	VerifiedActive bool    `json:"verified_active"`
+	Status         string  `json:"status"`
+	CreatedAt      *string `json:"created_at,omitempty"`
+	UpdatedAt      *string `json:"updated_at,omitempty"`
+	RefreshedAt    *string `json:"refreshed_at,omitempty"`
+	FetchedAt      *string `json:"fetched_at,omitempty"`
 }
 
 // CompareDocument is the schema-v1 machine-readable side-by-side comparison matrix.
 type CompareDocument struct {
-	SchemaVersion int                     `json:"schema_version"`
-	GeneratedAt   string                  `json:"generated_at"`
-	Listings      []CompareListingSummary `json:"listings"`
-	Rows          []CompareRow            `json:"rows"`
-	Warnings      []string                `json:"warnings,omitempty"` // e.g. cross-category comparison, unavailable ad
+	SchemaVersion   int                     `json:"schema_version"`
+	GeneratedAt     string                  `json:"generated_at"`
+	FetchedAt       string                  `json:"fetched_at,omitempty"`
+	FromCache       *bool                   `json:"from_cache,omitempty"`
+	SessionVerified bool                    `json:"session_verified"`
+	Listings        []CompareListingSummary `json:"listings"`
+	Rows            []CompareRow            `json:"rows"`
+	Warnings        []string                `json:"warnings,omitempty"` // e.g. cross-category comparison, unavailable ad
 }

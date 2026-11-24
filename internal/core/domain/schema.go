@@ -1,6 +1,11 @@
 package domain
 
 import (
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,6 +22,14 @@ type PriceInfo struct {
 	Discounted     *float64 `json:"discounted"`
 	DiscountEndsAt *string  `json:"discount_ends_at"`
 	HasDiscount    bool     `json:"has_discount"`
+	Display        string   `json:"display,omitempty"`
+	PriceMax       *float64 `json:"price_max,omitempty"`
+	SearchAmount   *float64 `json:"search_amount,omitempty"`
+	ByAgreement    bool     `json:"by_agreement,omitempty"`
+	Confirmed      *bool    `json:"confirmed,omitempty"`
+	PriceUpdatedAt *string  `json:"price_updated_at,omitempty"`
+	FetchedAt      *string  `json:"fetched_at,omitempty"`
+	Warning        string   `json:"warning,omitempty"`
 }
 
 // CityInfo is the stable city object.
@@ -73,22 +86,36 @@ type SearchItem struct {
 	Seller          SellerInfo `json:"seller"`
 	Images          []string   `json:"images"`
 	PhotoCount      int        `json:"photo_count"`
-	CreatedAt       *string    `json:"created_at"`
-	UpdatedAt       *string    `json:"updated_at"`
-	BumpedAt        *string    `json:"bumped_at,omitempty"`
-	DuplicateOf     *int       `json:"duplicate_of"`
-	SimilarityScore *float64   `json:"similarity_score,omitempty"`
-	Delivery        *bool      `json:"delivery,omitempty"`
-	Detail          *DetailDoc `json:"detail"`
+	CreatedAt          *string              `json:"created_at"`
+	UpdatedAt          *string              `json:"updated_at"`
+	BumpedAt           *string              `json:"bumped_at,omitempty"`
+	RefreshedAt        *string              `json:"refreshed_at,omitempty"`
+	LastSeenAt         *string              `json:"last_seen_at,omitempty"`
+	FetchedAt          *string              `json:"fetched_at,omitempty"`
+	FromCache          *bool                `json:"from_cache,omitempty"`
+	DetailsFetched     *bool                `json:"details_fetched,omitempty"`
+	VerifiedActive     *bool                `json:"verified_active,omitempty"`
+	AvailabilitySource string               `json:"availability_source,omitempty"`
+	DuplicateOf        *int                 `json:"duplicate_of"`
+	SimilarityScore    *float64             `json:"similarity_score,omitempty"`
+	Delivery           *bool                `json:"delivery,omitempty"`
+	FieldFacts         map[string]FieldFact `json:"field_facts,omitempty"`
+	Warnings           []string             `json:"warnings,omitempty"`
+	Detail             *DetailDoc           `json:"detail"`
 }
 
 // SearchDocument is the one-document output of `search --json`.
 type SearchDocument struct {
-	SchemaVersion int            `json:"schema_version"`
-	Items         []SearchItem   `json:"items"`
-	Meta          PageStats      `json:"meta"`
-	Filters       []FilterReport `json:"filters,omitempty"`
-	Facets        []Facet        `json:"facets,omitempty"`
+	SchemaVersion       int            `json:"schema_version"`
+	FetchedAt           string         `json:"fetched_at,omitempty"`
+	FromCache           *bool          `json:"from_cache,omitempty"`
+	Source              string         `json:"source,omitempty"`
+	AuthoritativeSource string         `json:"authoritative_source,omitempty"`
+	Items               []SearchItem   `json:"items"`
+	Meta                PageStats      `json:"meta"`
+	Filters             []FilterReport `json:"filters,omitempty"`
+	Facets              []Facet        `json:"facets,omitempty"`
+	Warnings            []string       `json:"warnings,omitempty"`
 }
 
 // ShowDocument is the envelope output of `show --envelope --json`.
@@ -105,37 +132,54 @@ type PriceHistory struct {
 	HasDiscount bool     `json:"has_discount"`
 }
 
+// PriceChangeEntry is one historical price change recorded by OLX on a listing.
+type PriceChangeEntry struct {
+	Price     float64 `json:"price"`
+	AmountEUR float64 `json:"amount_eur"`
+	ChangedAt *string `json:"changed_at,omitempty"`
+}
+
 // DetailDoc is schema v1 for a listing detail (also embedded in search rows).
 type DetailDoc struct {
-	SchemaVersion    int            `json:"schema_version"`
-	ID               int            `json:"id"`
-	URL              string         `json:"url"`
-	Title            string         `json:"title"`
-	Slug             string         `json:"slug,omitempty"`
-	Description      string         `json:"description"`
-	ShortDescription string         `json:"short_description,omitempty"`
-	Views            int            `json:"views"`
-	Attributes       map[string]any `json:"attributes"`
-	Price            PriceInfo      `json:"price"`
-	PriceHistory     PriceHistory   `json:"price_history"`
-	Seller           SellerInfo     `json:"seller"`
-	City             *CityInfo      `json:"city"`
-	Cities           []CityInfo     `json:"cities,omitempty"`
-	Images           []string       `json:"images"`
-	PhotoCount       int            `json:"photo_count"`
-	CreatedAt        *string        `json:"created_at"`
-	UpdatedAt        *string        `json:"updated_at"`
-	Date             *string        `json:"date"`
-	Available        bool           `json:"available"`
-	Status           string         `json:"status"`
-	ListingType      string         `json:"listing_type"`
-	State            string         `json:"state"`
-	Shipping         string         `json:"shipping,omitempty"`
-	FreeDelivery     bool           `json:"free_delivery,omitempty"`
-	DistanceKM       *float64       `json:"distance_km,omitempty"`
-	Category         *Ref           `json:"category,omitempty"`
-	Brand            *Ref           `json:"brand,omitempty"`
-	Model            *Ref           `json:"model,omitempty"`
+	SchemaVersion    int                  `json:"schema_version"`
+	ID               int                  `json:"id"`
+	URL              string               `json:"url"`
+	Title            string               `json:"title"`
+	Slug             string               `json:"slug,omitempty"`
+	Description      string               `json:"description"`
+	ShortDescription string               `json:"short_description,omitempty"`
+	Views            int                  `json:"views"`
+	Attributes       map[string]any       `json:"attributes"`
+	Price            PriceInfo            `json:"price"`
+	PriceHistory     PriceHistory         `json:"price_history"`
+	PriceChanges     []PriceChangeEntry   `json:"price_changes,omitempty"`
+	Seller           SellerInfo           `json:"seller"`
+	City             *CityInfo            `json:"city"`
+	Cities           []CityInfo           `json:"cities,omitempty"`
+	Images           []string             `json:"images"`
+	PhotoCount       int                  `json:"photo_count"`
+	CreatedAt        *string              `json:"created_at"`
+	UpdatedAt        *string              `json:"updated_at"`
+	Date             *string              `json:"date"`
+	BumpedAt         *string              `json:"bumped_at,omitempty"`
+	RefreshedAt      *string              `json:"refreshed_at,omitempty"`
+	LastSeenAt       *string              `json:"last_seen_at,omitempty"`
+	FetchedAt        *string              `json:"fetched_at,omitempty"`
+	FromCache        *bool                `json:"from_cache,omitempty"`
+	Available        bool                 `json:"available"`
+	VerifiedActive   bool                 `json:"verified_active"`
+	Source           string               `json:"source,omitempty"`
+	Status           string               `json:"status"`
+	ListingType      string               `json:"listing_type"`
+	State            string               `json:"state"`
+	Shipping         string               `json:"shipping,omitempty"`
+	FreeDelivery     bool                 `json:"free_delivery,omitempty"`
+	DistanceKM       *float64             `json:"distance_km,omitempty"`
+	Category         *Ref                 `json:"category,omitempty"`
+	Brand            *Ref                 `json:"brand,omitempty"`
+	Model            *Ref                 `json:"model,omitempty"`
+	FieldFacts       map[string]FieldFact `json:"field_facts,omitempty"`
+	Warnings         []string             `json:"warnings,omitempty"`
 }
 
 // Detail flags in the API carry no availability signal when they are absent;
@@ -174,33 +218,135 @@ func NewCityInfo(c City, cantonName string) *CityInfo {
 	return ci
 }
 
+var (
+	reDisplayRange     = regexp.MustCompile(`\d\s*[-–]\s*\d`)
+	reDisplayNumeric   = regexp.MustCompile(`[\d.,]+`)
+	reThousandsDotOnly = regexp.MustCompile(`^\d{1,3}(?:\.\d{3})+$`)
+)
+
+func isByAgreementDisplay(display string) bool {
+	s := strings.ToLower(strings.TrimSpace(display))
+	return strings.Contains(s, "dogovor") || strings.Contains(s, "na upit") || strings.Contains(s, "po zelji")
+}
+
+func parseDisplayPriceAmount(display string) (float64, bool) {
+	s := strings.TrimSpace(display)
+	if s == "" || isByAgreementDisplay(s) || reDisplayRange.MatchString(s) {
+		return 0, false
+	}
+	m := reDisplayNumeric.FindString(s)
+	if m == "" {
+		return 0, false
+	}
+	cleaned := m
+	switch {
+	case strings.Contains(cleaned, ",") && strings.Contains(cleaned, "."):
+		// European/Bosnian format e.g. 1.250,50
+		cleaned = strings.ReplaceAll(cleaned, ".", "")
+		cleaned = strings.ReplaceAll(cleaned, ",", ".")
+	case strings.Contains(cleaned, ","):
+		// Decimal comma e.g. 350,50
+		cleaned = strings.ReplaceAll(cleaned, ",", ".")
+	case reThousandsDotOnly.MatchString(cleaned):
+		// Thousands dot e.g. 1.250 or 18.500
+		cleaned = strings.ReplaceAll(cleaned, ".", "")
+	}
+	v, err := strconv.ParseFloat(cleaned, 64)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func finalisePriceInfo(p *PriceInfo, display string, byAgreement bool, priceMax float64) {
+	p.Display = strings.TrimSpace(display)
+	p.ByAgreement = byAgreement || isByAgreementDisplay(p.Display)
+	if priceMax > p.Amount && priceMax > 0 {
+		v := priceMax
+		p.PriceMax = &v
+	}
+	if p.Display != "" && !p.ByAgreement {
+		if parsed, ok := parseDisplayPriceAmount(p.Display); ok && p.Amount > 0 {
+			if math.Abs(parsed-p.Amount) > 0.5 {
+				p.Warning = fmt.Sprintf("numeric price (%.2f KM) differs from display_price (%q)", p.Amount, p.Display)
+				p.Confirmed = boolPtr(false)
+				return
+			}
+		}
+	}
+	if p.ByAgreement || p.Amount <= 0 {
+		p.Confirmed = boolPtr(false)
+		if p.Warning == "" {
+			if p.ByAgreement {
+				p.Warning = "price is by agreement / unconfirmed"
+			} else {
+				p.Warning = "positive price not confirmed"
+			}
+		}
+		return
+	}
+	if p.PriceMax != nil {
+		p.Confirmed = boolPtr(false)
+		p.Warning = fmt.Sprintf("price is a range (%.2f - %.2f KM)", p.Amount, *p.PriceMax)
+		return
+	}
+	p.Confirmed = boolPtr(true)
+}
+
 // PriceFromAd builds the price object of a search card.
 func PriceFromAd(a Ad) PriceInfo {
-	p := PriceInfo{Amount: a.Price, Currency: CurrencyKM, AmountEUR: round2(KMToEUR(a.Price))}
+	amount := a.Price
+	if amount <= 0 && a.DiscountedPrice != nil && *a.DiscountedPrice > 0 {
+		amount = *a.DiscountedPrice
+	}
+	p := PriceInfo{Amount: amount, Currency: CurrencyKM, AmountEUR: round2(KMToEUR(amount))}
 	if a.HasDiscount {
 		p.HasDiscount = true
 		p.Regular = a.OriginalPrice
-		v := a.Price
+		v := amount
 		p.Discounted = &v
 	}
+	byAgreement := amount <= 0 || (!a.ShowPrice && a.DisplayPrice != "" && isByAgreementDisplay(a.DisplayPrice))
+	finalisePriceInfo(&p, a.DisplayPrice, byAgreement, a.PriceMax)
 	return p
 }
 
 // PriceFromDetail builds the price object of a detail.
 func PriceFromDetail(d ListingDetail) PriceInfo {
-	p := PriceInfo{Amount: d.Price, Currency: CurrencyKM, AmountEUR: round2(KMToEUR(d.Price))}
-	if d.RegularPrice != nil {
-		p.Regular = d.RegularPrice
-		if d.HasListingDiscount || d.Price != *d.RegularPrice {
+	amount := d.Price
+	regular := d.RegularPrice
+	hasDiscount := d.HasDiscount || d.HasListingDiscount || d.HasEcommerceDiscount
+	if amount <= 0 && d.ListingDiscountPrice != nil && *d.ListingDiscountPrice > 0 {
+		amount = *d.ListingDiscountPrice
+	}
+	if d.HasListingDiscount && d.ListingDiscountPrice != nil && *d.ListingDiscountPrice > 0 && *d.ListingDiscountPrice < amount && regular == nil {
+		orig := amount
+		regular = &orig
+		amount = *d.ListingDiscountPrice
+		hasDiscount = true
+	}
+	p := PriceInfo{
+		Amount:         amount,
+		Currency:       CurrencyKM,
+		AmountEUR:      round2(KMToEUR(amount)),
+		PriceUpdatedAt: timeString(d.PriceUpdatedAt()),
+	}
+	if regular != nil {
+		p.Regular = regular
+		if d.HasListingDiscount || d.HasEcommerceDiscount || amount != *regular {
 			p.HasDiscount = true
-			v := d.Price
+			v := amount
 			p.Discounted = &v
 		}
 	}
 	p.DiscountEndsAt = discountEndsAtString(d.ListingDiscountEndsAt)
-	if d.HasListingDiscount && p.Regular == nil && d.ListingDiscountPrice != nil {
+	if hasDiscount && p.Regular == nil && d.ListingDiscountPrice != nil {
 		p.HasDiscount = true
+		v := *d.ListingDiscountPrice
+		p.Discounted = &v
 	}
+	byAgreement := d.PriceByAgreement || amount <= 0
+	finalisePriceInfo(&p, d.DisplayPrice, byAgreement, 0)
 	return p
 }
 
@@ -222,25 +368,32 @@ func round2(f float64) float64 {
 // NewSearchItem merges a search card with an optional hydrated detail.
 func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	item := SearchItem{
-		SchemaVersion: SchemaVersion,
-		ID:            a.ID,
-		URL:           a.URL(),
-		Title:         a.Title,
-		Price:         PriceFromAd(a),
-		Year:          a.Year,
-		KM:            a.KM,
-		Fuel:          stringPtr(a.Fuel),
-		EngineCC:      a.EngineCC,
-		PowerKW:       a.PowerKW,
-		Available:     a.IsAvailable(),
-		Status:        a.Status,
-		ListingType:   a.ListingKind(),
-		State:         a.State,
-		Images:        a.Images,
-		PhotoCount:    len(a.Images),
-		CreatedAt:     timeString(a.Date),
-		BumpedAt:      timeString(a.Date),
-		DuplicateOf:   a.DuplicateOf,
+		SchemaVersion:      SchemaVersion,
+		ID:                 a.ID,
+		URL:                a.URL(),
+		Title:              a.Title,
+		Price:              PriceFromAd(a),
+		Year:               a.Year,
+		KM:                 a.KM,
+		Fuel:               stringPtr(a.Fuel),
+		EngineCC:           a.EngineCC,
+		PowerKW:            a.PowerKW,
+		Available:          a.IsAvailable(),
+		Status:             a.Status,
+		ListingType:        a.ListingKind(),
+		State:              a.State,
+		Images:             a.Images,
+		PhotoCount:         len(a.Images),
+		CreatedAt:          timeString(a.CreatedAt),
+		BumpedAt:           timeString(a.Date),
+		RefreshedAt:        timeString(a.Date),
+		DetailsFetched:     boolPtr(false),
+		VerifiedActive:     boolPtr(false),
+		AvailabilitySource: "search_index",
+		DuplicateOf:        a.DuplicateOf,
+	}
+	if item.Price.Warning != "" {
+		item.Warnings = append(item.Warnings, item.Price.Warning)
 	}
 	if a.CategoryID != 0 || a.CategoryName != "" {
 		item.Category = &Ref{ID: a.CategoryID, Name: a.CategoryName}
@@ -301,8 +454,25 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 	}
 	item.Seller = SellerInfo{Type: a.SellerType(), Username: a.SellerUsername, ID: a.UserID}
 
+	if d == nil {
+		item.FieldFacts = ExtractFieldFacts(a, nil)
+	}
+
 	if d != nil {
 		item.Detail = NewDetailDoc(*d)
+		item.DetailsFetched = boolPtr(true)
+		item.AvailabilitySource = "detail"
+		item.FieldFacts = item.Detail.FieldFacts
+		origTitle := a.Title
+		if a.SearchTitle != "" {
+			origTitle = a.SearchTitle
+		}
+		if d.Title != "" {
+			if origTitle != "" && origTitle != d.Title {
+				item.Warnings = append(item.Warnings, fmt.Sprintf("title changed between search (%q) and detail (%q)", origTitle, d.Title))
+			}
+			item.Title = d.Title
+		}
 		if (d.Category.ID != 0 || d.Category.Name != "") && (item.Category == nil || item.Category.Name == "") {
 			c := d.Category
 			item.Category = &c
@@ -360,15 +530,37 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 				item.CustomsCleared = boolPtr(b)
 			}
 		}
+		searchPrice := item.Price.Amount
+		if a.SearchPrice != nil && *a.SearchPrice > 0 {
+			searchPrice = *a.SearchPrice
+		}
 		item.Price = PriceFromDetail(*d)
+		if searchPrice > 0 && item.Price.Amount > 0 && math.Abs(searchPrice-item.Price.Amount) > 0.01 {
+			sp := searchPrice
+			item.Price.SearchAmount = &sp
+			msg := fmt.Sprintf("price changed between search (%.2f KM) and detail (%.2f KM); using detail price", searchPrice, item.Price.Amount)
+			item.Price.Warning = msg
+			item.Warnings = append(item.Warnings, msg)
+			item.Detail.Warnings = append(item.Detail.Warnings, msg)
+		} else if item.Price.Warning != "" {
+			item.Warnings = append(item.Warnings, item.Price.Warning)
+		}
 		if item.Price.Amount > 0 && item.AreaM2 != nil && *item.AreaM2 > 0 {
 			v := round2(item.Price.Amount / *item.AreaM2)
 			item.PricePerM2 = &v
 		}
+		origStatus := a.Status
+		if a.SearchStatus != "" {
+			origStatus = a.SearchStatus
+		}
 		if d.Status != "" {
+			if origStatus != "" && !strings.EqualFold(origStatus, d.Status) {
+				item.Warnings = append(item.Warnings, fmt.Sprintf("status changed between search (%s) and detail (%s)", origStatus, d.Status))
+			}
 			item.Status = d.Status
 		}
 		item.Available = IsEffectivelyAvailable(techCatID, d.Available, item.Status)
+		item.VerifiedActive = boolPtr(item.Available)
 		if d.ListingType != "" {
 			item.ListingType = d.ListingType
 		}
@@ -386,6 +578,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		item.UpdatedAt = timeString(d.Additional.UpdatedAt)
 		if d.Date > 0 {
 			item.BumpedAt = timeString(d.Date)
+			item.RefreshedAt = timeString(d.Date)
 		}
 		item.Delivery = boolPtr(d.HasDelivery())
 		item.Seller = SellerInfo{
@@ -418,6 +611,11 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 
 // NewDetailDoc converts a wire detail into schema v1.
 func NewDetailDoc(d ListingDetail) *DetailDoc {
+	catID := d.CategoryID
+	if catID == 0 {
+		catID = d.Category.ID
+	}
+	price := PriceFromDetail(d)
 	doc := &DetailDoc{
 		SchemaVersion:    SchemaVersion,
 		ID:               d.ID,
@@ -428,7 +626,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 		ShortDescription: StripHTML(d.ShortDescription),
 		Views:            d.Views,
 		Attributes:       d.TriStateAttributes(),
-		Price:            PriceFromDetail(d),
+		Price:            price,
 		PriceHistory:     PriceHistoryFromDetail(d),
 		Seller: SellerInfo{
 			Type:            normaliseSellerType(d.User.Type),
@@ -438,18 +636,33 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 			DeliveryEnabled: boolPtr(d.User.DeliveryEnabled),
 			Medals:          d.User.Medals,
 		},
-		Images:       d.Images,
-		PhotoCount:   len(d.Images),
-		CreatedAt:    timeString(d.CreatedAt),
-		UpdatedAt:    timeString(d.Additional.UpdatedAt),
-		Date:         timeString(d.Date),
-		Available:    d.IsAvailable(),
-		Status:       d.Status,
-		ListingType:  d.ListingType,
-		State:        d.State,
-		Shipping:     d.Shipping,
-		FreeDelivery: d.FreeDelivery,
-		DistanceKM:   d.DistanceKM,
+		Images:         d.Images,
+		PhotoCount:     len(d.Images),
+		CreatedAt:      timeString(d.CreatedAt),
+		UpdatedAt:      timeString(d.Additional.UpdatedAt),
+		Date:           timeString(d.Date),
+		BumpedAt:       timeString(d.Date),
+		RefreshedAt:    timeString(d.Date),
+		Available:      d.IsAvailable(),
+		VerifiedActive: d.IsAvailable(),
+		Source:         "detail",
+		Status:         d.Status,
+		ListingType:    d.ListingType,
+		State:          d.State,
+		Shipping:       d.Shipping,
+		FreeDelivery:   d.FreeDelivery,
+		DistanceKM:     d.DistanceKM,
+		FieldFacts:     ExtractFieldFacts(Ad{ID: d.ID, Title: d.Title, CategoryID: catID, State: d.State}, &d),
+	}
+	if price.Warning != "" {
+		doc.Warnings = append(doc.Warnings, price.Warning)
+	}
+	for _, ch := range d.PriceChanges {
+		doc.PriceChanges = append(doc.PriceChanges, PriceChangeEntry{
+			Price:     ch.Price,
+			AmountEUR: round2(KMToEUR(ch.Price)),
+			ChangedAt: timeString(ch.CreatedAt),
+		})
 	}
 	if doc.CreatedAt == nil {
 		doc.CreatedAt = timeString(d.Additional.CreatedAt)
@@ -471,6 +684,34 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 		doc.Model = &d.Model
 	}
 	return doc
+}
+
+// StampFetch records when the item was fetched from OLX (or cache) onto the item
+// and any embedded DetailDoc.
+func (item *SearchItem) StampFetch(fetchedAt time.Time, fromCache bool) {
+	if item == nil || fetchedAt.IsZero() {
+		return
+	}
+	ts := fetchedAt.UTC().Format(time.RFC3339)
+	item.FetchedAt = &ts
+	item.LastSeenAt = &ts
+	item.Price.FetchedAt = &ts
+	item.FromCache = boolPtr(fromCache)
+	if item.Detail != nil {
+		item.Detail.StampFetch(fetchedAt, fromCache)
+	}
+}
+
+// StampFetch records when the detail was fetched from OLX (or cache).
+func (doc *DetailDoc) StampFetch(fetchedAt time.Time, fromCache bool) {
+	if doc == nil || fetchedAt.IsZero() {
+		return
+	}
+	ts := fetchedAt.UTC().Format(time.RFC3339)
+	doc.FetchedAt = &ts
+	doc.LastSeenAt = &ts
+	doc.Price.FetchedAt = &ts
+	doc.FromCache = boolPtr(fromCache)
 }
 
 func cityCoords(a Ad) (lat, lon float64, ok bool) {

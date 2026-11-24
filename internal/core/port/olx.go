@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -152,6 +153,19 @@ func AsAuthGateway(gateway OlxGateway) (OlxAuthGateway, bool) {
 	return ag, ok
 }
 
+// OlxCredentialExchanger is an optional outbound port that exchanges OLX.ba
+// username/password credentials for a bearer token and profile without mutating
+// the client's global/default authentication state or disk files.
+type OlxCredentialExchanger interface {
+	ExchangeCredentials(ctx context.Context, username, password, deviceName string) (token string, profile domain.UserProfile, err error)
+}
+
+// AsCredentialExchanger returns gateway as OlxCredentialExchanger when supported.
+func AsCredentialExchanger(gateway OlxGateway) (OlxCredentialExchanger, bool) {
+	ce, ok := gateway.(OlxCredentialExchanger)
+	return ce, ok
+}
+
 // ProfileConfigurable is implemented by gateways that support switching the
 // active authentication profile (e.g. via --profile or OLX_PROFILE).
 type ProfileConfigurable interface {
@@ -262,6 +276,124 @@ func ElicitorFromContext(ctx context.Context) (ElicitorFunc, bool) {
 	}
 	fn, ok := ctx.Value(elicitorContextKey{}).(ElicitorFunc)
 	return fn, ok && fn != nil
+}
+
+// RequestAuth carries per-request OLX.ba authentication context (used by
+// multi-user MCP OAuth so each user's requests run strictly under their own
+// OLX.ba token without falling back to the host's configured credentials).
+type RequestAuth struct {
+	UserID      string
+	BearerToken string
+	Username    string
+	Strict      bool
+	RequireAuth bool
+}
+
+type requestAuthContextKey struct{}
+
+// WithRequestAuth attaches per-request OLX.ba credentials to ctx.
+func WithRequestAuth(ctx context.Context, auth RequestAuth) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestAuthContextKey{}, auth)
+}
+
+// RequestAuthFromContext returns the per-request OLX.ba credentials attached to ctx, if any.
+func RequestAuthFromContext(ctx context.Context) (RequestAuth, bool) {
+	if ctx == nil {
+		return RequestAuth{}, false
+	}
+	auth, ok := ctx.Value(requestAuthContextKey{}).(RequestAuth)
+	return auth, ok
+}
+
+type noCacheContextKey struct{}
+
+// WithNoCache marks ctx so cache-capable gateways bypass disk cache reads and
+// fetch live responses from OLX (while still honoring explicit Offline mode).
+func WithNoCache(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, noCacheContextKey{}, true)
+}
+
+// NoCacheFromContext reports whether ctx requests bypassing cached reads.
+func NoCacheFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(noCacheContextKey{}).(bool)
+	return v
+}
+
+// FetchRecord captures when an HTTP/gateway response was actually fetched and
+// whether it came from the local response cache.
+type FetchRecord struct {
+	URL       string
+	FetchedAt time.Time
+	FromCache bool
+}
+
+// FetchTracker records fetch timestamps across concurrent gateway calls within
+// a single MCP or service invocation.
+type FetchTracker struct {
+	mu      sync.Mutex
+	records []FetchRecord
+}
+
+type fetchTrackerContextKey struct{}
+
+// WithFetchTracker attaches a FetchTracker to ctx so cache-aware gateways can
+// report when responses were fetched and whether they were served from cache.
+func WithFetchTracker(ctx context.Context) (context.Context, *FetchTracker) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if existing, ok := ctx.Value(fetchTrackerContextKey{}).(*FetchTracker); ok && existing != nil {
+		return ctx, existing
+	}
+	t := &FetchTracker{}
+	return context.WithValue(ctx, fetchTrackerContextKey{}, t), t
+}
+
+// RecordFetch appends a fetch observation to the FetchTracker on ctx, if any.
+func RecordFetch(ctx context.Context, rawURL string, fetchedAt time.Time, fromCache bool) {
+	if ctx == nil {
+		return
+	}
+	t, ok := ctx.Value(fetchTrackerContextKey{}).(*FetchTracker)
+	if !ok || t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.records = append(t.records, FetchRecord{
+		URL:       rawURL,
+		FetchedAt: fetchedAt.UTC(),
+		FromCache: fromCache,
+	})
+	t.mu.Unlock()
+}
+
+// LatestForSubstring returns the most recent FetchRecord whose URL contains sub.
+func (t *FetchTracker) LatestForSubstring(sub string) (FetchRecord, bool) {
+	if t == nil {
+		return FetchRecord{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := len(t.records) - 1; i >= 0; i-- {
+		if sub == "" || strings.Contains(t.records[i].URL, sub) {
+			return t.records[i], true
+		}
+	}
+	return FetchRecord{}, false
+}
+
+// Latest returns the most recent FetchRecord recorded on t.
+func (t *FetchTracker) Latest() (FetchRecord, bool) {
+	return t.LatestForSubstring("")
 }
 
 // HTTPOptions configure base URL, pacing, retries and the response cache of an

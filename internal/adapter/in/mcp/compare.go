@@ -16,15 +16,21 @@ type compareArgs struct {
 	Near         string   `json:"near,omitempty" jsonschema:"optional city name or lat,lon for distance comparison"`
 	Currency     string   `json:"currency,omitempty" jsonschema:"display currency: KM (default) or EUR"`
 	IncludeEmpty bool     `json:"include_empty,omitempty" jsonschema:"include attributes where all compared listings are unspecified"`
+	Fresh        *bool    `json:"fresh,omitempty" jsonschema:"bypass local cache and fetch live listing details (default true)"`
 }
 
 func runMCPCompare(ctx context.Context, gateway port.OlxGateway, in compareArgs) (domain.CompareDocument, error) {
+	fresh := true
+	if in.Fresh != nil {
+		fresh = *in.Fresh
+	}
 	return service.CompareListings(ctx, gateway, service.CompareOptions{
 		IDs:          in.IDs,
 		OnlyDiff:     in.OnlyDiff,
 		Near:         in.Near,
 		Currency:     in.Currency,
 		IncludeEmpty: in.IncludeEmpty,
+		Fresh:        fresh,
 	})
 }
 

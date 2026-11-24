@@ -41,21 +41,27 @@ func (c *responseCache) path(url string) string {
 
 // get returns a cached body. ttl == 0 means "no expiry" (used by --offline).
 func (c *responseCache) get(url string, ttl time.Duration) ([]byte, bool) {
+	body, _, ok := c.getWithMeta(url, ttl)
+	return body, ok
+}
+
+// getWithMeta returns a cached body together with the timestamp at which it was fetched.
+func (c *responseCache) getWithMeta(url string, ttl time.Duration) ([]byte, time.Time, bool) {
 	if c == nil || c.dir == "" {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	raw, err := os.ReadFile(c.path(url))
 	if err != nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	var e cacheEntry
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	if ttl > 0 && time.Since(e.FetchedAt) > ttl {
-		return nil, false
+		return nil, time.Time{}, false
 	}
-	return e.Body, true
+	return e.Body, e.FetchedAt, true
 }
 
 func (c *responseCache) put(url string, body []byte) {

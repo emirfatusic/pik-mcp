@@ -120,6 +120,8 @@ type ListingFilters struct {
 
 	SellerType     string
 	MinPhotos      int
+	MinPrice       *int
+	MaxPrice       *int
 	HasPrice       bool
 	HasDescription bool
 	OnlyDiscounted bool
@@ -140,10 +142,11 @@ type ListingFilters struct {
 	Require         []string
 	Delivery        bool
 
-	Near         *GeoPoint
-	RadiusKM     float64
-	CreatedSince *time.Time
-	UpdatedSince *time.Time
+	Near           *GeoPoint
+	RadiusKM       float64
+	CreatedSince   *time.Time
+	RefreshedSince *time.Time
+	UpdatedSince   *time.Time
 
 	AttrChecks []AttributeFilter
 }
@@ -189,6 +192,7 @@ func ApplyPreDetailFilters(ads []Ad, f ListingFilters) FilterResult {
 	pre.DescExcludes = nil
 	pre.Require = nil
 	pre.Delivery = false
+	pre.CreatedSince = nil
 	pre.UpdatedSince = nil
 	pre.AttrChecks = nil
 	return ApplyFilters(ads, nil, pre)
@@ -218,6 +222,16 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, brandSpec, modelSpec ent
 	if f.HasPrice {
 		verified["has_price"] = true
 		if ad.Price <= 0 {
+			return false
+		}
+	}
+	if f.MinPrice != nil && ad.Price > 0 && ad.Price < float64(*f.MinPrice) {
+		verified["min_price"] = true
+		return false
+	}
+	if f.MaxPrice != nil {
+		verified["max_price"] = true
+		if ad.Price > float64(*f.MaxPrice) {
 			return false
 		}
 	}
@@ -442,7 +456,29 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, brandSpec, modelSpec ent
 	}
 	if f.CreatedSince != nil {
 		verified["created"] = true
-		if ad.Date < f.CreatedSince.Unix() {
+		createdAt := ad.CreatedAt
+		if d != nil {
+			if d.CreatedAt > 0 {
+				createdAt = d.CreatedAt
+			} else if d.Additional.CreatedAt > 0 {
+				createdAt = d.Additional.CreatedAt
+			}
+		}
+		if createdAt > 0 {
+			if createdAt < f.CreatedSince.Unix() {
+				return false
+			}
+		} else if d != nil || ad.Date < f.CreatedSince.Unix() {
+			return false
+		}
+	}
+	if f.RefreshedSince != nil {
+		verified["refreshed"] = true
+		refreshed := ad.Date
+		if d != nil && d.Date > 0 {
+			refreshed = d.Date
+		}
+		if refreshed <= 0 || refreshed < f.RefreshedSince.Unix() {
 			return false
 		}
 	}
@@ -577,7 +613,31 @@ func mergeDetail(ad *Ad, d *ListingDetail) {
 			ad.CategoryID = d.Category.ID
 		}
 	}
+	if d.Title != "" {
+		if ad.SearchTitle == "" && ad.Title != "" && ad.Title != d.Title {
+			ad.SearchTitle = ad.Title
+		}
+		ad.Title = d.Title
+	}
+	if d.Price > 0 {
+		if ad.SearchPrice == nil && ad.Price > 0 && math.Abs(ad.Price-d.Price) > 0.01 {
+			sp := ad.Price
+			ad.SearchPrice = &sp
+		}
+		ad.Price = d.Price
+	}
+	if d.CreatedAt > 0 {
+		ad.CreatedAt = d.CreatedAt
+	} else if d.Additional.CreatedAt > 0 {
+		ad.CreatedAt = d.Additional.CreatedAt
+	}
+	if d.Date > 0 {
+		ad.Date = d.Date
+	}
 	if d.Status != "" {
+		if ad.SearchStatus == "" && ad.Status != "" && !strings.EqualFold(ad.Status, d.Status) {
+			ad.SearchStatus = ad.Status
+		}
 		ad.Status = d.Status
 	}
 	ad.Available = d.IsAvailable()
@@ -659,8 +719,31 @@ func SortAds(ads []Ad, field, order string) {
 			}
 			return *a.DistanceKM < *b.DistanceKM
 		}
-	case SortByCreatedAt, SortByRenewedAt, "created":
-		less = func(a, b Ad) bool { return a.Date < b.Date }
+	case SortByCreatedAt, "created":
+		sort.SliceStable(ads, func(i, j int) bool {
+			ai, aj := ads[i].CreatedAt, ads[j].CreatedAt
+			if ai == 0 && aj == 0 {
+				if order == SortOrderDesc {
+					return ads[i].Date > ads[j].Date
+				}
+				return ads[i].Date < ads[j].Date
+			}
+			if ai == 0 || aj == 0 {
+				return ai != 0 && aj == 0
+			}
+			if order == SortOrderDesc {
+				return ai > aj
+			}
+			return ai < aj
+		})
+		return
+	case SortByRenewedAt:
+		less = func(a, b Ad) bool {
+			if a.Date == 0 || b.Date == 0 {
+				return a.Date != 0 && b.Date == 0
+			}
+			return a.Date < b.Date
+		}
 	case SortByDiscount:
 		less = func(a, b Ad) bool { return a.DiscountPercent() < b.DiscountPercent() }
 	default:

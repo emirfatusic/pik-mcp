@@ -232,15 +232,15 @@ func applyTechDetailAttrs(out *TechSpecs, d *ListingDetail) {
 		}
 	}
 
-	// SSD capacity
-	for _, key := range []string{"ssd-kapacitet-gb", "ssd-kapacitet", "ssd", "kapacitet-ssd"} {
+	// SSD / internal storage capacity
+	for _, key := range []string{"ssd-kapacitet-gb", "ssd-kapacitet", "ssd", "kapacitet-ssd", "interna-memorija", "memorija", "kapacitet-memorije"} {
 		if out.SSDGB != nil {
 			break
 		}
 		if v, ok := attrs[key]; ok {
 			if n := parseStorageAttr(v); n != nil {
 				out.SSDGB = n
-				if out.StorageType == "" {
+				if out.StorageType == "" && strings.Contains(key, "ssd") {
 					out.StorageType = "ssd"
 				}
 			}
@@ -248,12 +248,16 @@ func applyTechDetailAttrs(out *TechSpecs, d *ListingDetail) {
 	}
 
 	// Display diagonal
-	for _, key := range []string{"display-incha", "velicina-ekrana", "dijagonala-ekrana", "ekran"} {
+	for _, key := range []string{"display-incha", "velicina-ekrana", "velicina-ekrana-inch", "dijagonala-ekrana", "ekran"} {
 		if out.DisplayInch != nil {
 			break
 		}
 		if v, ok := attrs[key]; ok {
-			if f := parseDisplayAttr(v); f != nil {
+			minInch := 10.0
+			if key == "velicina-ekrana-inch" {
+				minInch = 4.0
+			}
+			if f := parseDisplayAttrMin(v, minInch); f != nil {
 				out.DisplayInch = f
 			}
 		}
@@ -758,14 +762,18 @@ func parseStorageAttr(v any) *int {
 }
 
 func parseDisplayAttr(v any) *float64 {
-	if f := floatFromAny(v); f != nil && *f >= 10.0 && *f <= 18.5 {
+	return parseDisplayAttrMin(v, 10.0)
+}
+
+func parseDisplayAttrMin(v any, minInch float64) *float64 {
+	if f := floatFromAny(v); f != nil && *f >= minInch && *f <= 18.5 {
 		val := math.Round(*f*10) / 10
 		return &val
 	}
 	if s := stringFromAny(v); s != nil {
 		cleaned := strings.TrimSpace(strings.TrimRight(*s, `"'”`))
 		cleaned = strings.ReplaceAll(cleaned, ",", ".")
-		if f, err := strconv.ParseFloat(cleaned, 64); err == nil && f >= 10.0 && f <= 18.5 {
+		if f, err := strconv.ParseFloat(cleaned, 64); err == nil && f >= minInch && f <= 18.5 {
 			val := math.Round(f*10) / 10
 			return &val
 		}

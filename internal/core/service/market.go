@@ -316,6 +316,10 @@ type DealsRequest struct {
 	VerifyDetails     bool
 	ExactModel        bool
 	PerUnit           string // "", "auto", "price", "m2", "kvadrata"
+	CreatedSince      *time.Time
+	RefreshedSince    *time.Time
+	UpdatedSince      *time.Time
+	Fresh             bool
 	Concurrency       int
 	OnProgress        func(msg string)
 }
@@ -446,10 +450,12 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		CPU:            req.CPU,
 		MinCPUGen:      req.MinCPUGen,
 		RAMType:        req.RAMType,
-		SellerType:     req.SellerType,
-		MinPhotos:      req.MinPhotos,
-		HasPrice:       req.HasPrice,
-		HasDescription: req.HasDescription,
+		SellerType:      req.SellerType,
+		MinPhotos:       req.MinPhotos,
+		MinPrice:        req.PriceFrom,
+		MaxPrice:        req.PriceTo,
+		HasPrice:        req.HasPrice,
+		HasDescription:  req.HasDescription,
 		ExcludeNoise:    req.ExcludeNoise,
 		ExcludeForeign:  req.ExcludeForeign,
 		ExcludeTitle:    req.ExcludeTitle,
@@ -458,13 +464,16 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		ExcludeModelIDs: req.ExcludeModelIDs,
 		ExcludeModels:   req.ExcludeModels,
 		TitleContains:   req.TitleContains,
-		DescContains:   req.DescContains,
-		DescExcludes:   req.DescExcludes,
-		Require:        req.Require,
-		AttrChecks:     clientAttrChecks,
-		StrictCity:     req.StrictCity,
-		TargetCities:   targetCities,
-		OtherCities:    otherCities,
+		DescContains:    req.DescContains,
+		DescExcludes:    req.DescExcludes,
+		Require:         req.Require,
+		AttrChecks:      clientAttrChecks,
+		StrictCity:      req.StrictCity,
+		TargetCities:    targetCities,
+		OtherCities:     otherCities,
+		CreatedSince:    req.CreatedSince,
+		RefreshedSince:  req.RefreshedSince,
+		UpdatedSince:    req.UpdatedSince,
 	}
 
 	var catPtrs []*int
@@ -490,6 +499,11 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		return m
 	}
 
+	hydrateCtx, tracker := port.WithFetchTracker(ctx)
+	if req.Fresh {
+		hydrateCtx = port.WithNoCache(hydrateCtx)
+	}
+
 	seen := map[int]bool{}
 	var perCat [][]domain.Ad
 	for _, catPtr := range catPtrs {
@@ -509,7 +523,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 				PerPage:          domain.MaxPerPage,
 				Page:             page,
 			}
-			sr, err := gateway.SearchAds(ctx, q)
+			sr, err := gateway.SearchAds(hydrateCtx, q)
 			if err != nil {
 				return nil, err
 			}
@@ -556,14 +570,15 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	// Only hydrate upfront when unit pricing, exact-model lookup, or pre-benchmark detail filters require it.
 	// StrictCity / Details / ExcludeForeign detail verification happens lazily on matched deals.
 	needPreHydrate := useM2 || req.ExactModel || len(clientAttrChecks) > 0 || catFilters.NeedDetails ||
-		req.HasDescription || len(req.DescContains) > 0 || len(req.DescExcludes) > 0 || len(req.Require) > 0
+		req.HasDescription || len(req.DescContains) > 0 || len(req.DescExcludes) > 0 || len(req.Require) > 0 ||
+		req.CreatedSince != nil || req.UpdatedSince != nil
 
 	var details map[int]*domain.ListingDetail
 	if needPreHydrate {
 		if req.OnProgress != nil {
 			req.OnProgress(fmt.Sprintf("hydrating %d candidates for detailed filtering/unit pricing...", len(candidates)))
 		}
-		details = HydrateDetails(ctx, gateway, candidates, req.Concurrency, nil, nil)
+		details = HydrateDetails(hydrateCtx, gateway, candidates, req.Concurrency, nil, nil)
 		fres := domain.ApplyFilters(candidates, details, baseFilters)
 		candidates = domain.DedupeWithOptions(fres.Ads, false, domain.DedupeOptions{
 			CrossSeller: req.DedupeCrossSeller,
@@ -579,6 +594,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		if len(buckets) > 0 {
 			deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
 		}
+		stampDealsFetch(deals, tracker)
 		if !req.Details {
 			stripDealDetails(deals)
 		}
@@ -598,13 +614,14 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
 	needPostVerify := details == nil && (req.StrictCity || req.Details || req.ExcludeForeign || req.VerifyDetails)
 	if needPostVerify && len(matched) > 0 {
-		matched = verifyMatchedDeals(ctx, gateway, matched, buckets, req, baseFilters)
+		matched = verifyMatchedDeals(hydrateCtx, tracker, gateway, matched, buckets, req, baseFilters)
 	}
 
 	deals := make([]domain.DealItem, len(matched))
 	for i, m := range matched {
 		deals[i] = *m.deal
 	}
+	stampDealsFetch(deals, tracker)
 	if len(buckets) > 0 {
 		deals = domain.SelectBucketDeals(deals, buckets, req.PerBucket)
 	} else if req.Limit > 0 && len(deals) > req.Limit {
@@ -894,6 +911,22 @@ func stripDealDetails(deals []domain.DealItem) {
 	}
 }
 
+func stampDealsFetch(deals []domain.DealItem, tracker *port.FetchTracker) {
+	now := time.Now().UTC()
+	for i := range deals {
+		if deals[i].FetchedAt != nil {
+			continue
+		}
+		fetchedAt := now
+		fromCache := false
+		if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", deals[i].ID)); ok && !rec.FetchedAt.IsZero() {
+			fetchedAt = rec.FetchedAt
+			fromCache = rec.FromCache
+		}
+		deals[i].StampFetch(fetchedAt, fromCache)
+	}
+}
+
 func isGenericModelName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "ostalo", "ostali", "ostali modeli", "other", "drugo":
@@ -949,6 +982,7 @@ func buildDealBenchmarkSpec(ad domain.Ad, req DealsRequest) (brandID, modelID in
 
 func verifyMatchedDeals(
 	ctx context.Context,
+	tracker *port.FetchTracker,
 	gateway port.OlxGateway,
 	matched []dealBenchResult,
 	buckets []domain.BudgetBucket,
@@ -967,11 +1001,19 @@ func verifyMatchedDeals(
 			req.OnProgress(fmt.Sprintf("verifying details for %d top deal candidates...", len(toHydrate)))
 		}
 		postDetails := HydrateDetails(ctx, gateway, toHydrate, req.Concurrency, nil, nil)
+		now := time.Now().UTC()
 		out := make([]*dealBenchResult, len(batch))
 		for i, r := range batch {
 			d := postDetails[r.ad.ID]
 			if isEmptyStubDetail(d) {
 				cp := r
+				dealCopy := *r.deal
+				f := false
+				dealCopy.DetailsFetched = &f
+				dealCopy.VerifiedActive = &f
+				dealCopy.AvailabilitySource = "search_index"
+				dealCopy.Warnings = append(dealCopy.Warnings, "details could not be verified in this session")
+				cp.deal = &dealCopy
 				out[i] = &cp
 				continue
 			}
@@ -981,6 +1023,13 @@ func verifyMatchedDeals(
 			}
 			r.ad = fres.Ads[0]
 			r.deal.SearchItem = domain.NewSearchItem(r.ad, d)
+			fetchedAt := now
+			fromCache := false
+			if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", r.ad.ID)); ok && !rec.FetchedAt.IsZero() {
+				fetchedAt = rec.FetchedAt
+				fromCache = rec.FromCache
+			}
+			r.deal.StampFetch(fetchedAt, fromCache)
 			out[i] = &r
 		}
 		return out
@@ -1156,15 +1205,19 @@ type SimilarRequest struct {
 	MaxCandidates int
 	MaxPages      int
 	Limit         int
+	Fresh         bool
 	Concurrency   int
 }
 
 // SimilarDocument is returned by FindSimilar / MCP find_similar.
 type SimilarDocument struct {
-	SchemaVersion int                 `json:"schema_version"`
-	Source        *domain.DetailDoc   `json:"source,omitempty"`
-	Items         []domain.SearchItem `json:"items"`
-	PriceStats    *domain.PriceStats  `json:"price_stats,omitempty"`
+	SchemaVersion   int                 `json:"schema_version"`
+	FetchedAt       string              `json:"fetched_at,omitempty"`
+	SessionVerified bool                `json:"session_verified"`
+	Source          *domain.DetailDoc   `json:"source,omitempty"`
+	Items           []domain.SearchItem `json:"items"`
+	PriceStats      *domain.PriceStats  `json:"price_stats,omitempty"`
+	Warnings        []string            `json:"warnings,omitempty"`
 }
 
 // FindSimilar locates comparable listings by reference listing ID/URL or free-text query.
@@ -1185,13 +1238,18 @@ func FindSimilar(ctx context.Context, gateway port.OlxGateway, req SimilarReques
 		req.Limit = 0
 	}
 
+	liveCtx, tracker := port.WithFetchTracker(ctx)
+	if req.Fresh {
+		liveCtx = port.WithNoCache(liveCtx)
+	}
+
 	var src domain.ListingDetail
 	if req.IDOrURL != "" {
 		id, err := domain.ParseListingID(req.IDOrURL)
 		if err != nil {
 			return SimilarDocument{}, err
 		}
-		d, err := gateway.Listing(ctx, id)
+		d, err := gateway.Listing(liveCtx, id)
 		if err != nil {
 			return SimilarDocument{}, err
 		}
@@ -1288,7 +1346,7 @@ func FindSimilar(ctx context.Context, gateway port.OlxGateway, req SimilarReques
 		for i := 0; i < n; i++ {
 			toHydrate[i] = pre[i].ad
 		}
-		details = HydrateDetails(ctx, gateway, toHydrate, req.Concurrency, nil, nil)
+		details = HydrateDetails(liveCtx, gateway, toHydrate, req.Concurrency, nil, nil)
 	}
 
 	final := make([]scored, 0, len(pre))
@@ -1312,23 +1370,44 @@ func FindSimilar(ctx context.Context, gateway port.OlxGateway, req SimilarReques
 		final = final[:req.Limit]
 	}
 
+	now := time.Now().UTC()
 	finalAds := make([]domain.Ad, len(final))
 	items := make([]domain.SearchItem, len(final))
+	allVerified := len(final) > 0
 	for i, f := range final {
 		finalAds[i] = f.ad
 		item := domain.NewSearchItem(f.ad, details[f.ad.ID])
+		if item.DetailsFetched == nil || !*item.DetailsFetched {
+			allVerified = false
+		}
+		fetchedAt := now
+		fromCache := false
+		if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", f.ad.ID)); ok && !rec.FetchedAt.IsZero() {
+			fetchedAt = rec.FetchedAt
+			fromCache = rec.FromCache
+		}
+		item.StampFetch(fetchedAt, fromCache)
 		sc := math.Round(f.score*100) / 100
 		item.SimilarityScore = &sc
 		items[i] = item
 	}
 
 	doc := SimilarDocument{
-		SchemaVersion: domain.SchemaVersion,
-		Items:         items,
-		PriceStats:    domain.ComputePriceStats(finalAds),
+		SchemaVersion:   domain.SchemaVersion,
+		FetchedAt:       now.Format(time.RFC3339),
+		SessionVerified: allVerified,
+		Items:           items,
+		PriceStats:      domain.ComputePriceStats(finalAds),
 	}
 	if src.ID != 0 {
 		doc.Source = domain.NewDetailDoc(src)
+		fetchedAt := now
+		fromCache := false
+		if rec, ok := tracker.LatestForSubstring(fmt.Sprintf("/listings/%d", src.ID)); ok && !rec.FetchedAt.IsZero() {
+			fetchedAt = rec.FetchedAt
+			fromCache = rec.FromCache
+		}
+		doc.Source.StampFetch(fetchedAt, fromCache)
 	}
 	return doc, nil
 }
