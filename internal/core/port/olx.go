@@ -422,15 +422,15 @@ func DefaultBaseURL() string {
 	return DefaultOLXBaseURL
 }
 
-// DefaultHTTPOptions returns the polite defaults from the feature request:
-// about two requests per second, two in flight, a 15 minute cache and five
+// DefaultHTTPOptions returns the default transport pacing:
+// four requests per second, four in flight, a 15 minute cache and five
 // retries with backoff.
 func DefaultHTTPOptions() HTTPOptions {
 	return HTTPOptions{
 		BaseURL:     DefaultBaseURL(),
 		Timeout:     20 * time.Second,
-		RPS:         2,
-		Concurrency: 2,
+		RPS:         4,
+		Concurrency: 4,
 		CacheTTL:    15 * time.Minute,
 		MaxRetries:  5,
 		Log:         io.Discard,

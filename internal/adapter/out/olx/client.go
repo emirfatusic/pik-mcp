@@ -73,10 +73,10 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 		opts.Timeout = 20 * time.Second
 	}
 	if opts.RPS <= 0 {
-		opts.RPS = 2
+		opts.RPS = 4
 	}
 	if opts.Concurrency <= 0 {
-		opts.Concurrency = 2
+		opts.Concurrency = 4
 	}
 	if opts.MaxRetries <= 0 {
 		opts.MaxRetries = 5
