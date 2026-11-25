@@ -1,6 +1,7 @@
 package olx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -351,5 +352,147 @@ func TestLiveListingAndTaxonomyContracts(t *testing.T) {
 		} else if len(ul.Ads) == 0 {
 			t.Fatalf("live UserListings(%q) returned 0 ads for active seller", u)
 		}
+	}
+}
+
+func TestClientEndpointSpecificRateLimiters(t *testing.T) {
+	c := NewClient()
+	searchLim := c.limiterFor("https://api.olx.ba/search?q=golf")
+	listingLim := c.limiterFor("https://api.olx.ba/listings/12345")
+	otherLim := c.limiterFor("https://api.olx.ba/categories?include_all=1")
+
+	if searchLim == listingLim || searchLim == otherLim {
+		t.Fatalf("expected dedicated /search rate limiter separate from /listings and default")
+	}
+	if float64(searchLim.Limit()) != defaultSearchRPS || searchLim.Burst() != defaultSearchBurst {
+		t.Fatalf("/search limiter = (%v RPS, burst %d), want (%v, %d)",
+			searchLim.Limit(), searchLim.Burst(), defaultSearchRPS, defaultSearchBurst)
+	}
+	if float64(listingLim.Limit()) != defaultListingRPS || listingLim.Burst() != defaultListingBurst {
+		t.Fatalf("/listings/:id limiter = (%v RPS, burst %d), want (%v, %d)",
+			listingLim.Limit(), listingLim.Burst(), defaultListingRPS, defaultListingBurst)
+	}
+	if float64(otherLim.Limit()) != defaultGeneralRPS {
+		t.Fatalf("default limiter = %v RPS, want %v", otherLim.Limit(), defaultGeneralRPS)
+	}
+}
+
+func TestClientGlobal429CooldownFailFast(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "37")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+	}))
+	defer srv.Close()
+
+	client := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		NoCache:     true,
+		RPS:         100,
+		Concurrency: 4,
+		MaxRetries:  3,
+		Timeout:     2 * time.Second,
+	})
+
+	// First request triggers 429 Retry-After: 37 -> fails fast and sets global cooldown.
+	_, err := client.SearchAds(context.Background(), domain.SearchQuery{Keyword: "golf"})
+	if !errors.Is(err, port.ErrRateLimited) {
+		t.Fatalf("expected ErrRateLimited on first call, got %v", err)
+	}
+	var apiErr *port.APIError
+	if !errors.As(err, &apiErr) || apiErr.RetryAfter < 30*time.Second {
+		t.Fatalf("expected structured APIError with RetryAfter ~37s, got %+v", apiErr)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected 1 HTTP hit on first call, got %d", got)
+	}
+
+	// Second request (even to a different endpoint) must fail fast WITHOUT hitting the server.
+	start := time.Now()
+	_, err2 := client.Listing(context.Background(), 999)
+	elapsed := time.Since(start)
+	if !errors.Is(err2, port.ErrRateLimited) {
+		t.Fatalf("expected ErrRateLimited on cooldown fail-fast, got %v", err2)
+	}
+	if !strings.Contains(err2.Error(), "retry_after_seconds=") {
+		t.Fatalf("expected retry_after_seconds in cooldown error, got %q", err2.Error())
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected 0 additional HTTP hits during global cooldown, got total %d", got)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("global cooldown fail-fast took %s, want < 500ms", elapsed)
+	}
+}
+
+func TestClientEndpointAwareInMemoryCacheAndLatencyLog(t *testing.T) {
+	var catHits, searchHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/categories":
+			catHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": 18, "name": "Automobili"}}})
+		case "/search":
+			searchHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": 1, "title": "Golf", "price": 5000}},
+				"meta": map[string]any{"total": 1, "last_page": 1, "current_page": 1, "per_page": 20},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	var logBuf bytes.Buffer
+	client := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		CacheDir:    t.TempDir(),
+		CacheTTL:    15 * time.Minute,
+		RPS:         100,
+		Concurrency: 4,
+		MaxRetries:  0,
+	})
+	client.SetLatencyLog(&logBuf)
+
+	// Verify endpoint-aware TTLs.
+	cfg := client.options()
+	if got := client.cacheTTLFor(srv.URL+"/categories?include_all=1", cfg); got != 24*time.Hour {
+		t.Fatalf("categories TTL = %s, want 24h", got)
+	}
+	if got := client.cacheTTLFor(srv.URL+"/search?q=golf", cfg); got != 3*time.Minute {
+		t.Fatalf("search TTL = %s, want 3m", got)
+	}
+	if got := client.cacheTTLFor(srv.URL+"/listings/123", cfg); got != 7*time.Minute {
+		t.Fatalf("listing TTL = %s, want 7m", got)
+	}
+
+	// Second Categories call should hit in-memory cache (only 1 HTTP request).
+	if _, err := client.Categories(context.Background()); err != nil {
+		t.Fatalf("Categories 1: %v", err)
+	}
+	if _, err := client.Categories(context.Background()); err != nil {
+		t.Fatalf("Categories 2: %v", err)
+	}
+	if catHits.Load() != 1 {
+		t.Fatalf("expected 1 HTTP hit for cached Categories, got %d", catHits.Load())
+	}
+
+	// Second SearchAds call (without WithNoCache) should hit short-TTL cache.
+	if _, err := client.SearchAds(context.Background(), domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("SearchAds 1: %v", err)
+	}
+	if _, err := client.SearchAds(context.Background(), domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("SearchAds 2: %v", err)
+	}
+	if searchHits.Load() != 1 {
+		t.Fatalf("expected 1 HTTP hit for cached SearchAds, got %d", searchHits.Load())
+	}
+
+	// Verify latency log contains ms timing.
+	if !strings.Contains(logBuf.String(), "ms)") || !strings.Contains(logBuf.String(), "GET ") {
+		t.Fatalf("expected HTTP latency log with ms timing, got %q", logBuf.String())
 	}
 }

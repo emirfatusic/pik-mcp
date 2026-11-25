@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -200,6 +201,9 @@ func HydrateDetails(
 		go func() {
 			defer wg.Done()
 			for ad := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				d, err := gateway.Listing(ctx, ad.ID)
 				mu.Lock()
 				if err != nil {
@@ -316,60 +320,84 @@ type DealsRequest struct {
 	VerifyDetails     bool
 	ExactModel        bool
 	PerUnit           string // "", "auto", "price", "m2", "kvadrata"
-	CreatedSince      *time.Time
-	RefreshedSince    *time.Time
-	UpdatedSince      *time.Time
-	Fresh             bool
-	Concurrency       int
-	OnProgress        func(msg string)
+	CreatedSince        *time.Time
+	RefreshedSince      *time.Time
+	UpdatedSince        *time.Time
+	Fresh               bool
+	Concurrency         int
+	TimeBudget          time.Duration // optional soft time limit (0 = unlimited); returns partial results when exceeded
+	MaxBenchmarkQueries int           // optional cap on unique peer benchmark search queries (0 = unlimited)
+	OnProgress          func(msg string)
+}
+
+// DealsOutcome bundles discovered deals with execution metadata (including
+// whether the scan stopped early due to a time budget, query cap, or rate limit).
+type DealsOutcome struct {
+	Items            []domain.DealItem
+	Partial          bool
+	PartialReason    string
+	Warnings         []string
+	PagesFetched     int
+	BenchmarkQueries int
 }
 
 // FindDeals searches candidates and benchmarks them either against peer prices
 // (year-scoped for vehicles) or, for real-estate unit pricing, against KM/m²
 // peers in the same category (and condition when >=3 peers match).
 func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) ([]domain.DealItem, error) {
+	out, err := FindDealsWithMeta(ctx, gateway, req)
+	if err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// FindDealsWithMeta runs FindDeals and also reports partial-execution metadata
+// when a soft TimeBudget, MaxBenchmarkQueries cap, or mid-scan rate limit cuts
+// the scan short.
+func FindDealsWithMeta(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (DealsOutcome, error) {
 	if req.MinDiscount < -99 || req.MinDiscount >= 100 {
-		return nil, fmt.Errorf("min_discount must be between -99 and 99")
+		return DealsOutcome{}, fmt.Errorf("min_discount must be between -99 and 99")
 	}
 	if req.MaxCandidates < 0 {
-		return nil, fmt.Errorf("max_candidates must be zero or positive")
+		return DealsOutcome{}, fmt.Errorf("max_candidates must be zero or positive")
 	}
 	if req.Limit < 0 {
-		return nil, fmt.Errorf("limit must be zero or positive")
+		return DealsOutcome{}, fmt.Errorf("limit must be zero or positive")
 	}
 	if req.PerBucket < 0 {
-		return nil, fmt.Errorf("per_bucket must be zero or positive")
+		return DealsOutcome{}, fmt.Errorf("per_bucket must be zero or positive")
 	}
 	perUnit := strings.ToLower(strings.TrimSpace(req.PerUnit))
 	switch perUnit {
 	case "", "auto", "price", "m2", "kvadrata":
 	default:
-		return nil, fmt.Errorf("per_unit must be auto, price, or m2, got %q", req.PerUnit)
+		return DealsOutcome{}, fmt.Errorf("per_unit must be auto, price, or m2, got %q", req.PerUnit)
 	}
 
 	buckets, err := domain.ParseBudgetBuckets(req.Buckets, req.PriceFrom, req.PriceTo)
 	if err != nil {
-		return nil, err
+		return DealsOutcome{}, err
 	}
 
 	for _, pat := range req.ExcludeTitle {
 		if err := domain.ValidateTextPattern(pat); err != nil {
-			return nil, fmt.Errorf("exclude_title: %w", err)
+			return DealsOutcome{}, fmt.Errorf("exclude_title: %w", err)
 		}
 	}
 	for _, pat := range req.TitleContains {
 		if err := domain.ValidateTextPattern(pat); err != nil {
-			return nil, fmt.Errorf("title_contains: %w", err)
+			return DealsOutcome{}, fmt.Errorf("title_contains: %w", err)
 		}
 	}
 	for _, pat := range req.DescContains {
 		if err := domain.ValidateTextPattern(pat); err != nil {
-			return nil, fmt.Errorf("desc_contains: %w", err)
+			return DealsOutcome{}, fmt.Errorf("desc_contains: %w", err)
 		}
 	}
 	for _, pat := range req.DescExcludes {
 		if err := domain.ValidateTextPattern(pat); err != nil {
-			return nil, fmt.Errorf("desc_excludes: %w", err)
+			return DealsOutcome{}, fmt.Errorf("desc_excludes: %w", err)
 		}
 	}
 
@@ -378,10 +406,31 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		v := req.CategoryIDs[0]
 		singleCat = &v
 	} else if len(req.AttrSpecs) > 0 {
-		return nil, fmt.Errorf("--attr requires exactly one category")
+		return DealsOutcome{}, fmt.Errorf("--attr requires exactly one category")
 	}
 
-	catFilters, err := ResolveCategoryFilters(ctx, gateway, singleCat, req.AttrSpecs, DerivedFilterInput{
+	budgetCtx := ctx
+	var cancelBudget context.CancelFunc
+	if req.TimeBudget > 0 {
+		budgetCtx, cancelBudget = context.WithTimeout(ctx, req.TimeBudget)
+		defer cancelBudget()
+	}
+	budgetExpired := func() bool {
+		return req.TimeBudget > 0 && budgetCtx.Err() != nil && ctx.Err() == nil
+	}
+
+	var outcome DealsOutcome
+	markPartial := func(reason, warning string) {
+		outcome.Partial = true
+		if outcome.PartialReason == "" {
+			outcome.PartialReason = reason
+		}
+		if warning != "" {
+			outcome.Warnings = append(outcome.Warnings, warning)
+		}
+	}
+
+	catFilters, err := ResolveCategoryFilters(budgetCtx, gateway, singleCat, req.AttrSpecs, DerivedFilterInput{
 		Fuel:         req.Fuel,
 		Transmission: req.Transmission,
 		MinYear:      req.MinYear,
@@ -392,7 +441,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		MaxPower:     req.MaxPower,
 	}, nil)
 	if err != nil {
-		return nil, err
+		return DealsOutcome{}, err
 	}
 	serverAttrs := catFilters.ServerAttrs
 	clientAttrChecks := catFilters.ClientAttrChecks
@@ -423,11 +472,11 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		}
 	}
 
-	citiesByID := LoadAllCities(ctx, gateway)
-	catNames := LoadCategoryNames(ctx, gateway)
+	citiesByID := LoadAllCities(budgetCtx, gateway)
+	catNames := LoadCategoryNames(budgetCtx, gateway)
 	var targetCities, otherCities []string
 	if req.StrictCity && len(req.CityIDs) > 0 {
-		targetCities, otherCities = ResolveStrictCityNames(ctx, gateway, req.CityIDs, citiesByID)
+		targetCities, otherCities = ResolveStrictCityNames(budgetCtx, gateway, req.CityIDs, citiesByID)
 	}
 
 	availMode := domain.AvailabilityAvailable
@@ -499,16 +548,25 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		return m
 	}
 
-	hydrateCtx, tracker := port.WithFetchTracker(ctx)
+	hydrateCtx, tracker := port.WithFetchTracker(budgetCtx)
 	if req.Fresh {
 		hydrateCtx = port.WithNoCache(hydrateCtx)
 	}
 
 	seen := map[int]bool{}
 	var perCat [][]domain.Ad
+	stopScanning := false
 	for _, catPtr := range catPtrs {
+		if stopScanning {
+			break
+		}
 		var group []domain.Ad
 		for page := 1; page <= maxPages; page++ {
+			if budgetCtx.Err() != nil {
+				markPartial("time_budget_exceeded", fmt.Sprintf("stopped scanning after %d page(s) because time budget (%s) was reached", outcome.PagesFetched, req.TimeBudget))
+				stopScanning = true
+				break
+			}
 			q := domain.SearchQuery{
 				Keyword:          req.Keyword,
 				CategoryID:       catPtr,
@@ -525,8 +583,19 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 			}
 			sr, err := gateway.SearchAds(hydrateCtx, q)
 			if err != nil {
-				return nil, err
+				if budgetExpired() {
+					markPartial("time_budget_exceeded", fmt.Sprintf("stopped scanning after %d page(s) because time budget (%s) was reached", outcome.PagesFetched, req.TimeBudget))
+					stopScanning = true
+					break
+				}
+				if errors.Is(err, port.ErrRateLimited) && outcome.PagesFetched > 0 {
+					markPartial("rate_limited", fmt.Sprintf("stopped scanning after %d page(s) due to OLX rate limit: %v", outcome.PagesFetched, err))
+					stopScanning = true
+					break
+				}
+				return DealsOutcome{}, err
 			}
+			outcome.PagesFetched++
 			for _, ad := range sr.Ads {
 				if seen[ad.ID] {
 					continue
@@ -564,7 +633,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 
 	candidates := interleaveCandidates(perCat, req.MaxCandidates)
 	if len(candidates) == 0 {
-		return nil, nil
+		return outcome, nil
 	}
 
 	// Only hydrate upfront when unit pricing, exact-model lookup, or pre-benchmark detail filters require it.
@@ -575,14 +644,21 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 
 	var details map[int]*domain.ListingDetail
 	if needPreHydrate {
-		if req.OnProgress != nil {
-			req.OnProgress(fmt.Sprintf("hydrating %d candidates for detailed filtering/unit pricing...", len(candidates)))
+		if budgetCtx.Err() != nil {
+			markPartial("time_budget_exceeded", "skipped candidate detail hydration because time budget was reached")
+		} else {
+			if req.OnProgress != nil {
+				req.OnProgress(fmt.Sprintf("hydrating %d candidates for detailed filtering/unit pricing...", len(candidates)))
+			}
+			details = HydrateDetails(hydrateCtx, gateway, candidates, req.Concurrency, nil, nil)
+			if budgetExpired() && len(details) < len(candidates) {
+				markPartial("time_budget_exceeded", fmt.Sprintf("hydrated %d/%d candidates before time budget was reached", len(details), len(candidates)))
+			}
+			fres := domain.ApplyFilters(candidates, details, baseFilters)
+			candidates = domain.DedupeWithOptions(fres.Ads, false, domain.DedupeOptions{
+				CrossSeller: req.DedupeCrossSeller,
+			}).Ads
 		}
-		details = HydrateDetails(hydrateCtx, gateway, candidates, req.Concurrency, nil, nil)
-		fres := domain.ApplyFilters(candidates, details, baseFilters)
-		candidates = domain.DedupeWithOptions(fres.Ads, false, domain.DedupeOptions{
-			CrossSeller: req.DedupeCrossSeller,
-		}).Ads
 	}
 
 	if useM2 {
@@ -598,7 +674,8 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 		if !req.Details {
 			stripDealDetails(deals)
 		}
-		return deals, nil
+		outcome.Items = deals
+		return outcome, nil
 	}
 
 	if req.OnProgress != nil {
@@ -609,12 +686,33 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	if catFilters.HaveSet && singleCat != nil {
 		attrSets[*singleCat] = catFilters.AttrSet
 	}
-	matched := benchmarkPriceCandidates(ctx, gateway, candidates, details, req, availMode, attrSets)
+	matched, benchMeta := benchmarkPriceCandidates(budgetCtx, gateway, candidates, details, req, availMode, attrSets)
+	outcome.BenchmarkQueries = benchMeta.queries
+	if benchMeta.hitBudget {
+		markPartial("time_budget_exceeded", fmt.Sprintf("stopped market benchmarking after %d queries because time budget (%s) was reached", benchMeta.queries, req.TimeBudget))
+	}
+	if benchMeta.hitCap {
+		markPartial("benchmark_query_cap_reached", fmt.Sprintf("stopped market benchmarking at cap of %d unique benchmark queries", req.MaxBenchmarkQueries))
+	}
+	if benchMeta.rateLimited {
+		markPartial("rate_limited", "some benchmark queries were skipped due to OLX rate limiting")
+	}
 
 	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
 	needPostVerify := details == nil && (req.StrictCity || req.Details || req.ExcludeForeign || req.VerifyDetails)
 	if needPostVerify && len(matched) > 0 {
-		matched = verifyMatchedDeals(hydrateCtx, tracker, gateway, matched, buckets, req, baseFilters)
+		if budgetCtx.Err() != nil {
+			markPartial("time_budget_exceeded", "skipped detail verification of matched deals because time budget was reached")
+			for i := range matched {
+				f := false
+				matched[i].deal.DetailsFetched = &f
+				matched[i].deal.VerifiedActive = &f
+				matched[i].deal.AvailabilitySource = "search_index"
+				matched[i].deal.Warnings = append(matched[i].deal.Warnings, "details not verified (time budget reached)")
+			}
+		} else {
+			matched = verifyMatchedDeals(hydrateCtx, tracker, gateway, matched, buckets, req, baseFilters)
+		}
 	}
 
 	deals := make([]domain.DealItem, len(matched))
@@ -630,13 +728,23 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 	if !req.Details {
 		stripDealDetails(deals)
 	}
-	return deals, nil
+	outcome.Items = deals
+	return outcome, nil
 }
 
 type dealBenchResult struct {
 	ad   domain.Ad
 	deal *domain.DealItem
 }
+
+type benchmarkMeta struct {
+	queries     int
+	hitCap      bool
+	hitBudget   bool
+	rateLimited bool
+}
+
+var errBenchmarkCapReached = errors.New("benchmark query cap reached")
 
 func benchmarkPriceCandidates(
 	ctx context.Context,
@@ -646,9 +754,9 @@ func benchmarkPriceCandidates(
 	req DealsRequest,
 	availMode domain.AvailabilityMode,
 	attrSets map[int]domain.AttributeSet,
-) []dealBenchResult {
+) ([]dealBenchResult, benchmarkMeta) {
 	if len(candidates) == 0 {
-		return nil
+		return nil, benchmarkMeta{}
 	}
 	if attrSets == nil {
 		attrSets = map[int]domain.AttributeSet{}
@@ -694,6 +802,10 @@ func benchmarkPriceCandidates(
 	}
 	var benchMu sync.Mutex
 	benchCache := map[benchKey]*benchEntry{}
+	var hitCap atomic.Bool
+	var hitBudget atomic.Bool
+	var hitRateLimit atomic.Bool
+	var uniqueQueries atomic.Int64
 
 	fetchBenchmarkPeers := func(key benchKey, q domain.SearchQuery) ([]domain.Ad, error) {
 		benchMu.Lock()
@@ -702,10 +814,21 @@ func benchmarkPriceCandidates(
 			<-e.done
 			return e.ads, e.err
 		}
+		if ctx.Err() != nil {
+			benchMu.Unlock()
+			hitBudget.Store(true)
+			return nil, ctx.Err()
+		}
+		if req.MaxBenchmarkQueries > 0 && len(benchCache) >= req.MaxBenchmarkQueries {
+			benchMu.Unlock()
+			hitCap.Store(true)
+			return nil, errBenchmarkCapReached
+		}
 		e := &benchEntry{done: make(chan struct{})}
 		benchCache[key] = e
 		benchMu.Unlock()
 
+		uniqueQueries.Add(1)
 		sr, err := gateway.SearchAds(ctx, q)
 		if err == nil {
 			for j := range sr.Ads {
@@ -715,6 +838,13 @@ func benchmarkPriceCandidates(
 				sr.Ads[j].Enrich()
 			}
 			e.ads = sr.Ads
+		} else {
+			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				hitBudget.Store(true)
+			}
+			if errors.Is(err, port.ErrRateLimited) {
+				hitRateLimit.Store(true)
+			}
 		}
 		e.err = err
 		close(e.done)
@@ -763,8 +893,17 @@ func benchmarkPriceCandidates(
 		go func() {
 			defer wg.Done()
 			defer reportProgress()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				hitBudget.Store(true)
+				return
+			}
+			if ctx.Err() != nil {
+				hitBudget.Store(true)
+				return
+			}
 
 			brandID, modelID, query, benchLabel, ok := buildDealBenchmarkSpec(ad, req)
 			if !ok {
@@ -902,7 +1041,12 @@ func benchmarkPriceCandidates(
 	sort.SliceStable(matched, func(i, j int) bool {
 		return matched[i].deal.VsMarketPct > matched[j].deal.VsMarketPct
 	})
-	return matched
+	return matched, benchmarkMeta{
+		queries:     int(uniqueQueries.Load()),
+		hitCap:      hitCap.Load(),
+		hitBudget:   hitBudget.Load(),
+		rateLimited: hitRateLimit.Load(),
+	}
 }
 
 func stripDealDetails(deals []domain.DealItem) {

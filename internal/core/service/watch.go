@@ -610,7 +610,7 @@ func annotateWatchDeals(
 			ModelIDs:    query.ModelIDs,
 			MinDiscount: minDiscount,
 		}
-		matched := benchmarkPriceCandidates(ctx, gateway, candidates, nil, req, availMode, nil)
+		matched, _ := benchmarkPriceCandidates(ctx, gateway, candidates, nil, req, availMode, nil)
 		for _, m := range matched {
 			if m.deal != nil {
 				dealsByID[m.deal.ID] = *m.deal

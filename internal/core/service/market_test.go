@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
@@ -163,5 +166,110 @@ func TestFindDealsEmitsBenchmarkCompletionProgress(t *testing.T) {
 	}
 	if !sawCompletion {
 		t.Fatalf("expected benchmark completion progress message, got %v", progress)
+	}
+}
+
+func TestFindDealsWithMetaTimeBudgetPartialReturn(t *testing.T) {
+	cat := 31
+	var pageCalls atomic.Int32
+	gw := &discoveryMock{
+		searchFn: func(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+			if q.Keyword != "" {
+				// Benchmark query: quick response
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 1, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 500, State: "used", Available: true, Status: "active"},
+						{ID: 2, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 700, State: "used", Available: true, Status: "active"},
+						{ID: 3, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 720, State: "used", Available: true, Status: "active"},
+						{ID: 4, CategoryID: cat, Title: "Samsung Galaxy S24", Price: 750, State: "used", Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 1, Total: 4, PerPage: 40},
+				}, nil
+			}
+			n := pageCalls.Add(1)
+			if n == 2 {
+				// Simulate slow page 2 exceeding the internal time budget.
+				select {
+				case <-time.After(500 * time.Millisecond):
+				case <-ctx.Done():
+					return domain.SearchResult{}, ctx.Err()
+				}
+			}
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: int(n), CategoryID: cat, Title: "Samsung Galaxy S24", Price: 500, State: "used", Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{CurrentPage: q.Page, LastPage: 5, Total: 5, PerPage: 40},
+			}, nil
+		},
+	}
+
+	outcome, err := FindDealsWithMeta(context.Background(), gw, DealsRequest{
+		CategoryIDs:   []int{cat},
+		HasPrice:      true,
+		ExcludeNoise:  true,
+		VerifyDetails: false,
+		MinDiscount:   15,
+		MaxPages:      5,
+		TimeBudget:    80 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("FindDealsWithMeta should return partial result instead of error, got: %v", err)
+	}
+	if !outcome.Partial || outcome.PartialReason != "time_budget_exceeded" {
+		t.Fatalf("expected Partial=true reason=time_budget_exceeded, got %+v", outcome)
+	}
+	if outcome.PagesFetched != 1 {
+		t.Fatalf("expected 1 page fetched before budget expired, got %d", outcome.PagesFetched)
+	}
+}
+
+func TestFindDealsWithMetaBenchmarkQueryCap(t *testing.T) {
+	cat := 31
+	var benchCalls atomic.Int32
+	gw := &discoveryMock{
+		searchFn: func(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+			if q.Keyword != "" {
+				benchCalls.Add(1)
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 100, CategoryID: cat, Title: q.Keyword, Price: 700, State: "used", Available: true, Status: "active"},
+						{ID: 101, CategoryID: cat, Title: q.Keyword, Price: 750, State: "used", Available: true, Status: "active"},
+						{ID: 102, CategoryID: cat, Title: q.Keyword, Price: 800, State: "used", Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 1, Total: 3, PerPage: 40},
+				}, nil
+			}
+			ads := make([]domain.Ad, 0, 5)
+			for i := 1; i <= 5; i++ {
+				ads = append(ads, domain.Ad{
+					ID: i, CategoryID: cat, Title: fmt.Sprintf("ModelX%d Pro", i), Price: 500, State: "used", Available: true, Status: "active",
+				})
+			}
+			return domain.SearchResult{
+				Ads:  ads,
+				Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 1, Total: len(ads), PerPage: 40},
+			}, nil
+		},
+	}
+
+	outcome, err := FindDealsWithMeta(context.Background(), gw, DealsRequest{
+		CategoryIDs:         []int{cat},
+		HasPrice:            true,
+		ExcludeNoise:        true,
+		VerifyDetails:       false,
+		MinDiscount:         15,
+		MaxPages:            1,
+		Concurrency:         1,
+		MaxBenchmarkQueries: 2,
+	})
+	if err != nil {
+		t.Fatalf("FindDealsWithMeta: %v", err)
+	}
+	if !outcome.Partial || outcome.PartialReason != "benchmark_query_cap_reached" {
+		t.Fatalf("expected Partial=true reason=benchmark_query_cap_reached, got %+v", outcome)
+	}
+	if got := benchCalls.Load(); got != 2 {
+		t.Fatalf("expected at most 2 benchmark queries, got %d", got)
 	}
 }

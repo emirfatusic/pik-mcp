@@ -42,6 +42,7 @@ func envTruthy(v string) bool {
 }
 
 func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
+	port.ConfigureLatencyLog(gateway, os.Stderr)
 	enableWrites := c.EnableWrites || envTruthy(os.Getenv("OLX_MCP_ENABLE_WRITES"))
 	// In OAuth mode, write tools are always registered and gated per-user by
 	// each user's chosen OAuth scope ("read" vs "read write").

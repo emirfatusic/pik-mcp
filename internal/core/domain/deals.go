@@ -156,6 +156,8 @@ type DealsDocument struct {
 	SchemaVersion   int        `json:"schema_version"`
 	FetchedAt       string     `json:"fetched_at,omitempty"`
 	SessionVerified bool       `json:"session_verified"`
+	Partial         bool       `json:"partial,omitempty"`
+	PartialReason   string     `json:"partial_reason,omitempty"`
 	Items           []DealItem `json:"items"`
 	Warnings        []string   `json:"warnings,omitempty"`
 }

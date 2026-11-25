@@ -53,12 +53,13 @@ var (
 // the status code, method, endpoint, and a bounded error snippet alongside a
 // sentinel error for errors.Is matching.
 type APIError struct {
-	Status   int
-	Method   string
-	Endpoint string
-	Message  string
-	Body     string
-	Err      error
+	Status     int
+	Method     string
+	Endpoint   string
+	Message    string
+	Body       string
+	RetryAfter time.Duration
+	Err        error
 }
 
 // Error implements error.
@@ -403,6 +404,8 @@ type HTTPOptions struct {
 	BaseURL     string
 	Timeout     time.Duration
 	RPS         float64
+	SearchRPS   float64
+	ListingRPS  float64
 	Concurrency int
 	CacheDir    string
 	CacheTTL    time.Duration
@@ -423,17 +426,31 @@ func DefaultBaseURL() string {
 }
 
 // DefaultHTTPOptions returns the default transport pacing:
-// four requests per second, four in flight, a 15 minute cache and five
+// 1.25 RPS (burst 3) for /search, 2.5 RPS (burst 4) for /listings/:id,
+// 2.5 RPS general default, four in flight, endpoint-aware caching, and five
 // retries with backoff.
 func DefaultHTTPOptions() HTTPOptions {
 	return HTTPOptions{
 		BaseURL:     DefaultBaseURL(),
 		Timeout:     20 * time.Second,
-		RPS:         4,
+		RPS:         2.5,
 		Concurrency: 4,
 		CacheTTL:    15 * time.Minute,
 		MaxRetries:  5,
 		Log:         io.Discard,
+	}
+}
+
+// LatencyLogConfigurable is implemented by gateways that can emit per-request
+// HTTP latency telemetry without overriding other transport options.
+type LatencyLogConfigurable interface {
+	SetLatencyLog(w io.Writer)
+}
+
+// ConfigureLatencyLog enables HTTP latency logging on gateway when supported.
+func ConfigureLatencyLog(gateway OlxGateway, w io.Writer) {
+	if c, ok := gateway.(LatencyLogConfigurable); ok {
+		c.SetLatencyLog(w)
 	}
 }
 

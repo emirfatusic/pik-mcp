@@ -7,13 +7,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
-// responseCache stores raw response bodies keyed by URL. It is intentionally
-// tiny: one JSON file per request, atomic rename on write, no eviction.
+const maxMemCacheEntries = 512
+
+// responseCache stores raw response bodies keyed by URL in a bounded in-memory
+// map backed by an on-disk cache (one JSON file per request, atomic rename).
 type responseCache struct {
-	dir string
+	dir      string
+	disabled bool
+
+	mu  sync.RWMutex
+	mem map[string]cacheEntry
 }
 
 type cacheEntry struct {
@@ -24,14 +31,17 @@ type cacheEntry struct {
 
 func newResponseCache(dir string, disabled bool) *responseCache {
 	if disabled {
-		return &responseCache{}
+		return &responseCache{disabled: true}
 	}
 	if dir == "" {
 		if base, err := os.UserCacheDir(); err == nil {
 			dir = filepath.Join(base, "olx-ba", "http")
 		}
 	}
-	return &responseCache{dir: dir}
+	return &responseCache{
+		dir: dir,
+		mem: make(map[string]cacheEntry),
+	}
 }
 
 func (c *responseCache) path(url string) string {
@@ -47,7 +57,26 @@ func (c *responseCache) get(url string, ttl time.Duration) ([]byte, bool) {
 
 // getWithMeta returns a cached body together with the timestamp at which it was fetched.
 func (c *responseCache) getWithMeta(url string, ttl time.Duration) ([]byte, time.Time, bool) {
-	if c == nil || c.dir == "" {
+	if c == nil || c.disabled {
+		return nil, time.Time{}, false
+	}
+
+	c.mu.RLock()
+	if e, ok := c.mem[url]; ok {
+		c.mu.RUnlock()
+		if ttl == 0 || time.Since(e.FetchedAt) <= ttl {
+			cp := make([]byte, len(e.Body))
+			copy(cp, e.Body)
+			return cp, e.FetchedAt, true
+		}
+		c.mu.Lock()
+		delete(c.mem, url)
+		c.mu.Unlock()
+	} else {
+		c.mu.RUnlock()
+	}
+
+	if c.dir == "" {
 		return nil, time.Time{}, false
 	}
 	raw, err := os.ReadFile(c.path(url))
@@ -61,17 +90,51 @@ func (c *responseCache) getWithMeta(url string, ttl time.Duration) ([]byte, time
 	if ttl > 0 && time.Since(e.FetchedAt) > ttl {
 		return nil, time.Time{}, false
 	}
+	c.memPut(url, e)
 	return e.Body, e.FetchedAt, true
 }
 
+func (c *responseCache) memPut(url string, e cacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.mem == nil {
+		c.mem = make(map[string]cacheEntry)
+	}
+	if _, exists := c.mem[url]; !exists && len(c.mem) >= maxMemCacheEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range c.mem {
+			if oldestKey == "" || v.FetchedAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.FetchedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(c.mem, oldestKey)
+		}
+	}
+	bodyCopy := make([]byte, len(e.Body))
+	copy(bodyCopy, e.Body)
+	c.mem[url] = cacheEntry{
+		URL:       url,
+		FetchedAt: e.FetchedAt,
+		Body:      bodyCopy,
+	}
+}
+
 func (c *responseCache) put(url string, body []byte) {
-	if c == nil || c.dir == "" {
+	if c == nil || c.disabled {
+		return
+	}
+	now := time.Now()
+	c.memPut(url, cacheEntry{URL: url, FetchedAt: now, Body: body})
+	if c.dir == "" {
 		return
 	}
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
 		return
 	}
-	raw, err := json.Marshal(cacheEntry{URL: url, FetchedAt: time.Now(), Body: body})
+	raw, err := json.Marshal(cacheEntry{URL: url, FetchedAt: now, Body: body})
 	if err != nil {
 		return
 	}
@@ -94,7 +157,13 @@ func (c *responseCache) put(url string, body []byte) {
 
 // deleteURL removes a single cached entry by exact URL.
 func (c *responseCache) deleteURL(url string) {
-	if c == nil || c.dir == "" || url == "" {
+	if c == nil || url == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.mem, url)
+	c.mu.Unlock()
+	if c.dir == "" {
 		return
 	}
 	_ = os.Remove(c.path(url))
@@ -103,7 +172,20 @@ func (c *responseCache) deleteURL(url string) {
 // deleteMatching removes cached entries whose recorded URL contains any of the
 // given substrings. Entries without a recorded URL are left intact.
 func (c *responseCache) deleteMatching(substrings ...string) {
-	if c == nil || c.dir == "" || len(substrings) == 0 {
+	if c == nil || len(substrings) == 0 {
+		return
+	}
+	c.mu.Lock()
+	for k := range c.mem {
+		for _, sub := range substrings {
+			if sub != "" && strings.Contains(k, sub) {
+				delete(c.mem, k)
+				break
+			}
+		}
+	}
+	c.mu.Unlock()
+	if c.dir == "" {
 		return
 	}
 	entries, err := os.ReadDir(c.dir)

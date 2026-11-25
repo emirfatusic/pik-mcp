@@ -341,11 +341,14 @@ func TestListCategoriesQueryFilter(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("unexpected error: %s", assertToolText(t, res))
 	}
-	var matches []domain.CategoryMatch
-	if err := json.Unmarshal([]byte(assertToolText(t, res)), &matches); err != nil {
+	var resp struct {
+		Categories []domain.CategoryMatch `json:"categories"`
+		Count      int                    `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(assertToolText(t, res)), &resp); err != nil {
 		t.Fatalf("unmarshal matches: %v", err)
 	}
-	if len(matches) != 1 || matches[0].ID != 39 || matches[0].Path != "Kompjuteri > Laptopi" {
-		t.Fatalf("unexpected category matches: %+v", matches)
+	if resp.Count != 1 || len(resp.Categories) != 1 || resp.Categories[0].ID != 39 || resp.Categories[0].Path != "Kompjuteri > Laptopi" {
+		t.Fatalf("unexpected category matches: %+v", resp)
 	}
 }

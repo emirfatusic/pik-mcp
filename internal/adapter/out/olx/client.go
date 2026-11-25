@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net"
 	"net/http"
@@ -23,16 +24,34 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
+const (
+	defaultGeneralRPS   = 2.5
+	defaultSearchRPS    = 1.25
+	defaultSearchBurst  = 3
+	defaultListingRPS   = 2.5
+	defaultListingBurst = 4
+
+	categoryCacheTTL = 24 * time.Hour
+	searchCacheTTL   = 3 * time.Minute
+	listingCacheTTL  = 7 * time.Minute
+)
+
 // Client is an outbound adapter implementing port.OlxGateway over the
 // OLX.ba JSON API.
 type Client struct {
-	mu      sync.RWMutex
-	cfg     port.HTTPOptions
-	http    *http.Client
-	limiter *rate.Limiter
-	sem     chan struct{}
-	cache   *responseCache
-	auth    *authState
+	mu             sync.RWMutex
+	cfg            port.HTTPOptions
+	http           *http.Client
+	limiter        *rate.Limiter
+	searchLimiter  *rate.Limiter
+	listingLimiter *rate.Limiter
+	sem            chan struct{}
+	cache          *responseCache
+	auth           *authState
+	latencyLog     io.Writer
+
+	cooldownMu    sync.Mutex
+	cooldownUntil time.Time
 }
 
 // Compile-time check that the adapter satisfies the outbound ports.
@@ -44,6 +63,7 @@ var _ port.OlxProfileGateway = (*Client)(nil)
 var _ port.OlxAccountGateway = (*Client)(nil)
 var _ port.OlxWriteGateway = (*Client)(nil)
 var _ port.Configurable = (*Client)(nil)
+var _ port.LatencyLogConfigurable = (*Client)(nil)
 var _ port.ProfileConfigurable = (*Client)(nil)
 var _ port.URLExplainer = (*Client)(nil)
 
@@ -73,7 +93,7 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 		opts.Timeout = 20 * time.Second
 	}
 	if opts.RPS <= 0 {
-		opts.RPS = 4
+		opts.RPS = defaultGeneralRPS
 	}
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 4
@@ -85,13 +105,44 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 		opts.Log = io.Discard
 	}
 
+	searchRPS := opts.SearchRPS
+	searchBurst := defaultSearchBurst
+	if searchRPS <= 0 {
+		if opts.RPS > 4 {
+			// Explicit high-throughput override (e.g. unit tests with RPS=100).
+			searchRPS = opts.RPS
+			searchBurst = max(defaultSearchBurst, int(opts.RPS))
+		} else {
+			searchRPS = math.Min(opts.RPS, defaultSearchRPS)
+		}
+	} else if int(searchRPS) > searchBurst {
+		searchBurst = int(searchRPS)
+	}
+
+	listingRPS := opts.ListingRPS
+	listingBurst := defaultListingBurst
+	if listingRPS <= 0 {
+		if opts.RPS > 4 {
+			listingRPS = opts.RPS
+			listingBurst = max(defaultListingBurst, int(opts.RPS))
+		} else {
+			listingRPS = math.Min(opts.RPS, defaultListingRPS)
+		}
+	} else if int(listingRPS) > listingBurst {
+		listingBurst = int(listingRPS)
+	}
+
+	generalBurst := max(3, int(math.Ceil(opts.RPS)))
+
 	c.mu.Lock()
 	if c.auth == nil {
 		c.auth = newAuthState()
 	}
 	c.cfg = opts
 	c.http = &http.Client{Timeout: opts.Timeout}
-	c.limiter = rate.NewLimiter(rate.Limit(opts.RPS), max(1, int(opts.RPS)))
+	c.limiter = rate.NewLimiter(rate.Limit(opts.RPS), generalBurst)
+	c.searchLimiter = rate.NewLimiter(rate.Limit(searchRPS), searchBurst)
+	c.listingLimiter = rate.NewLimiter(rate.Limit(listingRPS), listingBurst)
 	c.sem = make(chan struct{}, opts.Concurrency)
 	c.cache = newResponseCache(opts.CacheDir, opts.NoCache)
 	c.mu.Unlock()
@@ -99,6 +150,30 @@ func (c *Client) Configure(opts port.HTTPOptions) {
 	if strings.TrimSpace(opts.Profile) != "" {
 		_ = c.SetProfile(opts.Profile)
 	}
+}
+
+// SetLatencyLog implements port.LatencyLogConfigurable.
+func (c *Client) SetLatencyLog(w io.Writer) {
+	c.mu.Lock()
+	c.latencyLog = w
+	c.mu.Unlock()
+}
+
+func (c *Client) limiterFor(rawURL string) *rate.Limiter {
+	endpoint := endpointPath(rawURL)
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if endpoint == "/search" || strings.HasSuffix(endpoint, "/search") {
+		if c.searchLimiter != nil {
+			return c.searchLimiter
+		}
+	}
+	if strings.HasPrefix(endpoint, "/listings/") || strings.Contains(endpoint, "/listings/") {
+		if c.listingLimiter != nil {
+			return c.listingLimiter
+		}
+	}
+	return c.limiter
 }
 
 func (c *Client) options() port.HTTPOptions {
@@ -528,7 +603,29 @@ func (c *Client) doWithRetries(ctx context.Context, method, rawURL string, paylo
 	return c.doWithRetriesContentType(ctx, method, rawURL, payload, "application/json", creds)
 }
 
-const maxRetryAfterWait = 15 * time.Second
+const failFastRetryAfterThreshold = 6 * time.Second
+
+func (c *Client) recordCooldown(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	until := time.Now().Add(d)
+	c.cooldownMu.Lock()
+	if until.After(c.cooldownUntil) {
+		c.cooldownUntil = until
+	}
+	c.cooldownMu.Unlock()
+}
+
+func (c *Client) remainingCooldown() time.Duration {
+	c.cooldownMu.Lock()
+	rem := time.Until(c.cooldownUntil)
+	c.cooldownMu.Unlock()
+	if rem < 0 {
+		return 0
+	}
+	return rem
+}
 
 func (c *Client) doWithRetriesContentType(ctx context.Context, method, rawURL string, payload []byte, contentType string, creds resolvedCreds) ([]byte, error) {
 	cfg := c.options()
@@ -541,17 +638,47 @@ func (c *Client) doWithRetriesContentType(ctx context.Context, method, rawURL st
 				return nil, err
 			}
 		}
+
+		// Global 429 cooldown check: fail fast if remaining cooldown exceeds
+		// threshold instead of sending doomed requests or sleeping past MCP timeouts.
+		if rem := c.remainingCooldown(); rem > 0 {
+			if rem > failFastRetryAfterThreshold {
+				secs := int(math.Ceil(rem.Seconds()))
+				rounded := rem.Round(time.Second)
+				if rounded <= 0 {
+					rounded = time.Duration(secs) * time.Second
+				}
+				c.logLatency("%s %s -> 429 fail-fast (global cooldown %ds remaining)", method, rawURL, secs)
+				return nil, &port.APIError{
+					Status:     http.StatusTooManyRequests,
+					Method:     method,
+					Endpoint:   endpointPath(rawURL),
+					RetryAfter: rounded,
+					Message:    fmt.Sprintf("retry after %s (retry_after_seconds=%d)", rounded, secs),
+					Err:        ErrRateLimited,
+				}
+			}
+			c.logf("waiting %s for global cooldown before %s %s", rem.Round(time.Millisecond), method, rawURL)
+			if err := sleepCtx(ctx, rem); err != nil {
+				return nil, err
+			}
+		}
+
 		body, status, retryAfter, err := c.doHTTP(ctx, method, rawURL, payload, contentType, creds)
 		if err == nil {
 			return body, nil
 		}
 		lastErr = err
-		if status == http.StatusTooManyRequests && retryAfter > maxRetryAfterWait {
+		if status == http.StatusTooManyRequests && retryAfter > failFastRetryAfterThreshold {
+			secs := int(math.Ceil(retryAfter.Seconds()))
 			var apiErr *port.APIError
-			if errors.As(err, &apiErr) && apiErr.Message == "" {
-				apiErr.Message = fmt.Sprintf("retry after %s", retryAfter.Round(time.Second))
-				if apiErr.Body != "" {
-					apiErr.Message += " — " + apiErr.Body
+			if errors.As(err, &apiErr) {
+				apiErr.RetryAfter = retryAfter
+				if apiErr.Message == "" {
+					apiErr.Message = fmt.Sprintf("retry after %s (retry_after_seconds=%d)", retryAfter.Round(time.Second), secs)
+					if apiErr.Body != "" {
+						apiErr.Message += " — " + apiErr.Body
+					}
 				}
 			}
 			return nil, err
@@ -621,8 +748,8 @@ func retryable(method string, status int, err error) bool {
 // doHTTP performs one rate-limited HTTP request. It returns the body, status
 // code, and the parsed Retry-After duration on 429.
 func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []byte, contentType string, creds resolvedCreds) ([]byte, int, time.Duration, error) {
+	limiter := c.limiterFor(rawURL)
 	c.mu.RLock()
-	limiter := c.limiter
 	sem := c.sem
 	client := c.http
 	c.mu.RUnlock()
@@ -654,8 +781,11 @@ func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []by
 	}
 	creds.applyHeaders(req)
 
+	start := time.Now()
 	resp, err := client.Do(req)
+	durMS := time.Since(start).Milliseconds()
 	if err != nil {
+		c.logLatency("%s %s -> error (%dms): %v", method, rawURL, durMS, err)
 		var netErr net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 			return nil, 0, 0, &port.APIError{
@@ -668,15 +798,18 @@ func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []by
 		return nil, 0, 0, fmt.Errorf("error fetching data from OLX: %w", err)
 	}
 	defer resp.Body.Close()
-	c.logf("%s %s -> %d", method, rawURL, resp.StatusCode)
+	c.logLatency("%s %s -> %d (%dms)", method, rawURL, resp.StatusCode, durMS)
 
 	endpoint := endpointPath(rawURL)
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
+		if retryAfter > 0 {
+			c.recordCooldown(retryAfter)
+		}
 		snippet := readBoundedSnippet(resp.Body)
 		return nil, resp.StatusCode, retryAfter, &port.APIError{
-			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, Err: ErrRateLimited,
+			Status: resp.StatusCode, Method: method, Endpoint: endpoint, Body: snippet, RetryAfter: retryAfter, Err: ErrRateLimited,
 		}
 	case resp.StatusCode == http.StatusUnauthorized:
 		snippet := readBoundedSnippet(resp.Body)
@@ -741,12 +874,33 @@ func (c *Client) cacheGet(url string, ignoreTTL bool) ([]byte, bool) {
 	return body, ok
 }
 
+func (c *Client) cacheTTLFor(rawURL string, cfg port.HTTPOptions) time.Duration {
+	endpoint := endpointPath(rawURL)
+	switch {
+	case endpoint == "/categories" || strings.HasPrefix(endpoint, "/categories/") || strings.HasPrefix(endpoint, "/category/"):
+		// Category tree and metadata rarely change; cache for 24h in memory & disk.
+		return categoryCacheTTL
+	case endpoint == "/search" || strings.HasSuffix(endpoint, "/search"):
+		if cfg.CacheTTL > 0 && cfg.CacheTTL < searchCacheTTL {
+			return cfg.CacheTTL
+		}
+		return searchCacheTTL
+	case strings.HasPrefix(endpoint, "/listings/") || strings.Contains(endpoint, "/listings/"):
+		if cfg.CacheTTL > 0 && cfg.CacheTTL < listingCacheTTL {
+			return cfg.CacheTTL
+		}
+		return listingCacheTTL
+	default:
+		return cfg.CacheTTL
+	}
+}
+
 func (c *Client) cacheGetWithMeta(url string, ignoreTTL bool) ([]byte, time.Time, bool) {
 	cfg := c.options()
 	if cfg.NoCache || c.cache == nil {
 		return nil, time.Time{}, false
 	}
-	ttl := cfg.CacheTTL
+	ttl := c.cacheTTLFor(url, cfg)
 	if ignoreTTL {
 		ttl = 0
 	}
@@ -778,6 +932,22 @@ func (c *Client) logf(format string, args ...any) {
 	cfg := c.options()
 	if cfg.Verbose && cfg.Log != nil {
 		fmt.Fprintf(cfg.Log, "olx: "+format+"\n", args...)
+	}
+}
+
+func (c *Client) logLatency(format string, args ...any) {
+	c.mu.RLock()
+	cfg := c.cfg
+	lw := c.latencyLog
+	c.mu.RUnlock()
+	if cfg.Verbose && cfg.Log != nil {
+		fmt.Fprintf(cfg.Log, "olx: "+format+"\n", args...)
+		if lw == cfg.Log {
+			return
+		}
+	}
+	if lw != nil {
+		fmt.Fprintf(lw, "olx: "+format+"\n", args...)
 	}
 }
 

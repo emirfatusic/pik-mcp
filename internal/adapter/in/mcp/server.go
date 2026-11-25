@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -16,6 +17,12 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
+)
+
+var (
+	mcpDealsTimeBudget          = 18 * time.Second
+	mcpDealsMaxPages            = 5
+	mcpDealsMaxBenchmarkQueries = 15
 )
 
 // searchArgs are the inputs of the search_listings tool. Zero means unset.
@@ -259,6 +266,16 @@ type userListingsArgs struct {
 type brandsOutput struct {
 	Brands []domain.Brand   `json:"brands"`
 	Meta   domain.BrandMeta `json:"meta"`
+}
+
+type categoriesOutput struct {
+	Categories any `json:"categories"`
+	Count      int `json:"count"`
+}
+
+type findCategoryOutput struct {
+	Categories []domain.CategoryMatch `json:"categories"`
+	Count      int                    `json:"count"`
 }
 
 func parseFreshnessDate(raw string) (*time.Time, error) {
@@ -884,62 +901,84 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		fresh = *in.Fresh
 	}
 
-	deals, err := service.FindDeals(ctx, gateway, service.DealsRequest{
-		Keyword:           in.Keyword,
-		CategoryIDs:       catIDs,
-		BrandIDs:          brandIDs,
-		ModelIDs:          modelIDs,
-		PriceFrom:         priceFrom,
-		PriceTo:           priceTo,
-		CantonIDs:         cantons,
-		CityIDs:           cities,
-		State:             in.State,
-		SellerType:        in.SellerType,
-		AttrSpecs:         in.Attrs,
-		Fuel:              in.Fuel,
-		Transmission:      in.Transmission,
-		MinYear:           minYear,
-		MaxYear:           maxYear,
-		MinKM:             minKM,
-		MaxKM:             maxKM,
-		MinRAMGB:          minRAMGB,
-		MaxRAMGB:          maxRAMGB,
-		MinSSDGB:          minSSDGB,
-		CPU:               in.CPU,
-		MinCPUGen:         minCPUGen,
-		RAMType:           in.RAMType,
-		MinDiscount:       minDiscount,
-		MaxCandidates:     in.MaxCandidates,
-		MaxPages:          in.MaxPages,
-		All:               in.All,
-		Limit:             limit,
-		Buckets:           in.Buckets,
-		PerBucket:         in.PerBucket,
-		IncludeSold:       in.IncludeSold,
-		HasPrice:          hasPrice,
-		StrictCity:        in.StrictCity,
-		ExcludeNoise:      excludeNoise,
-		ExcludeForeign:    in.ExcludeForeign,
-		ExcludeTitle:      in.ExcludeTitle,
-		ExcludeBrandIDs:   exBrandIDs,
-		ExcludeBrands:     exBrandNames,
-		ExcludeModelIDs:   exModelIDs,
-		ExcludeModels:     exModelNames,
-		DedupeCrossSeller: in.DedupeCrossSeller,
-		Details:           in.Details,
-		VerifyDetails:     verifyDetails,
-		ExactModel:        in.ExactModel,
-		PerUnit:           in.PerUnit,
-		CreatedSince:      createdSince,
-		RefreshedSince:    refreshedSince,
-		UpdatedSince:      updatedSince,
-		Fresh:             fresh,
+	var preWarnings []string
+	maxPages := in.MaxPages
+	scanAll := in.All
+	if mcpDealsMaxPages > 0 {
+		if scanAll {
+			scanAll = false
+			if maxPages <= 0 || maxPages > mcpDealsMaxPages {
+				maxPages = mcpDealsMaxPages
+			}
+			preWarnings = append(preWarnings, fmt.Sprintf("find_deals capped at %d page(s) per category in MCP mode to stay within latency budget", maxPages))
+		} else if maxPages > mcpDealsMaxPages {
+			maxPages = mcpDealsMaxPages
+			preWarnings = append(preWarnings, fmt.Sprintf("find_deals max_pages capped at %d in MCP mode", maxPages))
+		}
+	}
+
+	outcome, err := service.FindDealsWithMeta(ctx, gateway, service.DealsRequest{
+		Keyword:             in.Keyword,
+		CategoryIDs:         catIDs,
+		BrandIDs:            brandIDs,
+		ModelIDs:            modelIDs,
+		PriceFrom:           priceFrom,
+		PriceTo:             priceTo,
+		CantonIDs:           cantons,
+		CityIDs:             cities,
+		State:               in.State,
+		SellerType:          in.SellerType,
+		AttrSpecs:           in.Attrs,
+		Fuel:                in.Fuel,
+		Transmission:        in.Transmission,
+		MinYear:             minYear,
+		MaxYear:             maxYear,
+		MinKM:               minKM,
+		MaxKM:               maxKM,
+		MinRAMGB:            minRAMGB,
+		MaxRAMGB:            maxRAMGB,
+		MinSSDGB:            minSSDGB,
+		CPU:                 in.CPU,
+		MinCPUGen:           minCPUGen,
+		RAMType:             in.RAMType,
+		MinDiscount:         minDiscount,
+		MaxCandidates:       in.MaxCandidates,
+		MaxPages:            maxPages,
+		All:                 scanAll,
+		Limit:               limit,
+		Buckets:             in.Buckets,
+		PerBucket:           in.PerBucket,
+		IncludeSold:         in.IncludeSold,
+		HasPrice:            hasPrice,
+		StrictCity:          in.StrictCity,
+		ExcludeNoise:        excludeNoise,
+		ExcludeForeign:      in.ExcludeForeign,
+		ExcludeTitle:        in.ExcludeTitle,
+		ExcludeBrandIDs:     exBrandIDs,
+		ExcludeBrands:       exBrandNames,
+		ExcludeModelIDs:     exModelIDs,
+		ExcludeModels:       exModelNames,
+		DedupeCrossSeller:   in.DedupeCrossSeller,
+		Details:             in.Details,
+		VerifyDetails:       verifyDetails,
+		ExactModel:          in.ExactModel,
+		PerUnit:             in.PerUnit,
+		CreatedSince:        createdSince,
+		RefreshedSince:      refreshedSince,
+		UpdatedSince:        updatedSince,
+		Fresh:               fresh,
+		TimeBudget:          mcpDealsTimeBudget,
+		MaxBenchmarkQueries: mcpDealsMaxBenchmarkQueries,
 	})
 	if err != nil {
 		return domain.DealsDocument{}, err
 	}
+	deals := outcome.Items
+	if deals == nil {
+		deals = []domain.DealItem{}
+	}
 	sessionVerified := verifyDetails
-	var warnings []string
+	warnings := append(preWarnings, outcome.Warnings...)
 	for _, d := range deals {
 		if d.DetailsFetched == nil || !*d.DetailsFetched {
 			sessionVerified = false
@@ -950,6 +989,8 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 		SchemaVersion:   domain.SchemaVersion,
 		FetchedAt:       time.Now().UTC().Format(time.RFC3339),
 		SessionVerified: sessionVerified,
+		Partial:         outcome.Partial,
+		PartialReason:   outcome.PartialReason,
 		Items:           deals,
 		Warnings:        domain.DedupeStrings(warnings),
 	}, nil
@@ -1163,6 +1204,11 @@ func formatToolError(err error) error {
 		return fmt.Errorf("[LISTING_NOT_FOUND] %w\n\n(OLX returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
 	}
 	if errors.Is(err, port.ErrRateLimited) {
+		var apiErr *port.APIError
+		if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+			secs := int(math.Ceil(apiErr.RetryAfter.Seconds()))
+			return fmt.Errorf("[RATE_LIMITED] {\"error\":\"RATE_LIMITED\",\"retry_after_seconds\":%d} %w\n\n(OLX rate limit cooldown active; wait %ds before retrying.)", secs, err, secs)
+		}
 		return fmt.Errorf("[RATE_LIMITED] %w\n\n(OLX rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
 	}
 	var netErr net.Error
@@ -1224,6 +1270,9 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		Instructions: instructions,
 	})
 	server.AddReceivingMiddleware(elicitTimeoutMiddleware(), queryLogMiddleware())
+	// Serialize heavy find_deals invocations (concurrency = 1) so parallel LLM
+	// tool calls do not starve the global OLX rate limiter and hit timeouts.
+	dealsSem := make(chan struct{}, 1)
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "search_listings",
@@ -1287,7 +1336,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "list_categories",
 		Title: "List OLX categories",
-		Description: "List OLX.ba categories with IDs for search_listings. Defaults to max_depth=1 (top-level + direct children) to save context; " +
+		Description: "List OLX.ba categories with IDs for search_listings, wrapped in {\"categories\": [...], \"count\": N}. Defaults to max_depth=1 (top-level + direct children) to save context; " +
 			"pass query to search categories by name (e.g. 'laptop'), parent_id to fetch direct children of a category, max_depth=0 for top-level only, or full=true (max_depth=-1) for the entire tree.",
 		Annotations: readOnlyAnnotations("List OLX categories"),
 		// Out is `any` for the recursive types (Category, Model): schema
@@ -1296,7 +1345,10 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		if q := strings.TrimSpace(in.Query); q != "" {
 			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
 				if matches, err := dg.FindCategories(ctx, q); err == nil {
-					return nil, matches, nil
+					if matches == nil {
+						matches = []domain.CategoryMatch{}
+					}
+					return nil, categoriesOutput{Categories: matches, Count: len(matches)}, nil
 				}
 			}
 			cats, err := gateway.Categories(ctx)
@@ -1304,7 +1356,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 				return nil, nil, formatToolError(err)
 			}
 			want := domain.NormaliseText(q)
-			var matches []domain.CategoryMatch
+			matches := []domain.CategoryMatch{}
 			var walk func(list []domain.Category, path []string)
 			walk = func(list []domain.Category, path []string) {
 				for _, c := range list {
@@ -1322,13 +1374,16 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 				}
 			}
 			walk(cats, nil)
-			return nil, matches, nil
+			return nil, categoriesOutput{Categories: matches, Count: len(matches)}, nil
 		}
 		if in.ParentID > 0 && !in.Full && (in.MaxDepth == nil || *in.MaxDepth <= 1) {
 			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
 				children, err := dg.CategoryChildren(ctx, in.ParentID)
 				if err == nil {
-					return nil, children, nil
+					if children == nil {
+						children = []domain.CategoryDetail{}
+					}
+					return nil, categoriesOutput{Categories: children, Count: len(children)}, nil
 				}
 			}
 		}
@@ -1346,7 +1401,10 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		if !ok {
 			return nil, nil, fmt.Errorf("category_id %d not found", in.ParentID)
 		}
-		return nil, pruned, nil
+		if pruned == nil {
+			pruned = []domain.Category{}
+		}
+		return nil, categoriesOutput{Categories: pruned, Count: len(pruned)}, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
@@ -1372,21 +1430,24 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "find_category",
 		Title:       "Find categories by name",
-		Description: "Find OLX.ba categories matching a name and return their IDs and full tree paths (e.g. 'Vozila > Automobili').",
+		Description: "Find OLX.ba categories matching a name and return {\"categories\": [...], \"count\": N} with IDs and full tree paths (e.g. 'Vozila > Automobili').",
 		Annotations: readOnlyAnnotations("Find categories by name"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in findCategoryArgs) (*mcpsdk.CallToolResult, []domain.CategoryMatch, error) {
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in findCategoryArgs) (*mcpsdk.CallToolResult, findCategoryOutput, error) {
 		if strings.TrimSpace(in.Name) == "" {
-			return nil, nil, fmt.Errorf("name must be non-empty")
+			return nil, findCategoryOutput{}, fmt.Errorf("name must be non-empty")
 		}
 		dg, ok := gateway.(port.OlxDiscoveryGateway)
 		if !ok {
-			return nil, nil, fmt.Errorf("gateway does not support category search")
+			return nil, findCategoryOutput{}, fmt.Errorf("gateway does not support category search")
 		}
 		res, err := dg.FindCategories(ctx, in.Name)
 		if err != nil {
-			return nil, nil, formatToolError(err)
+			return nil, findCategoryOutput{}, formatToolError(err)
 		}
-		return nil, res, nil
+		if res == nil {
+			res = []domain.CategoryMatch{}
+		}
+		return nil, findCategoryOutput{Categories: res, Count: len(res)}, nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
@@ -1546,9 +1607,17 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		Name:  "find_deals",
 		Title: "Find below-market deals",
 		Description: "Find listings priced significantly below the OLX market median. " +
-			"For real-estate categories (auto or per_unit='m2'), benchmarks KM/m2 grouped by category and condition (stanje).",
+			"For real-estate categories (auto or per_unit='m2'), benchmarks KM/m2 grouped by category and condition (stanje). " +
+			"Heavy operation: runs sequentially (max 1 concurrent call) with an ~18s time budget and request caps (returns partial=true if cut short). " +
+			"Do NOT call find_deals in parallel; combine filters or call sequentially.",
 		Annotations: readOnlyAnnotations("Find below-market deals"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in dealsArgs) (*mcpsdk.CallToolResult, domain.DealsDocument, error) {
+		select {
+		case dealsSem <- struct{}{}:
+			defer func() { <-dealsSem }()
+		case <-ctx.Done():
+			return nil, domain.DealsDocument{}, formatToolError(ctx.Err())
+		}
 		doc, err := runMCPDeals(ctx, gateway, in)
 		if err != nil {
 			return nil, domain.DealsDocument{}, formatToolError(err)

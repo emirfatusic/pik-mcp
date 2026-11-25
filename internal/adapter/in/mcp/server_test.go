@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -586,10 +588,15 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil || catsDefault.IsError {
 		t.Fatalf("list_categories default: err=%v res=%+v", err, catsDefault)
 	}
-	var cats []domain.Category
-	_ = json.Unmarshal([]byte(assertToolText(t, catsDefault)), &cats)
-	if len(cats) != 1 || len(cats[0].SubCategories) != 1 || len(cats[0].SubCategories[0].SubCategories) != 0 {
-		t.Fatalf("expected default max_depth=1 pruning: %+v", cats)
+	var catsResp struct {
+		Categories []domain.Category `json:"categories"`
+		Count      int               `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(assertToolText(t, catsDefault)), &catsResp); err != nil {
+		t.Fatalf("unmarshal list_categories default: %v", err)
+	}
+	if catsResp.Count != 1 || len(catsResp.Categories) != 1 || len(catsResp.Categories[0].SubCategories) != 1 || len(catsResp.Categories[0].SubCategories[0].SubCategories) != 0 {
+		t.Fatalf("expected default max_depth=1 pruning: %+v", catsResp)
 	}
 
 	catsParent, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -599,10 +606,15 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil || catsParent.IsError {
 		t.Fatalf("list_categories parent_id: err=%v res=%+v", err, catsParent)
 	}
-	var childDetails []domain.CategoryDetail
-	_ = json.Unmarshal([]byte(assertToolText(t, catsParent)), &childDetails)
-	if len(childDetails) != 1 || childDetails[0].ID != 18 {
-		t.Fatalf("expected child from /categories/1: %+v", childDetails)
+	var childResp struct {
+		Categories []domain.CategoryDetail `json:"categories"`
+		Count      int                     `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(assertToolText(t, catsParent)), &childResp); err != nil {
+		t.Fatalf("unmarshal list_categories parent_id: %v", err)
+	}
+	if childResp.Count != 1 || len(childResp.Categories) != 1 || childResp.Categories[0].ID != 18 {
+		t.Fatalf("expected child from /categories/1: %+v", childResp)
 	}
 
 	// Discovery tools: suggest_category, find_category, get_category, list_countries, list_cities, get_city, list_user_listings
@@ -614,9 +626,12 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil || findRes.IsError {
 		t.Fatalf("find_category failed: err=%v res=%+v", err, findRes)
 	}
-	var matches []domain.CategoryMatch
-	if err := json.Unmarshal([]byte(assertToolText(t, findRes)), &matches); err != nil || len(matches) != 1 || matches[0].Path != "Vozila > Automobili" {
-		t.Fatalf("find_category unexpected matches=%+v err=%v", matches, err)
+	var findResp struct {
+		Categories []domain.CategoryMatch `json:"categories"`
+		Count      int                    `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(assertToolText(t, findRes)), &findResp); err != nil || findResp.Count != 1 || len(findResp.Categories) != 1 || findResp.Categories[0].Path != "Vozila > Automobili" {
+		t.Fatalf("find_category unexpected resp=%+v err=%v", findResp, err)
 	}
 	catRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_category", Arguments: map[string]any{"category_id": 18}})
 	if err != nil || catRes.IsError || !strings.Contains(assertToolText(t, catRes), `"listing_fee":70`) {
@@ -1112,5 +1127,92 @@ func TestRunMCPSearchExcludeBrandAndModel(t *testing.T) {
 	}
 	if !hasBrandReport || !hasModelReport {
 		t.Fatalf("expected exclude_brand and exclude_model reports in Filters, got %+v", doc.Filters)
+	}
+}
+
+type concurrencyTrackingGateway struct {
+	stubGateway
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+	delay       time.Duration
+}
+
+func (g *concurrencyTrackingGateway) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	if q.Keyword == "" {
+		cur := g.inFlight.Add(1)
+		for {
+			prev := g.maxInFlight.Load()
+			if cur <= prev || g.maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer g.inFlight.Add(-1)
+		select {
+		case <-time.After(g.delay):
+		case <-ctx.Done():
+			return domain.SearchResult{}, ctx.Err()
+		}
+	}
+	return domain.SearchResult{
+		Ads: []domain.Ad{
+			{ID: 1, CategoryID: 31, Title: "Samsung Galaxy S24", Price: 500, State: "used", Available: true, Status: "active"},
+		},
+		Meta: domain.SearchMeta{CurrentPage: 1, LastPage: 1, Total: 1, PerPage: 20},
+	}, nil
+}
+
+func TestMCPFindDealsSequentialSemaphore(t *testing.T) {
+	gw := &concurrencyTrackingGateway{delay: 60 * time.Millisecond}
+	cs, cleanup := connectTestServer(t, gw)
+	defer cleanup()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{
+				Name: "find_deals",
+				Arguments: map[string]any{
+					"category_id":    31,
+					"verify_details": false,
+					"max_pages":      1,
+				},
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if res.IsError {
+				errs <- context.Canceled
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("find_deals failed: %v", err)
+	}
+	if got := gw.maxInFlight.Load(); got != 1 {
+		t.Fatalf("expected find_deals semaphore to enforce max concurrency 1, saw %d concurrent", got)
+	}
+}
+
+func TestMCPRateLimitedErrorIncludesRetryAfterSeconds(t *testing.T) {
+	err := formatToolError(&port.APIError{
+		Status:     http.StatusTooManyRequests,
+		Method:     http.MethodGet,
+		Endpoint:   "/search",
+		RetryAfter: 37 * time.Second,
+		Message:    "retry after 37s (retry_after_seconds=37)",
+		Err:        port.ErrRateLimited,
+	})
+	if err == nil {
+		t.Fatal("expected non-nil formatted error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "[RATE_LIMITED]") || !strings.Contains(msg, `"retry_after_seconds":37`) {
+		t.Fatalf("expected structured RATE_LIMITED with retry_after_seconds=37, got %q", msg)
 	}
 }

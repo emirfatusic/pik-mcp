@@ -239,6 +239,10 @@ func queryLogMiddleware() mcpsdk.Middleware {
 			}
 			recordQueryLog(entry)
 
+			argsStr := "{}"
+			if len(args) > 0 {
+				argsStr = string(args)
+			}
 			if userID != "" {
 				who := email
 				if who == "" {
@@ -247,12 +251,11 @@ func queryLogMiddleware() mcpsdk.Middleware {
 				if who == "" {
 					who = userID
 				}
-				argsStr := "{}"
-				if len(args) > 0 {
-					argsStr = string(args)
-				}
 				fmt.Fprintf(os.Stderr, "mcp: query user=%s (%s) tool=%s outcome=%s duration=%dms args=%s\n",
 					who, userID, entry.Tool, outcome, durMS, argsStr)
+			} else {
+				fmt.Fprintf(os.Stderr, "mcp: tool=%s outcome=%s duration=%dms args=%s\n",
+					entry.Tool, outcome, durMS, argsStr)
 			}
 
 			return res, err
