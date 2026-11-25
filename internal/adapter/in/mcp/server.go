@@ -29,6 +29,7 @@ var (
 type searchArgs struct {
 	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'. Optional when category_id is set — leave broad or empty in technical categories to avoid missing poorly titled listings"`
 	Query             string   `json:"query,omitempty" jsonschema:"alias for keyword (optional when category_id is set)"`
+	Category          string   `json:"category,omitempty" jsonschema:"category name (e.g. 'Laptopi', 'Automobili'); automatically resolved to category_id when category_id is not set"`
 	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
 	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
@@ -50,7 +51,10 @@ type searchArgs struct {
 	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru' / 'Na upit')"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
+	ExcludeSponsored  bool     `json:"exclude_sponsored,omitempty" jsonschema:"exclude sponsored/featured listings"`
 	ExcludeForeign    bool     `json:"exclude_foreign,omitempty" jsonschema:"exclude foreign-plate / un-customs-cleared vehicles ('stranac')"`
+	ExcludeTitle      []string `json:"exclude_title,omitempty" jsonschema:"exclude listings whose title matches any given term, word:<term>, or /regex/ (fast, no detail fetch)"`
+	ExcludeKeywords   []string `json:"exclude_keywords,omitempty" jsonschema:"exclude listings whose title or description contains any given term, word:<term>, or /regex/ (hydrates details for description matching)"`
 	ExcludeBrand      []string `json:"exclude_brand,omitempty" jsonschema:"exclude brands by ID or name (e.g. ['Smart', 'BMW'])"`
 	ExcludeModel      []string `json:"exclude_model,omitempty" jsonschema:"exclude models by ID or name (e.g. ['ForTwo', '3008'])"`
 	DescContains      []string `json:"desc_contains,omitempty" jsonschema:"require listing description to contain all given terms (hydrates details)"`
@@ -352,6 +356,15 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	if q.PerPage <= 0 && !in.AllPages {
 		q.PerPage = 20
 	}
+	if strings.TrimSpace(in.Category) != "" && q.CategoryID == nil {
+		catID, _, catErr := resolveCategoryName(ctx, gateway, in.Category)
+		if catErr != nil {
+			return domain.SearchDocument{}, catErr
+		}
+		if catID > 0 {
+			q.CategoryID = &catID
+		}
+	}
 	if strings.TrimSpace(in.Location) != "" && q.CityID == nil && q.CantonID == nil {
 		cityID, cantonID, _, locErr := resolveLocationName(ctx, gateway, in.Location)
 		if locErr != nil {
@@ -431,14 +444,15 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		specs = append(specs, in.Attributes)
 	}
 	if len(domain.SplitAttributeSpecs(specs)) > 0 {
-		if in.CategoryID == 0 {
-			return domain.SearchDocument{}, fmt.Errorf("attribute filters require category_id so the codes can be validated")
+		if q.CategoryID == nil || *q.CategoryID == 0 {
+			return domain.SearchDocument{}, fmt.Errorf("attribute filters require category_id or category so the codes can be validated")
 		}
-		attrs, err := gateway.CategoryAttributes(ctx, in.CategoryID)
+		attrCatID := *q.CategoryID
+		attrs, err := gateway.CategoryAttributes(ctx, attrCatID)
 		if err != nil {
-			return domain.SearchDocument{}, fmt.Errorf("loading attributes of category %d: %w", in.CategoryID, err)
+			return domain.SearchDocument{}, fmt.Errorf("loading attributes of category %d: %w", attrCatID, err)
 		}
-		set := domain.AttributeSetFor(in.CategoryID, attrs)
+		set := domain.AttributeSetFor(attrCatID, attrs)
 		filters, err := domain.ResolveAttributeSpecs(set, specs)
 		if err != nil {
 			return domain.SearchDocument{}, err
@@ -548,26 +562,48 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 		return domain.SearchDocument{}, err
 	}
 
+	excludeTitle := append([]string{}, in.ExcludeTitle...)
+	excludeTitle = append(excludeTitle, in.ExcludeKeywords...)
+	descExcludes := append([]string{}, in.DescExcludes...)
+	descExcludes = append(descExcludes, in.ExcludeKeywords...)
+
 	filters := domain.ListingFilters{
-		Availability:    availability,
-		SellerType:      sellerType,
-		MinPrice:        q.PriceFrom,
-		MaxPrice:        q.PriceTo,
-		HasPrice:        in.HasPrice,
-		StrictCity:      in.StrictCity,
-		ExcludeNoise:    in.ExcludeNoise,
-		ExcludeForeign:  in.ExcludeForeign,
-		ExcludeBrandIDs: exBrandIDs,
-		ExcludeBrands:   exBrandNames,
-		ExcludeModelIDs: exModelIDs,
-		ExcludeModels:   exModelNames,
-		DescContains:    in.DescContains,
-		DescExcludes:    in.DescExcludes,
-		CPU:             in.CPU,
-		RAMType:         in.RAMType,
-		CreatedSince:    createdSince,
-		RefreshedSince:  refreshedSince,
-		UpdatedSince:    updatedSince,
+		Availability:     availability,
+		SellerType:       sellerType,
+		MinPrice:         q.PriceFrom,
+		MaxPrice:         q.PriceTo,
+		HasPrice:         in.HasPrice,
+		StrictCity:       in.StrictCity,
+		ExcludeSponsored: in.ExcludeSponsored,
+		ExcludeNoise:     in.ExcludeNoise,
+		ExcludeForeign:   in.ExcludeForeign,
+		ExcludeTitle:     excludeTitle,
+		ExcludeBrandIDs:  exBrandIDs,
+		ExcludeBrands:    exBrandNames,
+		ExcludeModelIDs:  exModelIDs,
+		ExcludeModels:    exModelNames,
+		DescContains:     in.DescContains,
+		DescExcludes:     descExcludes,
+		CPU:              in.CPU,
+		RAMType:          in.RAMType,
+		CreatedSince:     createdSince,
+		RefreshedSince:   refreshedSince,
+		UpdatedSince:     updatedSince,
+	}
+	if in.ExcludeSponsored {
+		reports = append(reports, domain.FilterReport{
+			Name: "exclude_sponsored", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if len(in.ExcludeTitle) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "exclude_title", Value: strings.Join(in.ExcludeTitle, ","), Kind: "text", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if len(in.ExcludeKeywords) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "exclude_keywords", Value: strings.Join(in.ExcludeKeywords, ","), Kind: "text", Source: domain.FilterClient, Applied: true,
+		})
 	}
 	if sellerType != "" {
 		reports = append(reports, domain.FilterReport{
@@ -641,7 +677,7 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	}
 	var docWarnings []string
 	var hydrated map[int]*domain.ListingDetail
-	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(in.DescExcludes) > 0
+	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(descExcludes) > 0
 	needDetails := needFullDetails || in.IncludeSnippets
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
@@ -1279,7 +1315,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		Title: "Search OLX listings",
 		Description: `Search OLX.ba listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
 			`For best recall in technical categories (laptops, phones, cars), pass category_id first (from suggest_category, find_category, or list_categories) and leave keyword broad or empty so listings with incomplete titles are not missed. ` +
-			`Supports location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
+			`Supports category name resolution (e.g. category='Laptopi'), location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), exclude_sponsored, exclude_title (fast title filter), exclude_keywords (title+description filter), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
 			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
 			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,

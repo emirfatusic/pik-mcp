@@ -47,6 +47,7 @@ type SellerInfo struct {
 	Type            string  `json:"type"`
 	Username        string  `json:"username,omitempty"`
 	ID              int     `json:"id,omitempty"`
+	PhoneVerified   *bool   `json:"phone_verified,omitempty"`
 	AvgResponseTime *int    `json:"avg_response_time,omitempty"`
 	DeliveryEnabled *bool   `json:"delivery_enabled,omitempty"`
 	Medals          []Medal `json:"medals,omitempty"`
@@ -80,6 +81,7 @@ type SearchItem struct {
 	PricePerM2      *float64   `json:"price_per_m2,omitempty"`
 	Tech            *TechSpecs `json:"tech,omitempty"`
 	Available       bool       `json:"available"`
+	IsSponsored     bool       `json:"is_sponsored,omitempty"`
 	Status          string     `json:"status"`
 	ListingType     string     `json:"listing_type"`
 	State           string     `json:"state"`
@@ -230,6 +232,11 @@ func isByAgreementDisplay(display string) bool {
 	return strings.Contains(s, "dogovor") || strings.Contains(s, "na upit") || strings.Contains(s, "po zelji")
 }
 
+func isEURDisplay(display string) bool {
+	s := strings.ToLower(strings.TrimSpace(display))
+	return strings.Contains(s, "€") || strings.Contains(s, "eur")
+}
+
 func parseDisplayPriceAmount(display string) (float64, bool) {
 	s := strings.TrimSpace(display)
 	if s == "" || isByAgreementDisplay(s) || reDisplayRange.MatchString(s) {
@@ -256,6 +263,9 @@ func parseDisplayPriceAmount(display string) (float64, bool) {
 	if err != nil || v <= 0 {
 		return 0, false
 	}
+	if isEURDisplay(s) {
+		v = EURToKM(v)
+	}
 	return v, true
 }
 
@@ -268,7 +278,11 @@ func finalisePriceInfo(p *PriceInfo, display string, byAgreement bool, priceMax 
 	}
 	if p.Display != "" && !p.ByAgreement {
 		if parsed, ok := parseDisplayPriceAmount(p.Display); ok && p.Amount > 0 {
-			if math.Abs(parsed-p.Amount) > 0.5 {
+			tol := 0.5
+			if isEURDisplay(p.Display) {
+				tol = 2.0
+			}
+			if math.Abs(parsed-p.Amount) > tol {
 				p.Warning = fmt.Sprintf("numeric price (%.2f KM) differs from display_price (%q)", p.Amount, p.Display)
 				p.Confirmed = boolPtr(false)
 				return
@@ -380,6 +394,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		EngineCC:           a.EngineCC,
 		PowerKW:            a.PowerKW,
 		Available:          a.IsAvailable(),
+		IsSponsored:        a.Sponsored > 0,
 		Status:             a.Status,
 		ListingType:        a.ListingKind(),
 		State:              a.State,
@@ -596,6 +611,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 			Type:            normaliseSellerType(d.User.Type),
 			Username:        d.User.Username,
 			ID:              d.User.ID,
+			PhoneVerified:   boolPtr(d.User.PhoneVerified),
 			AvgResponseTime: intPtrIfPositive(d.User.AvgResponseTime),
 			DeliveryEnabled: boolPtr(d.User.DeliveryEnabled),
 			Medals:          d.User.Medals,
@@ -643,6 +659,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 			Type:            normaliseSellerType(d.User.Type),
 			Username:        d.User.Username,
 			ID:              d.User.ID,
+			PhoneVerified:   boolPtr(d.User.PhoneVerified),
 			AvgResponseTime: intPtrIfPositive(d.User.AvgResponseTime),
 			DeliveryEnabled: boolPtr(d.User.DeliveryEnabled),
 			Medals:          d.User.Medals,

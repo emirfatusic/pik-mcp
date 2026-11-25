@@ -1241,3 +1241,55 @@ func TestExcludeNoisePhoneListingsAndNegations(t *testing.T) {
 		}
 	}
 }
+
+func TestPriceFromAdEURDisplayPrice(t *testing.T) {
+	// 500 EUR * 1.95583 = 977.915 KM -> should confirm without mismatch warning.
+	p1 := PriceFromAd(Ad{ID: 1, Price: 978, DisplayPrice: "500 EUR", ShowPrice: true})
+	if p1.Confirmed == nil || !*p1.Confirmed || p1.Warning != "" {
+		t.Fatalf("expected 500 EUR / 978 KM to confirm cleanly, got confirmed=%v warning=%q", p1.Confirmed, p1.Warning)
+	}
+	p2 := PriceFromAd(Ad{ID: 2, Price: 2347, DisplayPrice: "1.200 €", ShowPrice: true})
+	if p2.Confirmed == nil || !*p2.Confirmed || p2.Warning != "" {
+		t.Fatalf("expected 1.200 € / 2347 KM to confirm cleanly, got confirmed=%v warning=%q", p2.Confirmed, p2.Warning)
+	}
+	// Real mismatch: 500 EUR (~978 KM) vs numeric 500 KM should still warn.
+	p3 := PriceFromAd(Ad{ID: 3, Price: 500, DisplayPrice: "500 EUR", ShowPrice: true})
+	if p3.Confirmed == nil || *p3.Confirmed || p3.Warning == "" {
+		t.Fatalf("expected 500 EUR / 500 KM to flag mismatch warning, got confirmed=%v warning=%q", p3.Confirmed, p3.Warning)
+	}
+}
+
+func TestIsSponsoredExcludeSponsoredAndSellerPhoneVerified(t *testing.T) {
+	ads := []Ad{
+		{ID: 1, Title: "Sponsored Laptop", Price: 400, Sponsored: 1, Available: true, Status: "active"},
+		{ID: 2, Title: "Organic Laptop", Price: 350, Sponsored: 0, Available: true, Status: "active"},
+	}
+	if item := NewSearchItem(ads[0], nil); !item.IsSponsored {
+		t.Fatalf("expected IsSponsored=true for Sponsored=1")
+	}
+	if item := NewSearchItem(ads[1], nil); item.IsSponsored {
+		t.Fatalf("expected IsSponsored=false for Sponsored=0")
+	}
+
+	pre := ApplyPreDetailFilters(ads, ListingFilters{ExcludeSponsored: true})
+	if len(pre.Ads) != 1 || pre.Ads[0].ID != 2 {
+		t.Fatalf("ApplyPreDetailFilters(ExcludeSponsored) kept %+v, want only ID 2", pre.Ads)
+	}
+
+	det := ListingDetail{
+		ID:        2,
+		Title:     "Organic Laptop",
+		Price:     350,
+		Status:    "active",
+		Available: true,
+		User:      User{ID: 99, Username: "servis_ba", Type: "private", PhoneVerified: true},
+	}
+	doc := NewDetailDoc(det)
+	if doc.Seller.PhoneVerified == nil || !*doc.Seller.PhoneVerified {
+		t.Fatalf("expected DetailDoc.Seller.PhoneVerified=true, got %v", doc.Seller.PhoneVerified)
+	}
+	item := NewSearchItem(ads[1], &det)
+	if item.Seller.PhoneVerified == nil || !*item.Seller.PhoneVerified {
+		t.Fatalf("expected SearchItem.Seller.PhoneVerified=true, got %v", item.Seller.PhoneVerified)
+	}
+}

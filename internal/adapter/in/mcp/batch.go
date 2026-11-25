@@ -23,7 +23,8 @@ const (
 )
 
 type listingsBatchArgs struct {
-	IDsOrURLs     []string `json:"ids_or_urls" jsonschema:"1 to 10 listing IDs or full OLX.ba URLs (e.g. ['79571154', 'https://olx.ba/artikal/laptop-lenovo-79571154'])"`
+	IDsOrURLs     []string `json:"ids_or_urls,omitempty" jsonschema:"1 to 10 listing IDs or full OLX.ba URLs (e.g. ['79571154', 'https://olx.ba/artikal/laptop-lenovo-79571154'])"`
+	IDs           []string `json:"ids,omitempty" jsonschema:"alias for ids_or_urls"`
 	Compact       *bool    `json:"compact,omitempty" jsonschema:"omit images, seller medals, and null/empty fields (default true)"`
 	Full          bool     `json:"full,omitempty" jsonschema:"return full uncompacted DetailDoc objects"`
 	IncludeImages bool     `json:"include_images,omitempty" jsonschema:"include image URL arrays in compact mode (default false to save context)"`
@@ -91,11 +92,15 @@ func classifyBatchError(input string, id int, err error) BatchListingError {
 }
 
 func runMCPGetListingsBatch(ctx context.Context, gateway port.OlxGateway, in listingsBatchArgs) (ListingsBatchDocument, error) {
-	if len(in.IDsOrURLs) == 0 {
+	inputs := in.IDsOrURLs
+	if len(inputs) == 0 && len(in.IDs) > 0 {
+		inputs = in.IDs
+	}
+	if len(inputs) == 0 {
 		return ListingsBatchDocument{}, fmt.Errorf("[INVALID_ID_OR_URL] ids_or_urls must contain between 1 and %d listing IDs or URLs", maxBatchListings)
 	}
-	if len(in.IDsOrURLs) > maxBatchListings {
-		return ListingsBatchDocument{}, fmt.Errorf("[INVALID_ID_OR_URL] ids_or_urls accepts at most %d items per call (got %d)", maxBatchListings, len(in.IDsOrURLs))
+	if len(inputs) > maxBatchListings {
+		return ListingsBatchDocument{}, fmt.Errorf("[INVALID_ID_OR_URL] ids_or_urls accepts at most %d items per call (got %d)", maxBatchListings, len(inputs))
 	}
 
 	fresh := true
@@ -115,12 +120,12 @@ func runMCPGetListingsBatch(ctx context.Context, gateway port.OlxGateway, in lis
 		result any
 		err    *BatchListingError
 	}
-	slots := make([]slot, len(in.IDsOrURLs))
+	slots := make([]slot, len(inputs))
 
 	sem := make(chan struct{}, batchWorkerLimit)
 	var wg sync.WaitGroup
 
-	for i, raw := range in.IDsOrURLs {
+	for i, raw := range inputs {
 		id, parseErr := domain.ParseListingID(raw)
 		if parseErr != nil {
 			slots[i].err = &BatchListingError{
@@ -269,4 +274,82 @@ func resolveLocationName(ctx context.Context, gateway port.OlxGateway, raw strin
 		return 0, bestCanton.ID, bestCanton.Name, nil
 	}
 	return 0, 0, "", fmt.Errorf("[UNKNOWN_LOCATION] location %q was not recognized; try a city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka') or use list_locations / list_cities", raw)
+}
+
+// resolveCategoryName resolves a human-readable category name (e.g. "Laptopi",
+// "Automobili", "Stanovi") into an OLX category_id. Exact normalized matches
+// win over prefix/contains matches; shortest name breaks ties deterministically.
+func resolveCategoryName(ctx context.Context, gateway port.OlxGateway, raw string) (int, string, error) {
+	want := domain.NormaliseText(raw)
+	if want == "" {
+		return 0, "", nil
+	}
+	type candidate struct {
+		id   int
+		name string
+	}
+	pickBest := func(list []candidate) (int, string, bool) {
+		var exact *candidate
+		for i := range list {
+			c := list[i]
+			if domain.NormaliseText(c.name) == want {
+				if exact == nil || c.id < exact.id {
+					exact = &c
+				}
+			}
+		}
+		if exact != nil {
+			return exact.id, exact.name, true
+		}
+		var best *candidate
+		for i := range list {
+			c := list[i]
+			n := domain.NormaliseText(c.name)
+			if strings.HasPrefix(n, want) || strings.Contains(n, want) {
+				if best == nil || len(c.name) < len(best.name) || (len(c.name) == len(best.name) && c.id < best.id) {
+					best = &c
+				}
+			}
+		}
+		if best != nil {
+			return best.id, best.name, true
+		}
+		return 0, "", false
+	}
+
+	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+		if matches, err := dg.FindCategories(ctx, strings.TrimSpace(raw)); err == nil && len(matches) > 0 {
+			cands := make([]candidate, 0, len(matches))
+			for _, m := range matches {
+				if m.ID > 0 {
+					cands = append(cands, candidate{id: m.ID, name: m.Name})
+				}
+			}
+			if id, name, ok := pickBest(cands); ok {
+				return id, name, nil
+			}
+		}
+	}
+
+	cats, err := gateway.Categories(ctx)
+	if err != nil {
+		return 0, "", fmt.Errorf("loading categories to resolve %q: %w", raw, err)
+	}
+	var all []candidate
+	var walk func(list []domain.Category)
+	walk = func(list []domain.Category) {
+		for _, c := range list {
+			if c.ID > 0 {
+				all = append(all, candidate{id: c.ID, name: c.Name})
+			}
+			if len(c.SubCategories) > 0 {
+				walk(c.SubCategories)
+			}
+		}
+	}
+	walk(cats)
+	if id, name, ok := pickBest(all); ok {
+		return id, name, nil
+	}
+	return 0, "", fmt.Errorf("[UNKNOWN_CATEGORY] category %q was not recognized; try find_category, suggest_category, or list_categories", raw)
 }

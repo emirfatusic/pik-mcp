@@ -352,3 +352,149 @@ func TestListCategoriesQueryFilter(t *testing.T) {
 		t.Fatalf("unexpected category matches: %+v", resp)
 	}
 }
+
+func TestSearchListingsCategoryExcludeKeywordsSponsoredAndBatchIDsAlias(t *testing.T) {
+	gw := &batchStubGateway{
+		stubGateway: stubGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 201, Title: "Pokvaren ThinkPad T480 ne pali", Price: 120, Status: "active", Available: true, Sponsored: 0},
+					{ID: 202, Title: "MacBook Pro iCloud zakljucan", Price: 150, Status: "active", Available: true, Sponsored: 0},
+					{ID: 203, Title: "HP ProBook 450 G6 za popravku", Price: 110, Status: "active", Available: true, Sponsored: 0},
+					{ID: 204, Title: "Sponsored Dell Latitude", Price: 130, Status: "active", Available: true, Sponsored: 1},
+				},
+				Meta: domain.SearchMeta{Total: 4, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			},
+		},
+		cats: []domain.Category{
+			{
+				ID:   1,
+				Name: "Kompjuteri",
+				SubCategories: []domain.Category{
+					{ID: 39, Name: "Laptopi"},
+					{ID: 40, Name: "Desktop računari"},
+				},
+			},
+		},
+		listings: map[int]domain.ListingDetail{
+			201: {
+				ID:        201,
+				Title:     "Pokvaren ThinkPad T480 ne pali",
+				Price:     120,
+				Status:    "active",
+				Available: true,
+				User:      domain.User{ID: 55, Username: "batan986", Type: "private", PhoneVerified: true},
+				Additional: domain.Additional{
+					Description: "<p>Ne pali, bez punjaca, ekran citav.</p>",
+				},
+			},
+			203: {
+				ID:        203,
+				Title:     "HP ProBook 450 G6 za popravku",
+				Price:     110,
+				Status:    "active",
+				Available: true,
+				User:      domain.User{ID: 56, Username: "prodavac2", Type: "private", PhoneVerified: false},
+				Additional: domain.Additional{
+					Description: "<p>Laptop je zaliven kafom, ima korozija na ploci.</p>",
+				},
+			},
+		},
+	}
+	cs, cleanup := connectTestServer(t, gw)
+	defer cleanup()
+	ctx := context.Background()
+
+	// 1. Category name resolution + exclude_sponsored + exclude_keywords (filters title & description).
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: "search_listings",
+		Arguments: map[string]any{
+			"category":          "Laptopi",
+			"exclude_sponsored": true,
+			"exclude_keywords":  []string{"iCloud", "zaliven"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool search_listings: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", assertToolText(t, res))
+	}
+	if gw.lastQuery.CategoryID == nil || *gw.lastQuery.CategoryID != 39 {
+		t.Fatalf("expected resolved CategoryID=39, got %v", gw.lastQuery.CategoryID)
+	}
+	var doc domain.SearchDocument
+	if err := json.Unmarshal([]byte(assertToolText(t, res)), &doc); err != nil {
+		t.Fatalf("unmarshal search doc: %v", err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 201 {
+		t.Fatalf("expected only item 201 after exclude_sponsored + exclude_keywords, got %+v", doc.Items)
+	}
+	if doc.Items[0].Seller.PhoneVerified == nil || !*doc.Items[0].Seller.PhoneVerified {
+		t.Fatalf("expected seller.phone_verified=true on hydrated item 201, got %+v", doc.Items[0].Seller)
+	}
+
+	// 2. Without exclude_sponsored, sponsored item carries is_sponsored=true; exclude_title filters fast without detail hydration.
+	res2, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: "search_listings",
+		Arguments: map[string]any{
+			"category_id":   39,
+			"exclude_title": []string{"iCloud"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool search_listings exclude_title: %v", err)
+	}
+	var doc2 domain.SearchDocument
+	if err := json.Unmarshal([]byte(assertToolText(t, res2)), &doc2); err != nil {
+		t.Fatalf("unmarshal doc2: %v", err)
+	}
+	if len(doc2.Items) != 3 {
+		t.Fatalf("expected 3 items (excluding iCloud title), got %d", len(doc2.Items))
+	}
+	foundSponsored := false
+	for _, it := range doc2.Items {
+		if it.ID == 204 && it.IsSponsored {
+			foundSponsored = true
+		}
+	}
+	if !foundSponsored {
+		t.Fatalf("expected item 204 to have is_sponsored=true")
+	}
+
+	// 3. Unknown category returns [UNKNOWN_CATEGORY].
+	badCat, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "search_listings",
+		Arguments: map[string]any{"category": "NepostojecaKategorijaXYZ"},
+	})
+	if err != nil {
+		t.Fatalf("CallTool bad category: %v", err)
+	}
+	if !badCat.IsError || !strings.Contains(assertToolText(t, badCat), "UNKNOWN_CATEGORY") {
+		t.Fatalf("expected UNKNOWN_CATEGORY error, got isError=%v text=%s", badCat.IsError, assertToolText(t, badCat))
+	}
+
+	// 4. get_listings_batch accepts `ids` alias and returns seller.phone_verified.
+	batchRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "get_listings_batch",
+		Arguments: map[string]any{"ids": []string{"201"}},
+	})
+	if err != nil {
+		t.Fatalf("CallTool get_listings_batch ids alias: %v", err)
+	}
+	if batchRes.IsError {
+		t.Fatalf("unexpected batch error: %s", assertToolText(t, batchRes))
+	}
+	var batchDoc ListingsBatchDocument
+	if err := json.Unmarshal([]byte(assertToolText(t, batchRes)), &batchDoc); err != nil {
+		t.Fatalf("unmarshal batchDoc: %v", err)
+	}
+	if len(batchDoc.Results) != 1 {
+		t.Fatalf("expected 1 batch result, got %d", len(batchDoc.Results))
+	}
+	first := batchDoc.Results[0].(map[string]any)
+	seller, _ := first["seller"].(map[string]any)
+	if pv, ok := seller["phone_verified"].(bool); !ok || !pv {
+		t.Fatalf("expected seller.phone_verified=true in batch result, got %+v", seller)
+	}
+}

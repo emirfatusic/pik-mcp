@@ -124,9 +124,10 @@ type ListingFilters struct {
 	MaxPrice       *int
 	HasPrice       bool
 	HasDescription bool
-	OnlyDiscounted bool
-	MinDiscount    float64
-	ExcludeNoise   bool
+	OnlyDiscounted   bool
+	MinDiscount      float64
+	ExcludeSponsored bool
+	ExcludeNoise     bool
 	ExcludeForeign bool
 	StrictCity     bool
 	TargetCities   []string
@@ -350,6 +351,12 @@ func keepAd(ad *Ad, d *ListingDetail, f ListingFilters, brandSpec, modelSpec ent
 	if f.MinDiscount > 0 {
 		verified["min_discount"] = true
 		if ad.DiscountPercent() < f.MinDiscount {
+			return false
+		}
+	}
+	if f.ExcludeSponsored {
+		verified["exclude_sponsored"] = true
+		if ad.Sponsored > 0 {
 			return false
 		}
 	}
