@@ -69,9 +69,11 @@ func (c *responseCache) getWithMeta(url string, ttl time.Duration) ([]byte, time
 			copy(cp, e.Body)
 			return cp, e.FetchedAt, true
 		}
-		c.mu.Lock()
-		delete(c.mem, url)
-		c.mu.Unlock()
+		if c.dir != "" {
+			c.mu.Lock()
+			delete(c.mem, url)
+			c.mu.Unlock()
+		}
 	} else {
 		c.mu.RUnlock()
 	}

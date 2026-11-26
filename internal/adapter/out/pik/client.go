@@ -32,6 +32,7 @@ const (
 	defaultListingBurst = 4
 
 	categoryCacheTTL = 24 * time.Hour
+	locationCacheTTL = 7 * 24 * time.Hour
 	searchCacheTTL   = 3 * time.Minute
 	listingCacheTTL  = 7 * time.Minute
 )
@@ -591,6 +592,13 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 			return nil, retryErr
 		}
 	}
+	if !bypassCache && isStaticReferenceEndpoint(rawURL) && isStaleFallbackError(err) {
+		if body, fetchedAt, ok := c.cacheGetWithMeta(rawURL, true); ok {
+			c.logf("stale cache fallback %s (err=%v)", rawURL, err)
+			port.RecordFetch(ctx, rawURL, fetchedAt, true)
+			return body, nil
+		}
+	}
 	return nil, err
 }
 
@@ -900,12 +908,39 @@ func (c *Client) cacheGet(url string, ignoreTTL bool) ([]byte, bool) {
 	return body, ok
 }
 
+func isCategoryEndpoint(endpoint string) bool {
+	return endpoint == "/categories" || strings.HasPrefix(endpoint, "/categories/") || strings.HasPrefix(endpoint, "/category/")
+}
+
+func isLocationEndpoint(endpoint string) bool {
+	return endpoint == "/country-states" ||
+		endpoint == "/countries" ||
+		endpoint == "/cities" ||
+		strings.HasPrefix(endpoint, "/cities/") ||
+		strings.HasPrefix(endpoint, "/cantons/")
+}
+
+func isStaticReferenceEndpoint(rawURL string) bool {
+	ep := endpointPath(rawURL)
+	return isCategoryEndpoint(ep) || isLocationEndpoint(ep)
+}
+
+func isStaleFallbackError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	return errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, port.ErrTimeout)
+}
+
 func (c *Client) cacheTTLFor(rawURL string, cfg port.HTTPOptions) time.Duration {
 	endpoint := endpointPath(rawURL)
 	switch {
-	case endpoint == "/categories" || strings.HasPrefix(endpoint, "/categories/") || strings.HasPrefix(endpoint, "/category/"):
+	case isCategoryEndpoint(endpoint):
 		// Category tree and metadata rarely change; cache for 24h in memory & disk.
 		return categoryCacheTTL
+	case isLocationEndpoint(endpoint):
+		// Countries, cantons and cities are effectively static; cache for 7d.
+		return locationCacheTTL
 	case endpoint == "/search" || strings.HasSuffix(endpoint, "/search"):
 		if cfg.CacheTTL > 0 && cfg.CacheTTL < searchCacheTTL {
 			return cfg.CacheTTL

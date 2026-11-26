@@ -462,6 +462,11 @@ func TestClientEndpointAwareInMemoryCacheAndLatencyLog(t *testing.T) {
 	if got := client.cacheTTLFor(srv.URL+"/categories?include_all=1", cfg); got != 24*time.Hour {
 		t.Fatalf("categories TTL = %s, want 24h", got)
 	}
+	for _, path := range []string{"/country-states", "/countries", "/cities", "/cities/139", "/cantons/9/cities"} {
+		if got := client.cacheTTLFor(srv.URL+path, cfg); got != 7*24*time.Hour {
+			t.Fatalf("%s TTL = %s, want 168h", path, got)
+		}
+	}
 	if got := client.cacheTTLFor(srv.URL+"/search?q=golf", cfg); got != 3*time.Minute {
 		t.Fatalf("search TTL = %s, want 3m", got)
 	}
@@ -494,5 +499,71 @@ func TestClientEndpointAwareInMemoryCacheAndLatencyLog(t *testing.T) {
 	// Verify latency log contains ms timing.
 	if !strings.Contains(logBuf.String(), "ms)") || !strings.Contains(logBuf.String(), "GET ") {
 		t.Fatalf("expected HTTP latency log with ms timing, got %q", logBuf.String())
+	}
+}
+
+func TestStaticReferenceStaleFallbackOnRateLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"message":"Too Many Attempts."}`))
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	client := NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     srv.URL,
+		CacheDir:    cacheDir,
+		CacheTTL:    15 * time.Minute,
+		RPS:         100,
+		Concurrency: 4,
+		MaxRetries:  0,
+	})
+
+	writeExpired := func(rawURL string, body []byte, age time.Duration) {
+		t.Helper()
+		raw, err := json.Marshal(cacheEntry{
+			URL:       rawURL,
+			FetchedAt: time.Now().Add(-age),
+			Body:      body,
+		})
+		if err != nil {
+			t.Fatalf("marshal cache entry: %v", err)
+		}
+		if err := os.WriteFile(client.cache.path(rawURL), raw, 0o600); err != nil {
+			t.Fatalf("write cache file: %v", err)
+		}
+	}
+
+	// Seed expired on-disk entries for cities (location) and categories.
+	citiesURL := srv.URL + "/cities"
+	writeExpired(citiesURL, []byte(`{"data":[{"id":1,"name":"BiH","cantons":[{"id":9,"name":"Sarajevo","cities":[{"id":139,"name":"Sarajevo"}]}]}]}`), 10*24*time.Hour)
+
+	catsURL := srv.URL + "/categories?include_all=1"
+	writeExpired(catsURL, []byte(`{"data":[{"id":18,"name":"Automobili"}]}`), 48*time.Hour)
+
+	searchURL := client.SearchURL(domain.SearchQuery{Keyword: "golf"})
+	writeExpired(searchURL, []byte(`{"data":[{"id":1,"title":"Golf"}],"meta":{"total":1}}`), 1*time.Hour)
+
+	// Static reference endpoints should fall back to stale cache on 429.
+	countries, err := client.AllCities(context.Background())
+	if err != nil {
+		t.Fatalf("AllCities expected stale fallback on 429, got error: %v", err)
+	}
+	if len(countries) != 1 || len(countries[0].Cantons) != 1 || len(countries[0].Cantons[0].Cities) != 1 {
+		t.Fatalf("unexpected stale AllCities payload: %+v", countries)
+	}
+
+	cats, err := client.Categories(context.Background())
+	if err != nil {
+		t.Fatalf("Categories expected stale fallback on 429, got error: %v", err)
+	}
+	if len(cats) != 1 || cats[0].ID != 18 {
+		t.Fatalf("unexpected stale Categories payload: %+v", cats)
+	}
+
+	// Non-reference search endpoint must NOT serve stale cache on 429.
+	if _, err := client.SearchAds(context.Background(), domain.SearchQuery{Keyword: "golf"}); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("SearchAds expected ErrRateLimited, got: %v", err)
 	}
 }
