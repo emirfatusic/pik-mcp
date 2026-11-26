@@ -421,6 +421,16 @@ func (f *fakeCredentialExchanger) ExchangeCredentials(_ context.Context, usernam
 	return acc.token, acc.profile, nil
 }
 
+func (f *fakeCredentialExchanger) VerifyToken(_ context.Context, token string) (domain.UserProfile, error) {
+	tok := normalizeBearerToken(token)
+	for _, acc := range f.accounts {
+		if acc.token == tok {
+			return acc.profile, nil
+		}
+	}
+	return domain.UserProfile{}, port.ErrUnauthorized
+}
+
 func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("OLX_CONFIG_DIR", dataDir)
@@ -737,5 +747,144 @@ func TestOAuthOpenLoginWithoutGateToken(t *testing.T) {
 	postResp.Body.Close()
 	if postResp.StatusCode != http.StatusFound {
 		t.Fatalf("open OAuth POST: status %d, want 302", postResp.StatusCode)
+	}
+}
+
+func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", dataDir)
+
+	exchanger := &fakeCredentialExchanger{
+		accounts: map[string]struct {
+			password string
+			token    string
+			profile  domain.UserProfile
+		}{
+			"googleuser": {
+				password: "",
+				token:    "163|social-olx-token",
+				profile:  domain.UserProfile{ID: 303, Username: "googleuser", Email: "googleuser@example.com"},
+			},
+		},
+	}
+
+	var lastReqAuth port.RequestAuth
+	var lastHasReqAuth bool
+	captureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastReqAuth, lastHasReqAuth = port.RequestAuthFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	oa, err := newOAuthServerWithConfig("", "", dataDir, oauthOptions{
+		Exchanger:     exchanger,
+		TokenVerifier: exchanger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(oa.Handler(captureHandler))
+	t.Cleanup(ts.Close)
+	oa.issuer = ts.URL
+
+	clientID := registerClient(t, ts)
+	redirectURI := "http://127.0.0.1:9/cb"
+	verifier, challenge := pkcePair()
+	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=s-tok&code_challenge=%s&code_challenge_method=S256",
+		ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), challenge)
+
+	// 1. GET consent page shows Google/Facebook hint and OLX Token tab.
+	getResp, err := http.Get(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBytes, _ := io.ReadAll(getResp.Body)
+	getResp.Body.Close()
+	page := string(pageBytes)
+	if !strings.Contains(page, "Google or Facebook") {
+		t.Fatalf("consent page missing Google/Facebook sign-in hint")
+	}
+	if !strings.Contains(page, `name="olx_token"`) || !strings.Contains(page, `id="tab-token"`) {
+		t.Fatalf("consent page missing OLX Token tab/input")
+	}
+
+	// 2. Invalid token re-renders consent page in token mode without echoing the rejected token.
+	badResp, err := noRedirectClient().PostForm(authURL, url.Values{
+		"auth_mode": {"token"},
+		"olx_token": {"secret-invalid-tok"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badBodyBytes, _ := io.ReadAll(badResp.Body)
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusOK {
+		t.Fatalf("invalid token POST: status %d, want 200", badResp.StatusCode)
+	}
+	badBody := string(badBodyBytes)
+	if !strings.Contains(badBody, "OLX.ba token verification failed") {
+		t.Fatalf("invalid token POST missing verification error message")
+	}
+	if !strings.Contains(badBody, `name="auth_mode" id="auth_mode" value="token"`) {
+		t.Fatalf("invalid token POST did not preserve token auth_mode")
+	}
+	if strings.Contains(badBody, "secret-invalid-tok") {
+		t.Fatalf("invalid token POST must not echo raw token back into HTML")
+	}
+
+	// 3. Valid token (including leading "Bearer " prefix) succeeds and exchanges for an MCP token.
+	okResp, err := noRedirectClient().PostForm(authURL, url.Values{
+		"auth_mode": {"token"},
+		"olx_token": {"Bearer 163|social-olx-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	okResp.Body.Close()
+	if okResp.StatusCode != http.StatusFound {
+		t.Fatalf("valid token POST: status %d, want 302", okResp.StatusCode)
+	}
+	loc, err := url.Parse(okResp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := loc.Query().Get("code")
+	if code == "" || loc.Query().Get("state") != "s-tok" {
+		t.Fatalf("unexpected redirect: %s", loc)
+	}
+
+	tokResp, err := http.PostForm(ts.URL+"/oauth/token", url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {clientID},
+		"redirect_uri":  {redirectURI},
+		"code":          {code},
+		"code_verifier": {verifier},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tokResp.Body.Close()
+	if tokResp.StatusCode != http.StatusOK {
+		t.Fatalf("token exchange: status %d, want 200", tokResp.StatusCode)
+	}
+	var tokOut struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(tokResp.Body).Decode(&tokOut); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Subsequent MCP request carries the cleaned per-user OLX bearer token.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+tokOut.AccessToken)
+	mcpResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpResp.Body.Close()
+	if mcpResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("MCP request: status %d, want 204", mcpResp.StatusCode)
+	}
+	if !lastHasReqAuth || !lastReqAuth.Strict || lastReqAuth.UserID != "olx-303" || lastReqAuth.BearerToken != "163|social-olx-token" || lastReqAuth.Username != "googleuser" || lastReqAuth.Email != "googleuser@example.com" {
+		t.Fatalf("unexpected RequestAuth: %+v (has=%v)", lastReqAuth, lastHasReqAuth)
 	}
 }

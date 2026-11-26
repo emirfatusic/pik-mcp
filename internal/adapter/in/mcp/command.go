@@ -135,9 +135,11 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		if !ok {
 			return errors.New("--oauth requires an OLX gateway that supports credential exchange")
 		}
+		tokenVerifier, _ := port.AsTokenVerifier(gateway)
 		oa, err := newOAuthServerWithConfig(issuer, token, dataDir, oauthOptions{
-			EnableWrites: enableWrites,
-			Exchanger:    exchanger,
+			EnableWrites:  enableWrites,
+			Exchanger:     exchanger,
+			TokenVerifier: tokenVerifier,
 		})
 		if err != nil {
 			return fmt.Errorf("oauth: %w", err)

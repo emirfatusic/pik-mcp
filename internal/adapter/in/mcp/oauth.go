@@ -46,19 +46,21 @@ const (
 // page, their OAuth grant is bound to their OLX.ba user ID, and all MCP
 // requests strictly require that user's OLX.ba session (no anonymous fallback).
 type oauthServer struct {
-	srv          *oauthserver.Server
-	issuer       string
-	gateToken    string
-	bearerToken  string
-	clients      *fileClientStore
-	enableWrites bool
-	exchanger    port.OlxCredentialExchanger
-	users        *userAuthStore
+	srv           *oauthserver.Server
+	issuer        string
+	gateToken     string
+	bearerToken   string
+	clients       *fileClientStore
+	enableWrites  bool
+	exchanger     port.OlxCredentialExchanger
+	tokenVerifier port.OlxTokenVerifier
+	users         *userAuthStore
 }
 
 type oauthOptions struct {
-	EnableWrites bool
-	Exchanger    port.OlxCredentialExchanger
+	EnableWrites  bool
+	Exchanger     port.OlxCredentialExchanger
+	TokenVerifier port.OlxTokenVerifier
 }
 
 func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptions) (*oauthServer, error) {
@@ -115,14 +117,22 @@ func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptio
 	}
 	srv.Config.ForcePKCE = true
 
+	tokenVerifier := opts.TokenVerifier
+	if tokenVerifier == nil {
+		if tv, ok := opts.Exchanger.(port.OlxTokenVerifier); ok {
+			tokenVerifier = tv
+		}
+	}
+
 	o := &oauthServer{
-		srv:          srv,
-		issuer:       strings.TrimSuffix(issuer, "/"),
-		gateToken:    gateToken,
-		clients:      clients,
-		enableWrites: opts.EnableWrites,
-		exchanger:    opts.Exchanger,
-		users:        newUserAuthStore(dataDir),
+		srv:           srv,
+		issuer:        strings.TrimSuffix(issuer, "/"),
+		gateToken:     gateToken,
+		clients:       clients,
+		enableWrites:  opts.EnableWrites,
+		exchanger:     opts.Exchanger,
+		tokenVerifier: tokenVerifier,
+		users:         newUserAuthStore(dataDir),
 	}
 	srv.SetUserAuthorizationHandler(func(w http.ResponseWriter, r *http.Request) (string, error) {
 		return o.consent(w, r)
@@ -293,9 +303,34 @@ func (o *oauthServer) attachUserAuth(next http.Handler) http.Handler {
 	})
 }
 
+const (
+	authModePassword = "password"
+	authModeToken    = "token"
+)
+
+func normalizeBearerToken(raw string) string {
+	tok := strings.TrimSpace(raw)
+	if len(tok) >= 7 && strings.EqualFold(tok[:7], "bearer ") {
+		tok = strings.TrimSpace(tok[7:])
+	}
+	return tok
+}
+
+func requestedAuthMode(r *http.Request) string {
+	mode := strings.ToLower(strings.TrimSpace(r.FormValue("auth_mode")))
+	if mode == authModeToken {
+		return authModeToken
+	}
+	if mode == "" && strings.TrimSpace(r.FormValue("olx_token")) != "" &&
+		strings.TrimSpace(r.FormValue("olx_username")) == "" && r.FormValue("olx_password") == "" {
+		return authModeToken
+	}
+	return authModePassword
+}
+
 // consent is the UserAuthorizationHandler: the approval page.
 // GET renders the form; POST approves when the gate token and the caller's
-// OLX.ba credentials are valid.
+// OLX.ba credentials (username/password or bearer token) are valid.
 func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, error) {
 	switch r.Method {
 	case http.MethodGet:
@@ -312,6 +347,35 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 		if _, err := normalizeGrantedScope(r.FormValue("granted_scope"), r.FormValue("scope")); err != nil {
 			o.consentPage(w, r, err.Error())
 			return "", nil
+		}
+
+		if requestedAuthMode(r) == authModeToken {
+			tok := normalizeBearerToken(r.FormValue("olx_token"))
+			if tok == "" {
+				o.consentPage(w, r, "OLX.ba bearer token is required")
+				return "", nil
+			}
+			if o.tokenVerifier == nil || o.users == nil {
+				o.consentPage(w, r, "OLX.ba token sign-in is not configured on this server")
+				return "", nil
+			}
+			profile, err := o.tokenVerifier.VerifyToken(r.Context(), tok)
+			if err != nil {
+				o.consentPage(w, r, "OLX.ba token verification failed: "+err.Error())
+				return "", nil
+			}
+			resolvedUser := strings.TrimSpace(profile.Username)
+			resolvedEmail := strings.ToLower(strings.TrimSpace(profile.Email))
+			if profile.ID <= 0 && resolvedUser == "" {
+				o.consentPage(w, r, "OLX.ba token did not return a valid account profile")
+				return "", nil
+			}
+			userID := deriveMultiUserID(profile, resolvedUser)
+			if err := o.users.Save(userID, tok, resolvedUser, resolvedEmail); err != nil {
+				o.consentPage(w, r, "failed to save OLX.ba session: "+err.Error())
+				return "", nil
+			}
+			return userID, nil
 		}
 
 		username := strings.TrimSpace(r.FormValue("olx_username"))
@@ -408,6 +472,8 @@ type consentData struct {
 	DefaultGrant     string
 	EnableWrites     bool
 	RequireGateToken bool
+	AllowTokenAuth   bool
+	AuthMode         string
 	OLXUsername      string
 	Error            string
 	Fields           map[string]string // hidden echo of the authorize params
@@ -537,6 +603,79 @@ body {
   margin-bottom: 1.1rem;
 }
 .alert svg { flex-shrink: 0; margin-top: 0.1rem; }
+[hidden] { display: none !important; }
+.mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  margin-bottom: 1.05rem;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+.mode-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.mode-tab:hover { color: var(--text); }
+.mode-tab[aria-selected="true"] {
+  background: var(--card);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.mode-tab:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+.social-hint {
+  margin: -0.15rem 0 1rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.social-hint strong { color: var(--text); font-weight: 600; }
+.link-btn {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link-btn:hover { opacity: 0.85; }
+.link-btn:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; border-radius: 3px; }
+.token-help {
+  margin: -0.2rem 0 1rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.token-help summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 600;
+  color: var(--accent);
+}
+.token-help ol {
+  margin: 0.45rem 0 0;
+  padding-left: 1.15rem;
+}
+.token-help li { margin-bottom: 0.3rem; }
+.token-help code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; }
 .field { margin-bottom: 0.95rem; }
 .field label {
   display: block;
@@ -689,6 +828,7 @@ body {
 
   <form method="post" action="/oauth/authorize" id="auth-form">
     {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+    <input type="hidden" name="auth_mode" id="auth_mode" value="{{.AuthMode}}">
 
     {{if .RequireGateToken}}
     <div class="field">
@@ -697,20 +837,56 @@ body {
     </div>
     {{end}}
 
-    <div class="field">
-      <label for="olx_username">OLX.ba username or email</label>
-      <input class="input" type="text" id="olx_username" name="olx_username" value="{{.OLXUsername}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    {{if .AllowTokenAuth}}
+    <div class="mode-tabs" role="tablist" aria-label="Sign-in method">
+      <button type="button" class="mode-tab" role="tab" id="tab-password" aria-controls="panel-password" aria-selected="{{if ne .AuthMode "token"}}true{{else}}false{{end}}">Password</button>
+      <button type="button" class="mode-tab" role="tab" id="tab-token" aria-controls="panel-token" aria-selected="{{if eq .AuthMode "token"}}true{{else}}false{{end}}">OLX Token</button>
+    </div>
+    {{end}}
+
+    <div id="panel-password" role="tabpanel" aria-labelledby="tab-password"{{if eq .AuthMode "token"}} hidden{{end}}>
+      <div class="field">
+        <label for="olx_username">OLX.ba username or email</label>
+        <input class="input" type="text" id="olx_username" name="olx_username" value="{{.OLXUsername}}" autocomplete="username" autocapitalize="none" spellcheck="false"{{if ne .AuthMode "token"}} required autofocus{{end}}>
+      </div>
+
+      <div class="field">
+        <label for="olx_password">OLX.ba password</label>
+        <div class="input-wrap">
+          <input class="input input-pw" type="password" id="olx_password" name="olx_password" autocomplete="current-password"{{if ne .AuthMode "token"}} required{{end}}>
+          <button class="pw-toggle" type="button" id="pw-toggle" aria-label="Show password" aria-pressed="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <p class="social-hint">
+        <strong>Signed up with Google or Facebook?</strong> OLX.ba does not support third-party social login for API apps. Set a password via OLX.ba&rsquo;s <strong>Forgot password</strong> or <strong>Account Settings</strong>{{if .AllowTokenAuth}}, or <button type="button" class="link-btn" id="switch-to-token">sign in with an OLX token</button>{{end}}.
+      </p>
     </div>
 
-    <div class="field">
-      <label for="olx_password">OLX.ba password</label>
-      <div class="input-wrap">
-        <input class="input input-pw" type="password" id="olx_password" name="olx_password" autocomplete="current-password" required>
-        <button class="pw-toggle" type="button" id="pw-toggle" aria-label="Show password" aria-pressed="false">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-        </button>
+    {{if .AllowTokenAuth}}
+    <div id="panel-token" role="tabpanel" aria-labelledby="tab-token"{{if ne .AuthMode "token"}} hidden{{end}}>
+      <div class="field">
+        <label for="olx_token">OLX.ba bearer token</label>
+        <div class="input-wrap">
+          <input class="input input-pw" type="password" id="olx_token" name="olx_token" placeholder="e.g. 163|..." autocomplete="off" autocapitalize="none" spellcheck="false"{{if eq .AuthMode "token"}} required autofocus{{end}}>
+          <button class="pw-toggle" type="button" id="tok-toggle" aria-label="Show token" aria-pressed="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
       </div>
+
+      <details class="token-help">
+        <summary>How to find your OLX.ba token</summary>
+        <ol>
+          <li>Sign in to <code>olx.ba</code> in your browser (including via Google or Facebook).</li>
+          <li>Open DevTools (<code>F12</code>) &rarr; <strong>Network</strong> &rarr; click any <code>api.olx.ba</code> request and copy the <code>Authorization: Bearer &hellip;</code> header value (or copy the token from your local CLI <code>auth.json</code>).</li>
+          <li>Paste it above (with or without the <code>Bearer </code> prefix).</li>
+        </ol>
+      </details>
     </div>
+    {{end}}
 
     <span class="section-label">Permissions</span>
     <div class="scopes" role="radiogroup" aria-label="Access scope">
@@ -732,7 +908,7 @@ body {
 
     <p class="privacy">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span>Your password is sent directly to OLX.ba to obtain a session token and is never stored on this server.</span>
+      <span>Your password is sent directly to OLX.ba to obtain a session token and is never stored. Your OLX session token is verified with OLX.ba and stored isolated to your account.</span>
     </p>
 
     <button class="submit" type="submit" id="submit-btn">Sign in &amp; Allow Access</button>
@@ -746,16 +922,51 @@ body {
 </main>
 <script>
 (function () {
-  var btn = document.getElementById('pw-toggle');
-  var pw = document.getElementById('olx_password');
-  if (btn && pw) {
-    btn.addEventListener('click', function () {
-      var show = pw.type === 'password';
-      pw.type = show ? 'text' : 'password';
-      btn.setAttribute('aria-pressed', String(show));
-      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-    });
+  function bindReveal(btnId, inputId, showLabel, hideLabel) {
+    var btn = document.getElementById(btnId);
+    var inp = document.getElementById(inputId);
+    if (btn && inp) {
+      btn.addEventListener('click', function () {
+        var show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', String(show));
+        btn.setAttribute('aria-label', show ? hideLabel : showLabel);
+      });
+    }
   }
+  bindReveal('pw-toggle', 'olx_password', 'Show password', 'Hide password');
+  bindReveal('tok-toggle', 'olx_token', 'Show token', 'Hide token');
+
+  var modeInput = document.getElementById('auth_mode');
+  var tabPw = document.getElementById('tab-password');
+  var tabTok = document.getElementById('tab-token');
+  var panelPw = document.getElementById('panel-password');
+  var panelTok = document.getElementById('panel-token');
+  var userInp = document.getElementById('olx_username');
+  var pwInp = document.getElementById('olx_password');
+  var tokInp = document.getElementById('olx_token');
+
+  function setMode(mode, focus) {
+    if (!modeInput || !panelPw || !panelTok) return;
+    var isTok = mode === 'token';
+    modeInput.value = isTok ? 'token' : 'password';
+    panelPw.hidden = isTok;
+    panelTok.hidden = !isTok;
+    if (tabPw) tabPw.setAttribute('aria-selected', String(!isTok));
+    if (tabTok) tabTok.setAttribute('aria-selected', String(isTok));
+    if (userInp) userInp.required = !isTok;
+    if (pwInp) pwInp.required = !isTok;
+    if (tokInp) tokInp.required = isTok;
+    if (focus) {
+      var target = isTok ? tokInp : userInp;
+      if (target) target.focus();
+    }
+  }
+  if (tabPw) tabPw.addEventListener('click', function () { setMode('password', true); });
+  if (tabTok) tabTok.addEventListener('click', function () { setMode('token', true); });
+  var switchBtn = document.getElementById('switch-to-token');
+  if (switchBtn) switchBtn.addEventListener('click', function () { setMode('token', true); });
+
   var form = document.getElementById('auth-form');
   var submit = document.getElementById('submit-btn');
   if (form && submit) {
@@ -792,6 +1003,11 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 		"code_challenge":        r.FormValue("code_challenge"),
 		"code_challenge_method": r.FormValue("code_challenge_method"),
 	}
+	allowTokenAuth := o.tokenVerifier != nil
+	authMode := authModePassword
+	if allowTokenAuth && requestedAuthMode(r) == authModeToken {
+		authMode = authModeToken
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if err := consentTmpl.Execute(w, consentData{
@@ -801,6 +1017,8 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 		DefaultGrant:     defaultGrant,
 		EnableWrites:     o.enableWrites,
 		RequireGateToken: o.gateToken != "",
+		AllowTokenAuth:   allowTokenAuth,
+		AuthMode:         authMode,
 		OLXUsername:      strings.TrimSpace(r.FormValue("olx_username")),
 		Error:            errMsg,
 		Fields:           fields,

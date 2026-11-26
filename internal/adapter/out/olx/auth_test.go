@@ -876,3 +876,63 @@ func TestRequireAuthBlocksAnonymousSearchFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyToken(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/me" || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer 163|valid-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"Unauthenticated."}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"user": map[string]any{
+				"id":       42,
+				"username": "socialuser",
+				"email":    "social@example.com",
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+	ctx := context.Background()
+
+	// Empty token fails fast without hitting the server.
+	if _, err := c.VerifyToken(ctx, "   "); err == nil {
+		t.Fatal("expected error for empty token")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("empty token should not call server, got %d calls", calls.Load())
+	}
+
+	// Leading "Bearer " prefix is stripped before sending.
+	profile, err := c.VerifyToken(ctx, "  Bearer 163|valid-token  ")
+	if err != nil {
+		t.Fatalf("VerifyToken(valid): %v", err)
+	}
+	if profile.ID != 42 || profile.Username != "socialuser" || profile.Email != "social@example.com" {
+		t.Fatalf("unexpected profile: %+v", profile)
+	}
+
+	// VerifyToken must not mutate in-memory state or write auth.json.
+	if tok, _, _, _ := c.auth.snapshot(); tok != "" {
+		t.Fatalf("VerifyToken mutated in-memory auth state: %q", tok)
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "auth.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("VerifyToken must not create auth.json, stat err=%v", err)
+	}
+
+	// Rejected token surfaces ErrUnauthorized.
+	if _, err := c.VerifyToken(ctx, "bad-token"); !errors.Is(err, port.ErrUnauthorized) {
+		t.Fatalf("VerifyToken(invalid): err=%v, want ErrUnauthorized", err)
+	}
+}

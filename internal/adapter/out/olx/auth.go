@@ -372,6 +372,28 @@ func (c *Client) ExchangeCredentials(ctx context.Context, username, password, de
 	return res.Token, profile, nil
 }
 
+// VerifyToken implements port.OlxTokenVerifier. It validates an OLX.ba bearer
+// token directly against GET /me without mutating global client auth state or
+// writing auth.json. An optional leading "Bearer " prefix is stripped.
+func (c *Client) VerifyToken(ctx context.Context, token string) (domain.UserProfile, error) {
+	token = strings.TrimSpace(token)
+	if len(token) >= 7 && strings.EqualFold(token[:7], "bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
+	if token == "" {
+		return domain.UserProfile{}, fmt.Errorf("token is required")
+	}
+
+	body, err := c.doWithRetries(ctx, http.MethodGet, c.baseURL()+"/me", nil, resolvedCreds{
+		source: domain.AuthSourceMemory,
+		bearer: token,
+	})
+	if err != nil {
+		return domain.UserProfile{}, err
+	}
+	return decodeUserProfile(body)
+}
+
 // Login implements port.OlxAuthGateway.
 func (c *Client) Login(ctx context.Context, username, password, deviceName string) (domain.AuthStatus, error) {
 	username = strings.TrimSpace(username)

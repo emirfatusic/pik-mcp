@@ -167,6 +167,19 @@ func AsCredentialExchanger(gateway OlxGateway) (OlxCredentialExchanger, bool) {
 	return ce, ok
 }
 
+// OlxTokenVerifier is an optional outbound port that validates an OLX.ba
+// bearer token against GET /me and returns the associated user profile without
+// mutating the client's global/default authentication state or disk files.
+type OlxTokenVerifier interface {
+	VerifyToken(ctx context.Context, token string) (domain.UserProfile, error)
+}
+
+// AsTokenVerifier returns gateway as OlxTokenVerifier when supported.
+func AsTokenVerifier(gateway OlxGateway) (OlxTokenVerifier, bool) {
+	tv, ok := gateway.(OlxTokenVerifier)
+	return tv, ok
+}
+
 // ProfileConfigurable is implemented by gateways that support switching the
 // active authentication profile (e.g. via --profile or OLX_PROFILE).
 type ProfileConfigurable interface {
