@@ -6,13 +6,53 @@
 
 ## Transports
 
-### 1. Local `stdio` (Claude Desktop, Cursor, Windsurf)
+### 1. Local `stdio` (Claude Code, Codex, Claude Desktop, Cursor, Windsurf)
 
 ```bash
 pik mcp
 ```
 
-Example Claude Desktop / Cursor MCP config:
+#### Agent Self-Install Prompt
+
+Paste this prompt into **Claude Code** or **Codex** to install `pik` and register the MCP server automatically:
+
+```text
+Install the pik CLI from https://github.com/mustafaGlobal/pik-mcp using `curl -fsSL https://raw.githubusercontent.com/mustafaGlobal/pik-mcp/main/install.sh | sh` (or `go install github.com/mustafaGlobal/pik-mcp/cmd/pik@latest` if needed), ensure ~/.local/bin is on PATH, and verify with `pik version`. Then register `pik mcp` as a read-only MCP server for this client (`claude mcp add -s user pik -- pik mcp` for Claude Code, `codex mcp add pik -- pik mcp` for Codex, or the client's MCP config). Do not enable `--enable-writes` unless I ask.
+```
+
+#### Claude Code
+
+```bash
+# Read-only (default)
+claude mcp add -s user pik -- pik mcp
+
+# With seller write/mutation tools enabled
+claude mcp add -s user pik -- pik mcp --enable-writes
+```
+
+#### Codex (OpenAI Codex CLI)
+
+```bash
+# Read-only (default)
+codex mcp add pik -- pik mcp
+
+# With seller write/mutation tools enabled
+codex mcp add pik -- pik mcp --enable-writes
+```
+
+Or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.pik]
+command = "pik"
+args = ["mcp"]
+```
+
+To enable seller writes in `config.toml`, set `args = ["mcp", "--enable-writes"]`.
+
+#### Claude Desktop / Cursor / Windsurf
+
+Add to `claude_desktop_config.json` (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows, `~/.config/Claude/claude_desktop_config.json` on Linux) or your editor's MCP JSON config:
 
 ```json
 {
@@ -24,6 +64,8 @@ Example Claude Desktop / Cursor MCP config:
   }
 }
 ```
+
+> **Tip:** GUI apps like Claude Desktop often don't inherit `~/.local/bin` in `PATH`. If it fails to launch `pik`, replace `"command": "pik"` with the absolute path from `which pik`.
 
 To allow seller write/mutation tools (disabled by default):
 
