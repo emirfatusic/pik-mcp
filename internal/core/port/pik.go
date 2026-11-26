@@ -133,6 +133,19 @@ type PikDiscoveryGateway interface {
 	UserListings(ctx context.Context, username string, page int) (domain.SearchResult, error)
 }
 
+// PikPublicProfileGateway is an optional outbound port for fetching a public
+// user or shop profile by username via GET /users/:username (no auth required).
+type PikPublicProfileGateway interface {
+	// UserProfile returns the public profile and shop metadata for a username.
+	UserProfile(ctx context.Context, username string) (domain.UserProfile, error)
+}
+
+// AsPublicProfileGateway returns gateway as PikPublicProfileGateway when supported.
+func AsPublicProfileGateway(gateway PikGateway) (PikPublicProfileGateway, bool) {
+	pg, ok := gateway.(PikPublicProfileGateway)
+	return pg, ok
+}
+
 // PikAuthGateway is an optional outbound port covering PIK authentication,
 // session management, and authenticated user profile lookup.
 type PikAuthGateway interface {

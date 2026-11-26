@@ -1640,6 +1640,25 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_user_profile",
+		Title:       "Get public seller/shop profile",
+		Description: "Fetch the public profile of any PIK user or shop by username via GET /users/:username (no login required): shop package (Gold/Platinum), business details, medals, positive/negative ratings, average response time, and location.",
+		Annotations: readOnlyAnnotations("Get public seller/shop profile"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in struct {
+		Username string `json:"username" jsonschema:"PIK seller or shop username (numeric IDs return 404)"`
+	}) (*mcpsdk.CallToolResult, domain.UserProfile, error) {
+		pg, ok := port.AsPublicProfileGateway(gateway)
+		if !ok {
+			return nil, domain.UserProfile{}, formatToolError(fmt.Errorf("gateway does not support public user profile lookup"))
+		}
+		prof, err := pg.UserProfile(ctx, in.Username)
+		if err != nil {
+			return nil, domain.UserProfile{}, formatToolError(err)
+		}
+		return nil, prof, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "find_deals",
 		Title: "Find below-market deals",
 		Description: "Find listings priced significantly below the PIK market median. " +

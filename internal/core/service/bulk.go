@@ -111,6 +111,7 @@ type BulkRefreshOptions struct {
 	CategoryID    int
 	TitleContains string
 	MinAge        time.Duration
+	Limit         int
 	DryRun        bool
 	StopOnError   bool
 	Now           func() time.Time
@@ -182,6 +183,16 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 
 	quotaExhausted := false
 	for i, ad := range eligible {
+		if opts.Limit > 0 && i >= opts.Limit {
+			summary.addItem(BulkItemResult{
+				ListingID: ad.ID,
+				Title:     ad.Title,
+				Action:    "skip",
+				Status:    "skipped",
+				Message:   fmt.Sprintf("limit reached (%d)", opts.Limit),
+			}, opts.OnItem)
+			continue
+		}
 		if opts.FreeOnly && i >= remainingFree {
 			summary.addItem(BulkItemResult{
 				ListingID: ad.ID,
@@ -250,6 +261,231 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 			Action:    "refresh",
 			Status:    "ok",
 			Message:   msg,
+		}, opts.OnItem)
+	}
+
+	return summary, nil
+}
+
+// BulkPriceOptions configures BulkPriceUpdate.
+type BulkPriceOptions struct {
+	IDs           []int
+	CategoryID    int
+	TitleContains string
+	Mode          string  // "percent" | "fixed" | "set"
+	Amount        float64 // percent delta (e.g. -10), fixed KM delta (e.g. -50), or exact KM price
+	Limit         int     // max items to process (default 100, hard cap 500)
+	DryRun        bool
+	StopOnError   bool
+	OnItem        func(BulkItemResult)
+}
+
+// BulkPriceUpdate adjusts the price of multiple listings at once by percentage,
+// fixed KM delta, or exact price. Always supports DryRun for safe previews.
+func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPriceOptions) (BulkSummary, error) {
+	summary := newBulkSummary("price_update", opts.DryRun)
+	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	switch mode {
+	case "percent", "fixed", "set":
+	default:
+		return summary, fmt.Errorf("invalid price update mode %q (expected percent, fixed, or set)", opts.Mode)
+	}
+	if mode == "set" && opts.Amount <= 0 {
+		return summary, fmt.Errorf("amount must be greater than 0 when mode='set'")
+	}
+	if (mode == "percent" || mode == "fixed") && opts.Amount == 0 {
+		return summary, fmt.Errorf("amount must be non-zero when mode=%q", mode)
+	}
+	if mode == "percent" && opts.Amount <= -100 {
+		return summary, fmt.Errorf("percent amount must be greater than -100 (got %.2f)", opts.Amount)
+	}
+
+	ids := dedupePositiveIDs(opts.IDs)
+	if len(ids) == 0 && opts.CategoryID <= 0 && strings.TrimSpace(opts.TitleContains) == "" {
+		return summary, fmt.Errorf("specify ids, category_id, or title_contains to select listings for bulk price update")
+	}
+
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+
+	var wg port.PikWriteGateway
+	if !opts.DryRun {
+		var okW bool
+		wg, okW = port.AsWriteGateway(gateway)
+		if !okW {
+			return summary, fmt.Errorf("gateway does not support listing mutations")
+		}
+	}
+
+	type priceTarget struct {
+		id       int
+		title    string
+		curPrice float64
+		hasPrice bool
+	}
+
+	var targets []priceTarget
+	if len(ids) > 0 && opts.CategoryID <= 0 && strings.TrimSpace(opts.TitleContains) == "" {
+		if len(ids) > limit {
+			ids = ids[:limit]
+		}
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				summary.Cancelled = true
+				return summary, nil
+			}
+			det, err := gateway.Listing(ctx, id)
+			if err != nil {
+				summary.addItem(BulkItemResult{
+					ListingID: id,
+					Action:    "error",
+					Status:    "failed",
+					Error:     fmt.Sprintf("loading listing %d: %v", id, err),
+				}, opts.OnItem)
+				if opts.StopOnError {
+					return summary, nil
+				}
+				continue
+			}
+			targets = append(targets, priceTarget{
+				id:       id,
+				title:    det.Title,
+				curPrice: det.Price,
+				hasPrice: det.Price > 0,
+			})
+		}
+	} else {
+		ag, ok := port.AsAccountGateway(gateway)
+		if !ok {
+			return summary, fmt.Errorf("gateway does not support seller account queries")
+		}
+		active, err := fetchAllMyListings(ctx, ag, domain.ListingStateActive)
+		if err != nil {
+			return summary, fmt.Errorf("fetching active listings: %w", err)
+		}
+		idSet := make(map[int]bool, len(ids))
+		for _, id := range ids {
+			idSet[id] = true
+		}
+		titleNeedle := domain.NormaliseText(opts.TitleContains)
+		for _, ad := range active {
+			if len(idSet) > 0 && !idSet[ad.ID] {
+				continue
+			}
+			if opts.CategoryID > 0 && ad.CategoryID != opts.CategoryID {
+				continue
+			}
+			if titleNeedle != "" && !strings.Contains(domain.NormaliseText(ad.Title), titleNeedle) {
+				continue
+			}
+			targets = append(targets, priceTarget{
+				id:       ad.ID,
+				title:    ad.Title,
+				curPrice: ad.Price,
+				hasPrice: ad.Price > 0,
+			})
+			if len(targets) >= limit {
+				break
+			}
+		}
+	}
+
+	for _, t := range targets {
+		if err := ctx.Err(); err != nil {
+			summary.Cancelled = true
+			break
+		}
+		if (mode == "percent" || mode == "fixed") && !t.hasPrice {
+			summary.addItem(BulkItemResult{
+				ListingID: t.id,
+				Title:     t.title,
+				Action:    "skip",
+				Status:    "skipped",
+				Message:   "listing has no numeric price",
+			}, opts.OnItem)
+			continue
+		}
+
+		var nextPrice float64
+		switch mode {
+		case "percent":
+			nextPrice = roundKM(t.curPrice * (1 + opts.Amount/100.0))
+		case "fixed":
+			nextPrice = roundKM(t.curPrice + opts.Amount)
+		case "set":
+			nextPrice = roundKM(opts.Amount)
+		}
+
+		if nextPrice <= 0 {
+			old := t.curPrice
+			summary.addItem(BulkItemResult{
+				ListingID: t.id,
+				Title:     t.title,
+				Action:    "skip",
+				Status:    "skipped",
+				OldPrice:  &old,
+				Message:   fmt.Sprintf("computed price %.2f KM is not positive", nextPrice),
+			}, opts.OnItem)
+			continue
+		}
+
+		old := t.curPrice
+		np := nextPrice
+		if t.hasPrice && math.Abs(old-np) < 0.005 {
+			summary.addItem(BulkItemResult{
+				ListingID: t.id,
+				Title:     t.title,
+				Action:    "skip",
+				Status:    "skipped",
+				OldPrice:  &old,
+				NewPrice:  &np,
+				Message:   "price unchanged",
+			}, opts.OnItem)
+			continue
+		}
+
+		if opts.DryRun {
+			summary.addItem(BulkItemResult{
+				ListingID: t.id,
+				Title:     t.title,
+				Action:    "update",
+				Status:    "dry_run",
+				OldPrice:  &old,
+				NewPrice:  &np,
+				Message:   fmt.Sprintf("would update price %.2f -> %.2f KM", old, np),
+			}, opts.OnItem)
+			continue
+		}
+
+		_, err := wg.UpdateListing(ctx, t.id, domain.ListingWriteInput{Price: &np})
+		if err != nil {
+			summary.addItem(BulkItemResult{
+				ListingID: t.id,
+				Title:     t.title,
+				Action:    "update",
+				Status:    "failed",
+				OldPrice:  &old,
+				NewPrice:  &np,
+				Error:     err.Error(),
+			}, opts.OnItem)
+			if opts.StopOnError {
+				break
+			}
+			continue
+		}
+		summary.addItem(BulkItemResult{
+			ListingID: t.id,
+			Title:     t.title,
+			Action:    "update",
+			Status:    "ok",
+			OldPrice:  &old,
+			NewPrice:  &np,
+			Message:   fmt.Sprintf("updated price %.2f -> %.2f KM", old, np),
 		}, opts.OnItem)
 	}
 

@@ -77,16 +77,42 @@ type userProfileWire struct {
 	Phone         string   `json:"phone"`
 	CityID        int      `json:"city_id"`
 	CantonID      int      `json:"canton_id"`
-	Address       string   `json:"address"`
-	Verified      *bool    `json:"verified"`
-	PhoneVerified *bool    `json:"phone_verified"`
-	EmailVerified *bool    `json:"email_verified"`
-	Credit        *float64 `json:"credit"`
-	Credits       *float64 `json:"credits"`
-	PikCredit     *float64 `json:"olx_credit"`
-	Balance       *float64 `json:"balance"`
-	Avatar        string        `json:"avatar"`
-	CreatedAt     flexTimestamp `json:"created_at"`
+	Address         string           `json:"address"`
+	Verified        *bool            `json:"verified"`
+	PhoneVerified   *bool            `json:"phone_verified"`
+	EmailVerified   *bool            `json:"email_verified"`
+	Credit          *float64         `json:"credit"`
+	Credits         *float64         `json:"credits"`
+	PikCredit       *float64         `json:"olx_credit"`
+	Balance         *float64         `json:"balance"`
+	Avatar          string           `json:"avatar"`
+	CreatedAt       flexTimestamp    `json:"created_at"`
+	AvgResponseTime *float64         `json:"avg_response_time"`
+	Medals          json.RawMessage  `json:"medals"`
+	Feedbacks       json.RawMessage  `json:"feedbacks"`
+	Location        *userLocationWire `json:"location"`
+	Shop            *shopInfoWire    `json:"shop"`
+}
+
+type shopInfoWire struct {
+	Package      string          `json:"package"`
+	Registered   *bool           `json:"registered"`
+	BusinessName string          `json:"business_name"`
+	BusinessVAT  string          `json:"business_vat"`
+	Web          string          `json:"web"`
+	Description  string          `json:"description"`
+	WorkingHours json.RawMessage `json:"working_hours"`
+	EndsAt       flexTimestamp   `json:"ends_at"`
+}
+
+type userLocationWire struct {
+	CityID   int             `json:"city_id"`
+	CityName string          `json:"city_name"`
+	Name     string          `json:"name"`
+	CantonID int             `json:"canton_id"`
+	Address  string          `json:"address"`
+	Lat      json.RawMessage `json:"lat"`
+	Lon      json.RawMessage `json:"lon"`
 }
 
 func (u userProfileWire) toDomain() domain.UserProfile {
@@ -100,24 +126,164 @@ func (u userProfileWire) toDomain() domain.UserProfile {
 	if credit == nil {
 		credit = u.Balance
 	}
-	return domain.UserProfile{
-		ID:            u.ID,
-		Username:      u.Username,
-		Email:         u.Email,
-		FirstName:     u.FirstName,
-		LastName:      u.LastName,
-		Type:          u.Type,
-		Phone:         u.Phone,
-		CityID:        u.CityID,
-		CantonID:      u.CantonID,
-		Address:       u.Address,
-		Verified:      u.Verified,
-		PhoneVerified: u.PhoneVerified,
-		EmailVerified: u.EmailVerified,
-		Credit:        credit,
-		Avatar:        u.Avatar,
-		CreatedAt:     string(u.CreatedAt),
+	prof := domain.UserProfile{
+		ID:              u.ID,
+		Username:        u.Username,
+		Email:           u.Email,
+		FirstName:       u.FirstName,
+		LastName:        u.LastName,
+		Type:            u.Type,
+		Phone:           u.Phone,
+		CityID:          u.CityID,
+		CantonID:        u.CantonID,
+		Address:         u.Address,
+		Verified:        u.Verified,
+		PhoneVerified:   u.PhoneVerified,
+		EmailVerified:   u.EmailVerified,
+		Credit:          credit,
+		Avatar:          u.Avatar,
+		CreatedAt:       string(u.CreatedAt),
+		AvgResponseTime: u.AvgResponseTime,
+		Medals:          decodeMedals(u.Medals),
+		Feedbacks:       decodeFeedbackSummary(u.Feedbacks),
 	}
+	if strings.TrimSpace(u.Username) != "" {
+		prof.PublicURL = "https://olx.ba/profil/" + strings.TrimSpace(u.Username)
+	}
+	if u.Location != nil {
+		loc := &domain.UserLocation{
+			CityID:   u.Location.CityID,
+			CityName: strings.TrimSpace(u.Location.CityName),
+			CantonID: u.Location.CantonID,
+			Address:  strings.TrimSpace(u.Location.Address),
+			Lat:      parseFlexFloat(u.Location.Lat),
+			Lon:      parseFlexFloat(u.Location.Lon),
+		}
+		if loc.CityName == "" {
+			loc.CityName = strings.TrimSpace(u.Location.Name)
+		}
+		if loc.CityID > 0 || loc.CityName != "" || loc.CantonID > 0 || loc.Address != "" || loc.Lat != 0 || loc.Lon != 0 {
+			prof.Location = loc
+		}
+	}
+	if u.Shop != nil {
+		shop := &domain.ShopInfo{
+			Package:      strings.TrimSpace(u.Shop.Package),
+			Registered:   u.Shop.Registered,
+			BusinessName: strings.TrimSpace(u.Shop.BusinessName),
+			BusinessVAT:  strings.TrimSpace(u.Shop.BusinessVAT),
+			Web:          strings.TrimSpace(u.Shop.Web),
+			Description:  strings.TrimSpace(u.Shop.Description),
+			WorkingHours: decodeWorkingHours(u.Shop.WorkingHours),
+			EndsAt:       string(u.Shop.EndsAt),
+		}
+		if shop.Package != "" || shop.Registered != nil || shop.BusinessName != "" || shop.BusinessVAT != "" ||
+			shop.Web != "" || shop.Description != "" || shop.WorkingHours != "" || shop.EndsAt != "" {
+			prof.Shop = shop
+		}
+	}
+	return prof
+}
+
+func decodeMedals(raw json.RawMessage) []string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var strs []string
+	if json.Unmarshal(trimmed, &strs) == nil {
+		out := make([]string, 0, len(strs))
+		for _, s := range strs {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	var objs []struct {
+		Slug  string `json:"slug"`
+		Name  string `json:"name"`
+		Title string `json:"title"`
+		Code  string `json:"code"`
+	}
+	if json.Unmarshal(trimmed, &objs) == nil {
+		out := make([]string, 0, len(objs))
+		for _, o := range objs {
+			label := strings.TrimSpace(o.Slug)
+			if label == "" {
+				label = strings.TrimSpace(o.Name)
+			}
+			if label == "" {
+				label = strings.TrimSpace(o.Title)
+			}
+			if label == "" {
+				label = strings.TrimSpace(o.Code)
+			}
+			if label != "" {
+				out = append(out, label)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func decodeFeedbackSummary(raw json.RawMessage) *domain.UserFeedbackSummary {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var obj struct {
+		Positive int `json:"positive"`
+		Negative int `json:"negative"`
+		Neutral  int `json:"neutral"`
+		Total    int `json:"total"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return nil
+	}
+	if obj.Total == 0 {
+		obj.Total = obj.Positive + obj.Negative + obj.Neutral
+	}
+	if obj.Positive == 0 && obj.Negative == 0 && obj.Neutral == 0 && obj.Total == 0 {
+		return nil
+	}
+	return &domain.UserFeedbackSummary{
+		Positive: obj.Positive,
+		Negative: obj.Negative,
+		Neutral:  obj.Neutral,
+		Total:    obj.Total,
+	}
+}
+
+func decodeWorkingHours(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	return string(trimmed)
+}
+
+func parseFlexFloat(raw json.RawMessage) float64 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0
+	}
+	var f float64
+	if json.Unmarshal(trimmed, &f) == nil {
+		return f
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+			return parsed
+		}
+	}
+	return 0
 }
 
 // flexTimestamp decodes either a JSON string timestamp, null, or a numeric

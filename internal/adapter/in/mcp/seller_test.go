@@ -116,8 +116,8 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 43 {
-		t.Fatalf("expected 43 tools with EnableWrites=true, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 48 {
+		t.Fatalf("expected 48 tools with EnableWrites=true, got %d", len(toolsRes.Tools))
 	}
 
 	annByName := make(map[string]*mcpsdk.ToolAnnotations, len(toolsRes.Tools))
@@ -127,13 +127,13 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 		}
 		annByName[tool.Name] = tool.Annotations
 	}
-	for _, name := range []string{"delete_listing", "delete_listing_image", "sponsor_listing"} {
+	for _, name := range []string{"delete_listing", "delete_listing_image", "sponsor_listing", "set_discount"} {
 		a := annByName[name]
 		if a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
 			t.Errorf("tool %s must be DestructiveHint=true, ReadOnlyHint=false: %+v", name, a)
 		}
 	}
-	for _, name := range []string{"create_listing", "upload_listing_images", "refresh_listing"} {
+	for _, name := range []string{"create_listing", "upload_listing_images", "refresh_listing", "refresh_listings_bulk"} {
 		a := annByName[name]
 		if a.ReadOnlyHint || a.IdempotentHint || (a.DestructiveHint != nil && *a.DestructiveHint) {
 			t.Errorf("tool %s expected non-idempotent non-destructive write annotations: %+v", name, a)
@@ -224,7 +224,7 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 		{"unhide_listing", map[string]any{"id": 999}},
 		{"refresh_listing", map[string]any{"id": 999}},
 		{"set_main_listing_image", map[string]any{"id": 999, "image_id": "img-2"}},
-		{"set_discount", map[string]any{"id": 999, "price": 5000, "days": 7}},
+		{"set_discount", map[string]any{"id": 999, "price": 5000, "days": 7, "confirm": true}},
 		{"finish_discount", map[string]any{"id": 999}},
 	} {
 		r, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: call.name, Arguments: call.args})
@@ -263,8 +263,8 @@ func TestMCPStdioEnableWritesFlagAndEnv(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListTools: %v", err)
 			}
-			if len(toolsRes.Tools) != 43 {
-				t.Fatalf("expected 43 tools with %s, got %d", tc.name, len(toolsRes.Tools))
+			if len(toolsRes.Tools) != 48 {
+				t.Fatalf("expected 48 tools with %s, got %d", tc.name, len(toolsRes.Tools))
 			}
 		})
 	}

@@ -57,6 +57,7 @@ type Client struct {
 // Compile-time check that the adapter satisfies the outbound ports.
 var _ port.PikGateway = (*Client)(nil)
 var _ port.PikDiscoveryGateway = (*Client)(nil)
+var _ port.PikPublicProfileGateway = (*Client)(nil)
 var _ port.PikAuthGateway = (*Client)(nil)
 var _ port.PikCredentialExchanger = (*Client)(nil)
 var _ port.PikTokenVerifier = (*Client)(nil)
@@ -439,6 +440,30 @@ func (c *Client) UserListings(ctx context.Context, username string, page int) (d
 			PerPage:     resp.Meta.PerPage,
 		},
 	}, nil
+}
+
+// UserProfile implements port.PikPublicProfileGateway via GET /users/:username.
+func (c *Client) UserProfile(ctx context.Context, username string) (domain.UserProfile, error) {
+	uname := strings.TrimSpace(username)
+	if uname == "" {
+		return domain.UserProfile{}, fmt.Errorf("username is required")
+	}
+	u := fmt.Sprintf("%s/users/%s", c.baseURL(), url.PathEscape(uname))
+	body, err := c.get(ctx, u)
+	if err != nil {
+		return domain.UserProfile{}, err
+	}
+	prof, err := decodeUserProfile(body)
+	if err != nil {
+		return domain.UserProfile{}, err
+	}
+	if strings.TrimSpace(prof.Username) == "" {
+		prof.Username = uname
+	}
+	if prof.PublicURL == "" {
+		prof.PublicURL = "https://olx.ba/profil/" + prof.Username
+	}
+	return prof, nil
 }
 
 // getJSON performs a GET with PIK browser-mimicking headers, caching,

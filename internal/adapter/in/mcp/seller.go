@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 type myListingsArgs struct {
@@ -64,10 +66,16 @@ type writeListingArgs struct {
 	Attributes       []domain.ListingAttributeInput `json:"attributes,omitempty" jsonschema:"raw validated {id, value} pairs from list_attributes"`
 	Attrs            []string                       `json:"attrs,omitempty" jsonschema:"human-readable CODE:VALUE attribute strings (resolved via category_id)"`
 	Extra            map[string]any                 `json:"extra,omitempty" jsonschema:"optional extra PIK JSON fields"`
+	Confirm          bool                           `json:"confirm,omitempty" jsonschema:"must be true when creating a listing or switching to a paid category (listing_fee > 0)"`
 }
 
 type listingIDArgs struct {
 	ID int `json:"id" jsonschema:"listing ID"`
+}
+
+type publishListingArgs struct {
+	ID      int  `json:"id" jsonschema:"DRAFT listing ID to publish"`
+	Confirm bool `json:"confirm,omitempty" jsonschema:"must be true when publishing a listing in a paid category (listing_fee > 0)"`
 }
 
 type confirmListingIDArgs struct {
@@ -92,9 +100,31 @@ type mainImageArgs struct {
 }
 
 type discountArgs struct {
-	ID    int     `json:"id" jsonschema:"listing ID"`
-	Price float64 `json:"price" jsonschema:"new final discounted price in KM (not the discount delta)"`
-	Days  int     `json:"days" jsonschema:"discount duration in days: 3, 7, or 30"`
+	ID      int     `json:"id" jsonschema:"listing ID"`
+	Price   float64 `json:"price" jsonschema:"new final discounted price in KM (not the discount delta)"`
+	Days    int     `json:"days" jsonschema:"discount duration in days: 3, 7, or 30"`
+	Confirm bool    `json:"confirm,omitempty" jsonschema:"must be true to confirm setting a paid promotional discount (spends real PIK credits)"`
+}
+
+type bulkRefreshArgs struct {
+	FreeOnly      *bool  `json:"free_only,omitempty" jsonschema:"strictly cap at remaining free refresh quota (default true)"`
+	CategoryID    int    `json:"category_id,omitempty" jsonschema:"optional category ID filter"`
+	TitleContains string `json:"title_contains,omitempty" jsonschema:"optional case-insensitive title substring filter"`
+	MinAgeHours   int    `json:"min_age_hours,omitempty" jsonschema:"only refresh listings last bumped at least this many hours ago"`
+	Limit         int    `json:"limit,omitempty" jsonschema:"maximum number of listings to refresh in this run"`
+	Confirm       bool   `json:"confirm,omitempty" jsonschema:"false (default) returns a dry-run preview; set true to execute refreshes"`
+	StopOnError   bool   `json:"stop_on_error,omitempty" jsonschema:"stop immediately on the first failed refresh"`
+}
+
+type bulkPriceArgs struct {
+	IDs           []int   `json:"ids,omitempty" jsonschema:"explicit listing IDs to update (combine with or omit category_id/title_contains)"`
+	CategoryID    int     `json:"category_id,omitempty" jsonschema:"optional category ID filter across your active listings"`
+	TitleContains string  `json:"title_contains,omitempty" jsonschema:"optional case-insensitive title substring filter across your active listings"`
+	Mode          string  `json:"mode" jsonschema:"price adjustment mode: 'percent' (e.g. -10 for -10%), 'fixed' (KM delta, e.g. -50), or 'set' (exact KM price)"`
+	Amount        float64 `json:"amount" jsonschema:"adjustment amount (percentage delta, KM delta, or exact KM price)"`
+	Limit         int     `json:"limit,omitempty" jsonschema:"maximum number of listings to process (default 100, max 500)"`
+	Confirm       bool    `json:"confirm,omitempty" jsonschema:"false (default) returns a dry-run old->new price preview; set true to apply updates"`
+	StopOnError   bool    `json:"stop_on_error,omitempty" jsonschema:"stop immediately on the first failed update"`
 }
 
 func runWithAuth[T any](ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
@@ -313,6 +343,72 @@ func registerAccountReadTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			return ag.SponsorPrice(c, in.ID, sReq)
 		})
 	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "validate_listing_draft",
+		Title:       "Validate listing draft (pre-flight)",
+		Description: "Pre-flight check for a listing draft before calling create_listing: validates title length (<=65 chars), category brand/model rules, required category attributes, and detects paid categories (listing_fee / base_listing_price) without creating anything.",
+		Annotations: readOnlyAnnotations("Validate listing draft (pre-flight)"),
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.DraftValidationResult, error) {
+		raw := domain.ListingWriteInput{
+			Title:            in.Title,
+			Description:      in.Description,
+			ShortDescription: in.ShortDescription,
+			Price:            in.Price,
+			PriceByAgreement: in.PriceByAgreement,
+			ShowPrice:        in.ShowPrice,
+			ListingType:      in.ListingType,
+			State:            in.State,
+			Address:          in.Address,
+			Available:        in.Available,
+			Quantity:         in.Quantity,
+			SkuNumber:        in.SkuNumber,
+			Shipping:         in.Shipping,
+			FreeDelivery:     in.FreeDelivery,
+			Attributes:       append([]domain.ListingAttributeInput{}, in.Attributes...),
+			Extra:            in.Extra,
+		}
+		if in.CategoryID > 0 {
+			v := in.CategoryID
+			raw.CategoryID = &v
+		}
+		if in.BrandID > 0 {
+			v := in.BrandID
+			raw.BrandID = &v
+		}
+		if in.ModelID > 0 {
+			v := in.ModelID
+			raw.ModelID = &v
+		}
+		if in.CityID > 0 {
+			v := in.CityID
+			raw.CityID = &v
+		}
+		if in.CantonID > 0 {
+			v := in.CantonID
+			raw.CantonID = &v
+		}
+		if in.CountryID > 0 {
+			v := in.CountryID
+			raw.CountryID = &v
+		}
+		res, err := service.ValidateListingDraft(ctx, gateway, raw, in.Attrs)
+		if err != nil {
+			return nil, domain.DraftValidationResult{}, formatToolError(err)
+		}
+		return nil, res, nil
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_account_overview",
+		Title:       "Get aggregated seller account overview & alerts",
+		Description: "Single-call compact seller dashboard combining GET /me (credits, shop package), inventory counts across all 5 states (active/finished/inactive/expired/hidden), refresh quota utilization, per-segment posting limits, and actionable alerts.",
+		Annotations: readOnlyAnnotations("Get aggregated seller account overview & alerts"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, domain.AccountOverview, error) {
+		return runWithAuth(ctx, gateway, req, func(c context.Context) (domain.AccountOverview, error) {
+			return service.BuildAccountOverview(c, gateway, nil)
+		})
+	})
 }
 
 type writeAuditMeta struct {
@@ -397,22 +493,53 @@ func runWriteTool[T any](
 		return nil, zero, err
 	}
 
+	outcome := meta.outcome
+	if outcome == "" {
+		outcome = "success"
+	}
 	recordAudit(AuditEntry{
 		Tool:        toolName,
 		ListingID:   meta.listingID,
 		UserID:      userID,
 		ClientID:    clientID,
-		Outcome:     "success",
+		Outcome:     outcome,
 		DryRunTotal: meta.dryRunTotal,
 	})
 	return nil, res, nil
+}
+
+func checkPaidCategory(ctx context.Context, gateway port.PikGateway, categoryID int, confirm bool, toolName string, meta *writeAuditMeta) error {
+	if confirm || categoryID <= 0 {
+		return nil
+	}
+	dg, ok := gateway.(port.PikDiscoveryGateway)
+	if !ok {
+		return nil
+	}
+	cat, err := dg.Category(ctx, categoryID)
+	if err != nil {
+		return nil
+	}
+	fee := cat.ListingFee
+	if cat.BaseListingPrice > fee {
+		fee = cat.BaseListingPrice
+	}
+	if fee <= 0 {
+		return nil
+	}
+	meta.dryRunTotal = &fee
+	meta.outcome = "confirm_required"
+	return fmt.Errorf(
+		"%s targets paid category %q (id=%d, listing_fee=%.2f, base_listing_price=%.2f KM) which may spend real PIK credits. Confirm with the user and re-call with confirm=true",
+		toolName, cat.Name, cat.ID, cat.ListingFee, cat.BaseListingPrice,
+	)
 }
 
 func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "create_listing",
 		Title:       "Create PIK draft listing",
-		Description: "Create a new PIK listing in DRAFT status. Accepts validated category attributes via attributes=[{id, value}] or attrs=['CODE:VALUE']. Follow up with upload_listing_images and publish_listing (or update_listing).",
+		Description: "Create a new PIK listing in DRAFT status. Accepts validated category attributes via attributes=[{id, value}] or attrs=['CODE:VALUE']. Paid categories (listing_fee > 0) require confirm=true. Call validate_listing_draft first to check required attributes and fees.",
 		Annotations: writeOnceAnnotations("Create PIK draft listing"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		return runWriteTool(ctx, gateway, req, "create_listing", 0, func(*writeAuditMeta) error {
@@ -422,6 +549,9 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			return nil
 		}, func(c context.Context, meta *writeAuditMeta) (domain.ListingMutationResult, error) {
 			wg, _ := port.AsWriteGateway(gateway)
+			if err := checkPaidCategory(c, gateway, in.CategoryID, in.Confirm, "create_listing", meta); err != nil {
+				return domain.ListingMutationResult{}, err
+			}
 			payload, err := in.toDomain(c, gateway)
 			if err != nil {
 				return domain.ListingMutationResult{}, err
@@ -438,7 +568,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		Name:  "update_listing",
 		Title: "Update PIK listing",
 		Description: "Update an existing PIK listing via PUT /listings/:id. " +
-			"IMPORTANT: On PIK, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active (same as publish_listing).",
+			"IMPORTANT: On PIK, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active (same as publish_listing). Switching to a paid category requires confirm=true.",
 		Annotations: writeIdempotentAnnotations("Update PIK listing"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		return runWriteTool(ctx, gateway, req, "update_listing", in.ID, func(*writeAuditMeta) error {
@@ -446,8 +576,13 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 				return fmt.Errorf("gateway does not support listing updates")
 			}
 			return nil
-		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
+		}, func(c context.Context, meta *writeAuditMeta) (domain.ListingMutationResult, error) {
 			wg, _ := port.AsWriteGateway(gateway)
+			if in.CategoryID > 0 {
+				if err := checkPaidCategory(c, gateway, in.CategoryID, in.Confirm, "update_listing", meta); err != nil {
+					return domain.ListingMutationResult{}, err
+				}
+			}
 			payload, err := in.toDomain(c, gateway)
 			if err != nil {
 				return domain.ListingMutationResult{}, err
@@ -456,12 +591,32 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		})
 	})
 
-	registerSimpleListingMutation(server, gateway, "publish_listing", "Publish DRAFT listing",
-		"Publish a DRAFT listing to active status via POST /listings/:id/publish.",
-		writeIdempotentAnnotations("Publish DRAFT listing"),
-		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
-			return wg.PublishListing(ctx, id)
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "publish_listing",
+		Title:       "Publish DRAFT listing",
+		Description: "Publish a DRAFT listing to active status via POST /listings/:id/publish. Paid categories (listing_fee > 0) require confirm=true.",
+		Annotations: writeIdempotentAnnotations("Publish DRAFT listing"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in publishListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
+		return runWriteTool(ctx, gateway, req, "publish_listing", in.ID, func(*writeAuditMeta) error {
+			if _, ok := port.AsWriteGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support publish_listing")
+			}
+			if in.ID <= 0 {
+				return fmt.Errorf("id must be positive")
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (domain.ListingMutationResult, error) {
+			wg, _ := port.AsWriteGateway(gateway)
+			if !in.Confirm {
+				if det, err := gateway.Listing(c, in.ID); err == nil && det.CategoryID > 0 {
+					if feeErr := checkPaidCategory(c, gateway, det.CategoryID, false, "publish_listing", meta); feeErr != nil {
+						return domain.ListingMutationResult{}, feeErr
+					}
+				}
+			}
+			return wg.PublishListing(c, in.ID)
 		})
+	})
 
 	registerSimpleListingMutation(server, gateway, "finish_listing", "Finish/mark listing sold",
 		"Mark an active listing as sold/finished via POST /listings/:id/finish.",
@@ -629,14 +784,27 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "set_discount",
-		Title:       "Set listing discount price",
-		Description: "Set a discounted price in KM for 3, 7, or 30 days via POST /listings/:id/discount. Note: price is the new final discounted price in KM, not the discount delta.",
-		Annotations: writeIdempotentAnnotations("Set listing discount price"),
+		Title:       "Set listing discount price (spends credits)",
+		Description: "Set a discounted price in KM for 3, 7, or 30 days via POST /listings/:id/discount (SPENDS REAL PIK CREDITS). Note: price is the new final discounted price in KM, not the discount delta. Requires confirm=true.",
+		Annotations: destructiveAnnotations("Set listing discount price (spends credits)"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in discountArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		dReq := domain.DiscountRequest{Price: in.Price, Days: in.Days}
-		return runWriteTool(ctx, gateway, req, "set_discount", in.ID, func(*writeAuditMeta) error {
+		return runWriteTool(ctx, gateway, req, "set_discount", in.ID, func(meta *writeAuditMeta) error {
 			if _, ok := port.AsWriteGateway(gateway); !ok {
 				return fmt.Errorf("gateway does not support discounts")
+			}
+			if in.ID <= 0 {
+				return fmt.Errorf("id must be positive")
+			}
+			if err := dReq.Validate(); err != nil {
+				return err
+			}
+			if !in.Confirm {
+				meta.outcome = "confirm_required"
+				return fmt.Errorf(
+					"set_discount is a paid promotional option on PIK (spends real credits) and sets listing %d to %.2f KM for %d days. Confirm with the user and re-call with confirm=true",
+					in.ID, in.Price, in.Days,
+				)
 			}
 			return nil
 		}, func(c context.Context, _ *writeAuditMeta) (domain.ListingMutationResult, error) {
@@ -651,6 +819,76 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.FinishDiscount(ctx, id)
 		})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "refresh_listings_bulk",
+		Title:       "Bulk refresh active listings",
+		Description: "Bump multiple eligible active listings oldest-bumped first, strictly capping at remaining free refresh quota by default (free_only=true). Defaults to dry-run (confirm=false); set confirm=true to execute refreshes.",
+		Annotations: writeOnceAnnotations("Bulk refresh active listings"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in bulkRefreshArgs) (*mcpsdk.CallToolResult, service.BulkSummary, error) {
+		freeOnly := true
+		if in.FreeOnly != nil {
+			freeOnly = *in.FreeOnly
+		}
+		var minAge time.Duration
+		if in.MinAgeHours > 0 {
+			minAge = time.Duration(in.MinAgeHours) * time.Hour
+		}
+		return runWriteTool(ctx, gateway, req, "refresh_listings_bulk", 0, func(*writeAuditMeta) error {
+			if _, ok := port.AsAccountGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support seller account queries")
+			}
+			if in.Confirm {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing mutations")
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.BulkSummary, error) {
+			if !in.Confirm {
+				meta.outcome = "dry_run"
+			}
+			return service.BulkRefresh(c, gateway, service.BulkRefreshOptions{
+				FreeOnly:      freeOnly,
+				CategoryID:    in.CategoryID,
+				TitleContains: in.TitleContains,
+				MinAge:        minAge,
+				Limit:         in.Limit,
+				DryRun:        !in.Confirm,
+				StopOnError:   in.StopOnError,
+			})
+		})
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "update_prices_bulk",
+		Title:       "Bulk update listing prices",
+		Description: "Adjust prices across multiple listings by percentage (mode='percent'), fixed KM delta (mode='fixed'), or exact price (mode='set'). Filter by ids, category_id, or title_contains. Defaults to dry-run preview (confirm=false); set confirm=true to apply.",
+		Annotations: writeIdempotentAnnotations("Bulk update listing prices"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in bulkPriceArgs) (*mcpsdk.CallToolResult, service.BulkSummary, error) {
+		return runWriteTool(ctx, gateway, req, "update_prices_bulk", 0, func(*writeAuditMeta) error {
+			if in.Confirm {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing mutations")
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.BulkSummary, error) {
+			if !in.Confirm {
+				meta.outcome = "dry_run"
+			}
+			return service.BulkPriceUpdate(c, gateway, service.BulkPriceOptions{
+				IDs:           in.IDs,
+				CategoryID:    in.CategoryID,
+				TitleContains: in.TitleContains,
+				Mode:          in.Mode,
+				Amount:        in.Amount,
+				Limit:         in.Limit,
+				DryRun:        !in.Confirm,
+				StopOnError:   in.StopOnError,
+			})
+		})
+	})
 }
 
 func registerSimpleListingMutation(
