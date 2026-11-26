@@ -10,17 +10,9 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/mcp"
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/in/tui"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 	"github.com/mustafaGlobal/pik-mcp/internal/version"
 )
-
-// TuiCmd starts the interactive terminal UI (Bubble Tea).
-type TuiCmd struct{}
-
-func (c *TuiCmd) Run(ctx context.Context, gateway port.PikGateway) error {
-	return tui.Run(ctx, gateway)
-}
 
 // CLI is the kong command tree (inbound adapter). Commands receive
 // core ports by injection — they never construct adapters themselves.
@@ -53,7 +45,6 @@ type CLI struct {
 	Version    VersionCmd    `cmd:"" help:"Print build version, commit, and build date."`
 	Update     UpdateCmd     `cmd:"" help:"Check for updates or self-update the pik binary from GitHub Releases."`
 	Mcp        mcp.McpCmd    `cmd:"" help:"Serve MCP (Model Context Protocol) over stdio for AI agents."`
-	Tui        TuiCmd        `cmd:"" help:"Interactive TUI — search listings and manage the MCP server."`
 }
 
 // commands is the set of known subcommand names, used to detect when the
@@ -66,7 +57,7 @@ var commands = map[string]bool{
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
 	"version": true, "update": true,
-	"mcp": true, "tui": true,
+	"mcp": true,
 }
 
 // defaultToSearch rewrites `pik <keyword> ...` to `pik search <keyword> ...`
@@ -108,38 +99,8 @@ func normalizeArgs(args []string) []string {
 	return out
 }
 
-func bareProfileArg(args []string) (string, bool) {
-	if len(args) == 3 && args[1] == "--profile" && !strings.HasPrefix(args[2], "-") {
-		return args[2], true
-	}
-	if len(args) == 2 && strings.HasPrefix(args[1], "--profile=") {
-		return strings.TrimPrefix(args[1], "--profile="), true
-	}
-	return "", false
-}
-
 // Run parses args and executes the matched command. Returns process exit code.
 func Run(ctx context.Context, args []string, gateway port.PikGateway, out io.Writer) int {
-	// `pik` with no arguments (or only `--profile <name>`) launches the interactive TUI.
-	if len(args) == 1 {
-		if err := tui.Run(ctx, gateway); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			return 1
-		}
-		return 0
-	}
-	if profile, ok := bareProfileArg(args); ok {
-		if err := port.ConfigureProfile(gateway, profile); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			return 1
-		}
-		if err := tui.Run(ctx, gateway); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			return 1
-		}
-		return 0
-	}
-
 	if len(args) == 2 && args[1] == "--version" {
 		if _, err := fmt.Fprintln(out, version.String()); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -151,7 +112,7 @@ func Run(ctx context.Context, args []string, gateway port.PikGateway, out io.Wri
 	var cli CLI
 	parser, err := kong.New(&cli,
 		kong.Name("pik"),
-		kong.Description("PIK CLI — search listings from the terminal.\n\n`pik` launches the interactive TUI; `pik <keyword>` is shorthand for `pik search <keyword>`."),
+		kong.Description("PIK CLI — search listings from the terminal.\n\n`pik <keyword>` is shorthand for `pik search <keyword>`."),
 		kong.UsageOnError(),
 		kong.Vars{"version": version.String()},
 		kong.Writers(out, os.Stderr),
@@ -162,6 +123,18 @@ func Run(ctx context.Context, args []string, gateway port.PikGateway, out io.Wri
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
+	}
+	if len(args) <= 1 {
+		kctx, err := kong.Trace(parser, nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := kctx.PrintUsage(false); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	kctx, err := parser.Parse(normalizeArgs(defaultToSearch(args))[1:])
 	parser.FatalIfErrorf(err)

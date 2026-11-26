@@ -65,7 +65,7 @@ type SearchQuery struct {
 	CityID     *int
 
 	// Plural forms support the CLI's multi-value flags. The single fields
-	// above stay for callers (and the TUI) that want one value.
+	// above stay for callers that want one value.
 	BrandIDs  []int
 	ModelIDs  []int
 	CantonIDs []int

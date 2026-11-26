@@ -11,8 +11,8 @@ type PriceComparison struct {
 	Summary              string  `json:"summary"`
 }
 
-// PriceSuggestion is the schema-v1 output of SuggestListingPrice across CLI,
-// MCP, and TUI.
+// PriceSuggestion is the schema-v1 output of SuggestListingPrice across CLI
+// and MCP.
 type PriceSuggestion struct {
 	SchemaVersion      int              `json:"schema_version"`
 	ListingID          int              `json:"listing_id,omitempty"`

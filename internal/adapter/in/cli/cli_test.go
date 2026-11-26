@@ -113,6 +113,21 @@ func TestDefaultToSearch(t *testing.T) {
 	}
 }
 
+func TestRunBarePrintsUsage(t *testing.T) {
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{"pik"}, &fakeGateway{}, &out)
+	if code != 0 {
+		t.Fatalf("got exit code %d, want 0", code)
+	}
+	usage := out.String()
+	if !strings.Contains(usage, "Usage: pik <command>") {
+		t.Errorf("expected usage header in output, got:\n%s", usage)
+	}
+	if strings.Contains(strings.ToLower(usage), "tui") {
+		t.Errorf("did not expect TUI reference in usage output, got:\n%s", usage)
+	}
+}
+
 func TestSearchCmdMapsFlagsToQuery(t *testing.T) {
 	gw := &fakeGateway{}
 	state := "used"

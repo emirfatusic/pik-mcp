@@ -1,11 +1,10 @@
 # pik-mcp
 
-Search, track, compare, and manage [PIK](https://pik.ba) listings from a plain scripting **CLI**, an interactive Bubble Tea **TUI**, or an **MCP server** for AI agents.
+Search, track, compare, and manage [PIK](https://pik.ba) listings from a plain scripting **CLI** or an **MCP server** for AI agents.
 
 ## Features
 
 - **Plain scripting CLI (`pik <command>`):** Unauthenticated search, discovery, side-by-side comparison, deal hunting, derived car/real-estate/tech filters, saved watches with price history & background service, and full seller management (CRUD, bulk ops, CSV/JSON catalog sync, quota-aware auto-refresh).
-- **Interactive TUI (`pik` / `pik tui`):** Three-tab terminal interface (**Search**, **Account**, **MCP**) with live pickers, terminal image preview gallery & lightbox, watch overlay, full listing creation/editing wizard, and image upload/management.
 - **MCP Server (`pik mcp`):** 28 read/discovery/watch/account tools enabled by default + 14 seller write tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
 - **Machine-first output:** Every command supports `--json` (schema v1, stable field names, unformatted numbers), `--jsonl`, CSV/TSV export (`--out`), and `--fields` projection. Diagnostics go to `stderr` so `stdout` stays clean.
 
@@ -131,16 +130,6 @@ pik listings sponsor buy 80511083 --type 1 --days 7 --yes
 ```
 
 > **HTTP & caching:** Requests are paced (2 req/s, concurrency 2, hard cap 4), retry HTTP 429 with backoff/`Retry-After`, and cache responses for 15 minutes. Tune with `--no-cache`, `--offline`, `--cache DIR`, `--cache-ttl`, `--rps`, `--concurrency`, `--timeout`, `-v`, or `PIK_BASE_URL`.
-
----
-
-## TUI
-
-Run `pik` with no arguments (or `pik tui`, optionally with `--profile <name>`) to launch the interactive terminal UI. Switch tabs with `tab` / `shift+tab` and open context-sensitive help with `?`.
-
-- **Search:** Live filter form (keyword, price, category/brand/model, canton/city, condition, listing type, sort) with fuzzy pickers (`/`), interactive category-attribute editor, scrollable results list, hydrated detail view (`enter`, `m` market price hint, `o` open in browser), **terminal image preview gallery & lightbox** (`p` toggle preview, `P` fullscreen lightbox, `[`/`]` cycle photos; supports Kitty, iTerm2, Sixel, and ANSI half-blocks), and **Watches** overlay (`ctrl+w` save, `ctrl+o`/`w` view unseen matches & price-history badges).
-- **Account:** Sign in/out, view `/me` profile, PIK credits, and posting/refresh quotas, browse inventory across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden`, launch the **full listing creation (`n`) and editing (`E`) wizard**, manage images (`i` — upload `u`, delete `d`, promote main `m`), quick-edit price (`e`), set/end discounts (`c`/`%`), bump (`b`), hide/unhide (`v`), publish (`a`), finish (`x`), or delete (`d`).
-- **MCP:** Configure and start/stop the HTTP/OAuth/Cloudflare-tunnel MCP server with live log streaming. Settings persist to `~/.config/pik/tui.json`.
 
 ---
 

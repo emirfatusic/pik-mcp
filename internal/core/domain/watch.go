@@ -16,7 +16,7 @@ const (
 )
 
 // WatchQuery stores structured search parameters for a saved watch so watches
-// can be created and executed uniformly across CLI, MCP, and TUI.
+// can be created and executed uniformly across CLI and MCP.
 type WatchQuery struct {
 	Keyword           string   `json:"keyword,omitempty"`
 	OrKeywords        []string `json:"or_keywords,omitempty"`
