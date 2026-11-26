@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"crypto/sha256"
@@ -35,7 +35,7 @@ func newResponseCache(dir string, disabled bool) *responseCache {
 	}
 	if dir == "" {
 		if base, err := os.UserCacheDir(); err == nil {
-			dir = filepath.Join(base, "olx-ba", "http")
+			dir = filepath.Join(base, "pik", "http")
 		}
 	}
 	return &responseCache{

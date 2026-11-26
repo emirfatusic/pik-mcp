@@ -29,11 +29,11 @@ import (
 type McpCmd struct {
 	HTTP         string `name:"http" help:"Serve streamable HTTP on this address (e.g. :8080) instead of stdio."`
 	Tunnel       bool   `name:"tunnel" help:"Expose --http via a cloudflared quick tunnel (requires cloudflared in PATH)."`
-	PublicURL    string `name:"public-url" env:"OLX_MCP_PUBLIC_URL" help:"External base URL (e.g. https://mcp.example.com) used as the OAuth issuer when running behind a named tunnel or reverse proxy."`
+	PublicURL    string `name:"public-url" env:"PIK_MCP_PUBLIC_URL" help:"External base URL (e.g. https://mcp.example.com) used as the OAuth issuer when running behind a named tunnel or reverse proxy."`
 	Token        string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
-	BearerToken  string `name:"bearer-token" env:"OLX_MCP_BEARER_TOKEN" help:"Optional static bearer token accepted alongside --oauth (via Authorization: Bearer <token> or X-MCP-Token) for clients without interactive OAuth."`
-	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; each user signs in with their own OLX.ba account in the browser."`
-	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by OLX_MCP_ENABLE_WRITES=1."`
+	BearerToken  string `name:"bearer-token" env:"PIK_MCP_BEARER_TOKEN" help:"Optional static bearer token accepted alongside --oauth (via Authorization: Bearer <token> or X-MCP-Token) for clients without interactive OAuth."`
+	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; each user signs in with their own PIK account in the browser."`
+	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by PIK_MCP_ENABLE_WRITES=1."`
 }
 
 func envTruthy(v string) bool {
@@ -41,9 +41,9 @@ func envTruthy(v string) bool {
 	return s == "1" || s == "true" || s == "yes"
 }
 
-func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
+func (c *McpCmd) Run(ctx context.Context, gateway port.PikGateway) error {
 	port.ConfigureLatencyLog(gateway, os.Stderr)
-	enableWrites := c.EnableWrites || envTruthy(os.Getenv("OLX_MCP_ENABLE_WRITES"))
+	enableWrites := c.EnableWrites || envTruthy(os.Getenv("PIK_MCP_ENABLE_WRITES"))
 	// In OAuth mode, write tools are always registered and gated per-user by
 	// each user's chosen OAuth scope ("read" vs "read write").
 	server := NewServerWithOptions(gateway, ServerOptions{
@@ -75,8 +75,8 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 	// For non-OAuth HTTP listeners reachable from other hosts (or tunneled/public)
 	// without --token or --bearer-token, auto-generate a random token so the
 	// server is not exposed unauthenticated. In --oauth mode, every user must
-	// authenticate with their own OLX.ba account, so --token is an optional
-	// invite gate (leave empty for open OLX.ba login).
+	// authenticate with their own PIK account, so --token is an optional
+	// invite gate (leave empty for open PIK login).
 	token := strings.TrimSpace(c.Token)
 	if !c.OAuth && (c.Tunnel || publicURL != "" || !isLoopbackListenAddr(c.HTTP)) && token == "" && bearerToken == "" {
 		var err error
@@ -133,7 +133,7 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		}
 		exchanger, ok := port.AsCredentialExchanger(gateway)
 		if !ok {
-			return errors.New("--oauth requires an OLX gateway that supports credential exchange")
+			return errors.New("--oauth requires a PIK gateway that supports credential exchange")
 		}
 		tokenVerifier, _ := port.AsTokenVerifier(gateway)
 		oa, err := newOAuthServerWithConfig(issuer, token, dataDir, oauthOptions{
@@ -146,7 +146,7 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 		}
 		oa.bearerToken = bearerToken
 		handler = oa.Handler(handler)
-		fmt.Fprintf(os.Stderr, "mcp: OAuth enabled (multi-user OLX.ba login required), discovery at %s/.well-known/oauth-authorization-server\n", issuer)
+		fmt.Fprintf(os.Stderr, "mcp: OAuth enabled (multi-user PIK login required), discovery at %s/.well-known/oauth-authorization-server\n", issuer)
 		if bearerToken != "" {
 			fmt.Fprintln(os.Stderr, "mcp: static bearer token enabled alongside OAuth")
 		}
@@ -173,7 +173,7 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
 }
 
 // oauthDataDir returns the directory that persists OAuth clients, tokens, and
-// per-user state, honoring OLX_CONFIG_DIR / OLX_MCP_CONFIG_DIR before falling
+// per-user state, honoring PIK_CONFIG_DIR / PIK_MCP_CONFIG_DIR before falling
 // back to the XDG config dir.
 func oauthDataDir() (string, error) {
 	dir, err := mcpConfigDir()

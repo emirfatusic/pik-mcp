@@ -34,7 +34,7 @@ type CompareOptions struct {
 }
 
 // ResolveNearPoint resolves a city name or "lat,lon" string into a GeoPoint.
-func ResolveNearPoint(ctx context.Context, gateway port.OlxGateway, value string) (*domain.GeoPoint, error) {
+func ResolveNearPoint(ctx context.Context, gateway port.PikGateway, value string) (*domain.GeoPoint, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil, nil
@@ -81,7 +81,7 @@ func ResolveNearPoint(ctx context.Context, gateway port.OlxGateway, value string
 
 // CompareListings fetches 2..10 listings concurrently, normalizes their category
 // attributes, and builds a transposed side-by-side comparison matrix.
-func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareOptions) (domain.CompareDocument, error) {
+func CompareListings(ctx context.Context, gateway port.PikGateway, opts CompareOptions) (domain.CompareDocument, error) {
 	currency := strings.ToUpper(strings.TrimSpace(opts.Currency))
 	if currency == "" {
 		currency = domain.CurrencyKM
@@ -114,7 +114,7 @@ func CompareListings(ctx context.Context, gateway port.OlxGateway, opts CompareO
 	}
 	if len(uniqueIDs) > CompareMaxListings {
 		return domain.CompareDocument{}, fmt.Errorf(
-			"compare supports at most %d listings (got %d); use 'olx show --compact' or '--json' for bulk inspection",
+			"compare supports at most %d listings (got %d); use 'pik show --compact' or '--json' for bulk inspection",
 			CompareMaxListings, len(uniqueIDs),
 		)
 	}

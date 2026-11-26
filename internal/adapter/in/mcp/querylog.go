@@ -35,8 +35,8 @@ type QueryLogEntry struct {
 
 var queryLogMu sync.Mutex
 
-// QueryLogPath returns the central queries.jsonl path, honoring OLX_CONFIG_DIR
-// and OLX_MCP_CONFIG_DIR before falling back to <UserConfigDir>/olx-ba/queries.jsonl.
+// QueryLogPath returns the central queries.jsonl path, honoring PIK_CONFIG_DIR
+// and PIK_MCP_CONFIG_DIR before falling back to <UserConfigDir>/pik/queries.jsonl.
 func QueryLogPath() (string, error) {
 	dir, err := mcpConfigDir()
 	if err != nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
@@ -25,7 +25,7 @@ func TestCompletionScripts(t *testing.T) {
 	} {
 		t.Run(tc.shell, func(t *testing.T) {
 			var out bytes.Buffer
-			if code := Run(context.Background(), []string{"olx", "completion", tc.shell}, gw, &out); code != 0 {
+			if code := Run(context.Background(), []string{"pik", "completion", tc.shell}, gw, &out); code != 0 {
 				t.Fatalf("completion %s exited %d: %s", tc.shell, code, out.String())
 			}
 			if !strings.Contains(out.String(), tc.want) {
@@ -37,7 +37,7 @@ func TestCompletionScripts(t *testing.T) {
 
 func TestDynamicCompletions(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	// Seed saved watches and a named profile for dynamic completion checks.
 	store, err := service.DefaultWatchStore()
@@ -65,12 +65,12 @@ func TestDynamicCompletions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gw := olx.NewClient()
+	gw := pik.NewClient()
 
 	runComplete := func(args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
-		cmdArgs := append([]string{"olx", "__complete"}, args...)
+		cmdArgs := append([]string{"pik", "__complete"}, args...)
 		if code := Run(context.Background(), cmdArgs, gw, &out); code != 0 {
 			t.Fatalf("__complete %v exited %d: %s", args, code, out.String())
 		}

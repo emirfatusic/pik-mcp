@@ -38,7 +38,7 @@ type ListingsAutoRefreshCmd struct {
 	WebhookFormat string        `name:"webhook-format" default:"auto" enum:"auto,json,ntfy,discord,telegram" help:"Webhook payload format: auto, json, ntfy, discord, or telegram."`
 }
 
-func (c *ListingsAutoRefreshCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsAutoRefreshCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if c.Once && c.Interval > 0 {
 		return fmt.Errorf("pass either --once or --interval, not both")
 	}
@@ -167,13 +167,13 @@ func (c *ListingsAutoRefreshCmd) dispatchWebhooks(ctx context.Context, res servi
 	}
 }
 
-func resolveActiveProfile(ctx context.Context, gateway port.OlxGateway) string {
+func resolveActiveProfile(ctx context.Context, gateway port.PikGateway) string {
 	if ag, ok := port.AsAuthGateway(gateway); ok {
 		if st, err := ag.AuthStatus(ctx, false); err == nil && strings.TrimSpace(st.ActiveProfile) != "" {
 			return st.ActiveProfile
 		}
 	}
-	return strings.TrimSpace(os.Getenv("OLX_PROFILE"))
+	return strings.TrimSpace(os.Getenv("PIK_PROFILE"))
 }
 
 func waitForTimerOrCancel(ctx context.Context, d time.Duration) bool {

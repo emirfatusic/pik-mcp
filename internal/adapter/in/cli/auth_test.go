@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 func TestCLIAuthCommands(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var rejectMe bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,9 +51,9 @@ func TestCLIAuthCommands(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -70,13 +70,13 @@ func TestCLIAuthCommands(t *testing.T) {
 	// 1. Non-TTY login must fail clearly.
 	isTermFn = func() bool { return false }
 	var out bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "login"}, gw, &out); code == 0 {
+	if code := Run(context.Background(), []string{"pik", "login"}, gw, &out); code == 0 {
 		t.Fatal("expected non-zero exit for non-TTY login")
 	}
 
 	// 2. Auth status before login -> unauthenticated, exit 0.
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "auth", "status", "--json"}, gw, &out); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "auth", "status", "--json"}, gw, &out); code != 0 {
 		t.Fatalf("auth status before login exited %d: %s", code, out.String())
 	}
 	var status domain.AuthStatus
@@ -95,8 +95,8 @@ func TestCLIAuthCommands(t *testing.T) {
 	readPassFn = func() ([]byte, error) { return []byte("s3cr3t"), nil }
 
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "login", "--json"}, gw, &out); code != 0 {
-		t.Fatalf("olx login exited %d: %s", code, out.String())
+	if code := Run(context.Background(), []string{"pik", "login", "--json"}, gw, &out); code != 0 {
+		t.Fatalf("pik login exited %d: %s", code, out.String())
 	}
 	if err := json.Unmarshal(out.Bytes(), &status); err != nil {
 		t.Fatalf("decode login JSON: %v (%s)", err, out.String())
@@ -111,8 +111,8 @@ func TestCLIAuthCommands(t *testing.T) {
 
 	// 4. `pik auth status` verifies live against GET /me.
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "auth", "status"}, gw, &out); code != 0 {
-		t.Fatalf("olx auth status exited %d: %s", code, out.String())
+	if code := Run(context.Background(), []string{"pik", "auth", "status"}, gw, &out); code != 0 {
+		t.Fatalf("pik auth status exited %d: %s", code, out.String())
 	}
 	for _, want := range []string{"authenticated", "mustafa", "15.50 KM", "m@example.ba"} {
 		if !strings.Contains(out.String(), want) {
@@ -123,7 +123,7 @@ func TestCLIAuthCommands(t *testing.T) {
 	// 5. Rejected token surfaces error cleanly.
 	rejectMe = true
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "auth", "status", "--json"}, gw, &out); code == 0 {
+	if code := Run(context.Background(), []string{"pik", "auth", "status", "--json"}, gw, &out); code == 0 {
 		t.Fatal("expected non-zero exit when GET /me rejects token")
 	}
 	if err := json.Unmarshal(out.Bytes(), &status); err != nil {
@@ -135,8 +135,8 @@ func TestCLIAuthCommands(t *testing.T) {
 
 	// 6. `pik logout` removes auth.json and warns about server-side revocation.
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "logout"}, gw, &out); code != 0 {
-		t.Fatalf("olx logout exited %d: %s", code, out.String())
+	if code := Run(context.Background(), []string{"pik", "logout"}, gw, &out); code != 0 {
+		t.Fatalf("pik logout exited %d: %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "account settings") {
 		t.Errorf("expected revocation note in logout output, got %q", out.String())
@@ -148,7 +148,7 @@ func TestCLIAuthCommands(t *testing.T) {
 
 func TestDefaultToSearchPreservesAuthCommands(t *testing.T) {
 	for _, cmd := range []string{"login", "logout", "auth", "completion"} {
-		got := defaultToSearch([]string{"olx", cmd})
+		got := defaultToSearch([]string{"pik", cmd})
 		if len(got) != 2 || got[1] != cmd {
 			t.Errorf("defaultToSearch(%q) rewrote command to %v", cmd, got)
 		}
@@ -157,8 +157,8 @@ func TestDefaultToSearchPreservesAuthCommands(t *testing.T) {
 
 func TestCLIProfilesFlagAndEnv(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
-	t.Setenv("OLX_PROFILE", "")
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_PROFILE", "")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -180,9 +180,9 @@ func TestCLIProfilesFlagAndEnv(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -202,7 +202,7 @@ func TestCLIProfilesFlagAndEnv(t *testing.T) {
 	// Login to named profile `shop` via trailing `--profile shop`.
 	authStdin = strings.NewReader("shopuser\n")
 	var out bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "login", "--profile", "shop"}, gw, &out); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "login", "--profile", "shop"}, gw, &out); code != 0 {
 		t.Fatalf("login --profile shop exited %d: %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "profile: shop") {
@@ -214,7 +214,7 @@ func TestCLIProfilesFlagAndEnv(t *testing.T) {
 
 	// Check `pik --profile shop auth status`.
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "--profile", "shop", "auth", "status"}, gw, &out); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "--profile", "shop", "auth", "status"}, gw, &out); code != 0 {
 		t.Fatalf("auth status exited %d: %s", code, out.String())
 	}
 	for _, want := range []string{"Profile:     shop", "shopuser"} {
@@ -223,10 +223,10 @@ func TestCLIProfilesFlagAndEnv(t *testing.T) {
 		}
 	}
 
-	// Check `pik auth profiles --json` with OLX_PROFILE=shop.
-	t.Setenv("OLX_PROFILE", "shop")
+	// Check `pik auth profiles --json` with PIK_PROFILE=shop.
+	t.Setenv("PIK_PROFILE", "shop")
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "auth", "profiles", "--json"}, gw, &out); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "auth", "profiles", "--json"}, gw, &out); code != 0 {
 		t.Fatalf("auth profiles exited %d: %s", code, out.String())
 	}
 	var profResp struct {
@@ -241,7 +241,7 @@ func TestCLIProfilesFlagAndEnv(t *testing.T) {
 
 	// Logout shop profile leaves no profile file.
 	out.Reset()
-	if code := Run(context.Background(), []string{"olx", "logout", "--profile", "shop"}, gw, &out); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "logout", "--profile", "shop"}, gw, &out); code != 0 {
 		t.Fatalf("logout --profile shop exited %d: %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), `profile "shop"`) {

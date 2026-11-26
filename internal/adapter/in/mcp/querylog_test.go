@@ -14,7 +14,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
@@ -47,7 +47,7 @@ func readQueryLogEntries(t *testing.T, path string) []QueryLogEntry {
 
 func TestQueryLogRecordsPerUserSearches(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -81,7 +81,7 @@ func TestQueryLogRecordsPerUserSearches(t *testing.T) {
 	}))
 	defer api.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     api.URL,
 		NoCache:     true,
 		RPS:         200,
@@ -115,8 +115,8 @@ func TestQueryLogRecordsPerUserSearches(t *testing.T) {
 			"&redirect_uri=" + url.QueryEscape(redirectURI) +
 			"&response_type=code&state=s1&code_challenge=" + ch + "&code_challenge_method=S256"
 		resp, err := noRedirectClient().PostForm(u, url.Values{
-			"olx_username":  {username},
-			"olx_password":  {"pw"},
+			"pik_username":  {username},
+			"pik_password":  {"pw"},
 			"granted_scope": {"read"},
 		})
 		if err != nil {
@@ -166,10 +166,10 @@ func TestQueryLogRecordsPerUserSearches(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("central queries.jsonl: got %d entries, want 2: %+v", len(all), all)
 	}
-	if all[0].UserID != "olx-101" || all[0].Username != "alice" || all[0].Email != "alice@example.com" || all[0].Tool != "search_listings" || all[0].Outcome != "ok" || !strings.Contains(string(all[0].Arguments), "golf 7") {
+	if all[0].UserID != "pik-101" || all[0].Username != "alice" || all[0].Email != "alice@example.com" || all[0].Tool != "search_listings" || all[0].Outcome != "ok" || !strings.Contains(string(all[0].Arguments), "golf 7") {
 		t.Errorf("central[0] = %+v", all[0])
 	}
-	if all[1].UserID != "olx-202" || all[1].Username != "bob" || all[1].Email != "bob@example.com" || all[1].Tool != "search_listings" || all[1].Outcome != "ok" || !strings.Contains(string(all[1].Arguments), "thinkpad") {
+	if all[1].UserID != "pik-202" || all[1].Username != "bob" || all[1].Email != "bob@example.com" || all[1].Tool != "search_listings" || all[1].Outcome != "ok" || !strings.Contains(string(all[1].Arguments), "thinkpad") {
 		t.Errorf("central[1] = %+v", all[1])
 	}
 

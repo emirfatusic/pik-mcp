@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// realEstateCategoryIDs covers OLX.ba category 2 ("Nekretnine") and all of
-// its subcategories where OLX often sets available=false on active listings.
+// realEstateCategoryIDs covers PIK category 2 ("Nekretnine") and all of
+// its subcategories where PIK often sets available=false on active listings.
 var realEstateCategoryIDs = map[int]bool{
 	2:    true, // Nekretnine
 	23:   true, // Stanovi i apartmani
@@ -23,12 +23,12 @@ var realEstateCategoryIDs = map[int]bool{
 	2672: true, // Skladišta i hale
 }
 
-// IsRealEstateCategory reports whether categoryID belongs to OLX real estate.
+// IsRealEstateCategory reports whether categoryID belongs to PIK real estate.
 func IsRealEstateCategory(categoryID int) bool {
 	return realEstateCategoryIDs[categoryID]
 }
 
-// IsInactiveStatus reports whether an OLX listing status is non-empty and
+// IsInactiveStatus reports whether a PIK listing status is non-empty and
 // not "active" (e.g. inactive, finished, expired, hidden, sold, reserved,
 // deleted, or draft).
 func IsInactiveStatus(status string) bool {
@@ -37,7 +37,7 @@ func IsInactiveStatus(status string) bool {
 }
 
 // IsEffectivelyAvailable reports whether a listing is active/available.
-// OLX frequently emits available=false alongside status="active" (even on
+// PIK frequently emits available=false alongside status="active" (even on
 // normal active listings across categories, not just real estate), so when
 // status is present it is authoritative: "active" returns true and any other
 // non-empty status returns false. When status is empty, it falls back to the
@@ -212,7 +212,7 @@ func ListingFurnished(detail *ListingDetail) string {
 	return listingStringAttr(detail, "namjesten")
 }
 
-// ambiguousCityTokens are valid OLX city/municipality names that also appear as
+// ambiguousCityTokens are valid PIK city/municipality names that also appear as
 // common Bosnian words or neighborhood names inside other cities (e.g. Centar
 // Tuzla vs Sarajevo Centar, Kiseljak kod Tuzle, Panonsko jezero).
 var ambiguousCityTokens = map[string]bool{

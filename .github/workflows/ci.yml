@@ -34,13 +34,13 @@ jobs:
           version: "~> v2"
           args: release --snapshot --clean
 
-      # Opt-in live OLX API checks run only on push so upstream flakiness never blocks PRs.
+      # Opt-in live PIK API checks run only on push so upstream flakiness never blocks PRs.
       - name: Live API tests
         if: github.event_name == 'push'
         continue-on-error: true
         env:
-          OLX_LIVE_TESTS: "1"
-        run: go test -v ./internal/adapter/out/olx -run TestLive
+          PIK_LIVE_TESTS: "1"
+        run: go test -v ./internal/adapter/out/pik -run TestLive
 
   release:
     needs: test

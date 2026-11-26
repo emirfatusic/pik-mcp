@@ -34,7 +34,7 @@ func TestSearchTechFiltersAndTableColumns(t *testing.T) {
 	// Table output with tech filters should show CPU/RAM/SSD columns and keep only matching rows.
 	var tableBuf bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "-c", "39",
+		"pik", "search", "-c", "39",
 		"--min-ram", "16",
 		"--min-ssd", "512",
 		"--ram-type", "ddr4",
@@ -63,7 +63,7 @@ func TestSearchTechFiltersAndTableColumns(t *testing.T) {
 	// Field projection of derived tech fields in JSON.
 	var jsonBuf bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "search", "-c", "39",
+		"pik", "search", "-c", "39",
 		"--cpu", "i5",
 		"--min-ram", "16",
 		"--json",
@@ -112,7 +112,7 @@ func TestSearchVehicleTableUntouched(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "search", "-c", "18", "--no-link"}, gw, &buf); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "search", "-c", "18", "--no-link"}, gw, &buf); code != 0 {
 		t.Fatalf("vehicle search exit code = %d, output:\n%s", code, buf.String())
 	}
 	out := buf.String()
@@ -144,7 +144,7 @@ func TestSearchFlatTechFieldsAndORTotalDedup(t *testing.T) {
 	// Flat field aliases in table output.
 	var tableBuf bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "-c", "39",
+		"pik", "search", "-c", "39",
 		"--fields", "id,title,price,ram_gb,ssd_gb,cpu_model,cpu_gen",
 	}, gw, &tableBuf)
 	if code != 0 {
@@ -160,7 +160,7 @@ func TestSearchFlatTechFieldsAndORTotalDedup(t *testing.T) {
 	// Flat field aliases + OR query deduplicated meta.total in JSON output.
 	var jsonBuf bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "search", "32GB | 32 GB", "-c", "39",
+		"pik", "search", "32GB | 32 GB", "-c", "39",
 		"--fields", "id,price,ram_gb,ssd_gb,cpu_model,cpu_gen",
 		"--json",
 	}, gw, &jsonBuf)
@@ -197,7 +197,7 @@ func TestPrintPaginationMultiPageAllAndPartial(t *testing.T) {
 	var allBuf bytes.Buffer
 	printPagination(&allBuf, domain.PageStats{
 		Total: 111, Pages: 3, CurrentPage: 3, PagesFetched: 3, Fetched: 111,
-	}, "olx search Lenovo -c 39")
+	}, "pik search Lenovo -c 39")
 	gotAll := allBuf.String()
 	if !strings.Contains(gotAll, "all 3 pages — 111 results") {
 		t.Errorf("expected 'all 3 pages' summary, got:\n%s", gotAll)
@@ -209,12 +209,12 @@ func TestPrintPaginationMultiPageAllAndPartial(t *testing.T) {
 	var partialBuf bytes.Buffer
 	printPagination(&partialBuf, domain.PageStats{
 		Total: 200, Pages: 5, CurrentPage: 2, PagesFetched: 2, Fetched: 80,
-	}, "olx search Lenovo -c 39")
+	}, "pik search Lenovo -c 39")
 	gotPartial := partialBuf.String()
 	if !strings.Contains(gotPartial, "pages 1–2/5 — 200 results (80 fetched)") {
 		t.Errorf("expected partial multi-page summary, got:\n%s", gotPartial)
 	}
-	if !strings.Contains(gotPartial, "next page: olx search Lenovo -c 39 -p 3") {
+	if !strings.Contains(gotPartial, "next page: pik search Lenovo -c 39 -p 3") {
 		t.Errorf("expected next page hint -p 3, got:\n%s", gotPartial)
 	}
 	if strings.Contains(gotPartial, "prev page:") {
@@ -231,7 +231,7 @@ func TestSearchORPaginationAndSortByHint(t *testing.T) {
 	}
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "ThinkPad | Latitude", "-c", "39",
+		"pik", "search", "ThinkPad | Latitude", "-c", "39",
 		"--sort-by", "created", "--per-page", "40",
 	}, gw, &out)
 	if code != 0 {
@@ -250,7 +250,7 @@ func TestPrintPaginationShowsMatchedCountWhenFiltered(t *testing.T) {
 	var singleBuf bytes.Buffer
 	printPagination(&singleBuf, domain.PageStats{
 		Total: 5, Pages: 1, CurrentPage: 1, Fetched: 5, Matched: 1, Returned: 1,
-	}, "olx search OnePlus -c 31 --exclude-noise")
+	}, "pik search OnePlus -c 31 --exclude-noise")
 	if got := singleBuf.String(); !strings.Contains(got, "page 1/1 — 5 results (1 matched)") {
 		t.Errorf("expected '(1 matched)' on filtered single-page footer, got:\n%s", got)
 	}
@@ -258,7 +258,7 @@ func TestPrintPaginationShowsMatchedCountWhenFiltered(t *testing.T) {
 	var multiBuf bytes.Buffer
 	printPagination(&multiBuf, domain.PageStats{
 		Total: 200, Pages: 5, CurrentPage: 2, PagesFetched: 2, Fetched: 80, Matched: 35, Returned: 35,
-	}, "olx search Lenovo -c 39 --exclude-noise")
+	}, "pik search Lenovo -c 39 --exclude-noise")
 	if got := multiBuf.String(); !strings.Contains(got, "pages 1–2/5 — 200 results (80 fetched, 35 matched)") {
 		t.Errorf("expected '(80 fetched, 35 matched)' on filtered multi-page footer, got:\n%s", got)
 	}

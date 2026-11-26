@@ -45,7 +45,7 @@ func TestCompareCmdHumanOnlyDiffAndJSON(t *testing.T) {
 	// 1. Human table output with --no-color and --only-diff.
 	var tableOut bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "compare", "10", "https://olx.ba/artikal/20", "--only-diff", "--no-color",
+		"pik", "compare", "10", "https://olx.ba/artikal/20", "--only-diff", "--no-color",
 	}, gw, &tableOut)
 	if code != 0 {
 		t.Fatalf("compare exited %d: %s", code, tableOut.String())
@@ -80,7 +80,7 @@ func TestCompareCmdHumanOnlyDiffAndJSON(t *testing.T) {
 	// 2. JSON output schema validation.
 	var jsonOut bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "compare", "10", "20", "--json", "--near", "43.8563,18.4131",
+		"pik", "compare", "10", "20", "--json", "--near", "43.8563,18.4131",
 	}, gw, &jsonOut)
 	if code != 0 {
 		t.Fatalf("compare --json exited %d", code)
@@ -112,7 +112,7 @@ func TestCompareCmdHumanOnlyDiffAndJSON(t *testing.T) {
 	}
 	var csvOut bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "compare", "--ids-file", idsPath, "--format", "csv",
+		"pik", "compare", "--ids-file", idsPath, "--format", "csv",
 	}, gw, &csvOut)
 	if code != 0 {
 		t.Fatalf("compare --format csv exited %d", code)
@@ -123,7 +123,7 @@ func TestCompareCmdHumanOnlyDiffAndJSON(t *testing.T) {
 
 	// 4. Completion includes compare.
 	var compOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "__complete", "bash", "comp"}, gw, &compOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "__complete", "bash", "comp"}, gw, &compOut); code != 0 {
 		t.Fatalf("__complete exited %d", code)
 	}
 	if !strings.Contains(compOut.String(), "compare") {
@@ -132,7 +132,7 @@ func TestCompareCmdHumanOnlyDiffAndJSON(t *testing.T) {
 }
 
 func TestDefaultToSearchKeepsCompare(t *testing.T) {
-	got := defaultToSearch([]string{"olx", "compare", "10", "20"})
+	got := defaultToSearch([]string{"pik", "compare", "10", "20"})
 	if len(got) != 4 || got[1] != "compare" {
 		t.Errorf("defaultToSearch rewrote compare: %v", got)
 	}

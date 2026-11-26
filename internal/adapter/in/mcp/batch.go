@@ -23,13 +23,13 @@ const (
 )
 
 type listingsBatchArgs struct {
-	IDsOrURLs     []string `json:"ids_or_urls,omitempty" jsonschema:"1 to 10 listing IDs or full OLX.ba URLs (e.g. ['79571154', 'https://olx.ba/artikal/laptop-lenovo-79571154'])"`
+	IDsOrURLs     []string `json:"ids_or_urls,omitempty" jsonschema:"1 to 10 listing IDs or full PIK URLs (e.g. ['79571154', 'https://olx.ba/artikal/laptop-lenovo-79571154'])"`
 	IDs           []string `json:"ids,omitempty" jsonschema:"alias for ids_or_urls"`
 	Compact       *bool    `json:"compact,omitempty" jsonschema:"omit images, seller medals, and null/empty fields (default true)"`
 	Full          bool     `json:"full,omitempty" jsonschema:"return full uncompacted DetailDoc objects"`
 	IncludeImages bool     `json:"include_images,omitempty" jsonschema:"include image URL arrays in compact mode (default false to save context)"`
 	Fields        []string `json:"fields,omitempty" jsonschema:"optional list of fields to project per listing, e.g. ['id','title','price','description','attributes']"`
-	Fresh         *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live details from OLX (default true)"`
+	Fresh         *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live details from PIK (default true)"`
 }
 
 // BatchListingError describes one failed item in get_listings_batch so partial
@@ -71,7 +71,7 @@ func classifyBatchError(input string, id int, err error) BatchListingError {
 			Input:   input,
 			ID:      id,
 			Code:    "RATE_LIMITED",
-			Message: "OLX API temporarily rate-limited requests. Retry shortly or reduce batch size.",
+			Message: "PIK API temporarily rate-limited requests. Retry shortly or reduce batch size.",
 		}
 	}
 	var netErr net.Error
@@ -91,7 +91,7 @@ func classifyBatchError(input string, id int, err error) BatchListingError {
 	}
 }
 
-func runMCPGetListingsBatch(ctx context.Context, gateway port.OlxGateway, in listingsBatchArgs) (ListingsBatchDocument, error) {
+func runMCPGetListingsBatch(ctx context.Context, gateway port.PikGateway, in listingsBatchArgs) (ListingsBatchDocument, error) {
 	inputs := in.IDsOrURLs
 	if len(inputs) == 0 && len(in.IDs) > 0 {
 		inputs = in.IDs
@@ -131,7 +131,7 @@ func runMCPGetListingsBatch(ctx context.Context, gateway port.OlxGateway, in lis
 			slots[i].err = &BatchListingError{
 				Input:   raw,
 				Code:    "INVALID_ID_OR_URL",
-				Message: fmt.Sprintf("Could not extract a numeric OLX listing ID from %q. Expected a numeric ID or OLX artikal URL.", raw),
+				Message: fmt.Sprintf("Could not extract a numeric PIK listing ID from %q. Expected a numeric ID or PIK artikal URL.", raw),
 			}
 			continue
 		}
@@ -197,12 +197,12 @@ func runMCPGetListingsBatch(ctx context.Context, gateway port.OlxGateway, in lis
 	return out, nil
 }
 
-func registerBatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
+func registerBatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "get_listings_batch",
 		Title: "Get multiple listing details in parallel",
-		Description: "Fetch full live details for up to 10 OLX.ba listings in parallel in a single call. " +
-			"Accepts numeric IDs or full OLX artikal URLs (including slugged URLs). " +
+		Description: "Fetch full live details for up to 10 PIK listings in parallel in a single call. " +
+			"Accepts numeric IDs or full PIK artikal URLs (including slugged URLs). " +
 			"Use this instead of calling get_listing repeatedly when inspecting multiple shortlisted candidates. " +
 			"Partial failures (removed/not-found listings or invalid URLs) are reported in errors[] without failing the batch.",
 		Annotations: readOnlyAnnotations("Get multiple listing details in parallel"),
@@ -216,9 +216,9 @@ func registerBatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 }
 
 // resolveLocationName resolves a human-readable city or canton name (e.g.
-// "Tuzla", "Sarajevo", "Banja Luka", "Kanton Sarajevo") into an OLX city_id
+// "Tuzla", "Sarajevo", "Banja Luka", "Kanton Sarajevo") into a PIK city_id
 // or canton_id. Exact normalized matches win over prefix/substring matches.
-func resolveLocationName(ctx context.Context, gateway port.OlxGateway, raw string) (cityID int, cantonID int, resolved string, err error) {
+func resolveLocationName(ctx context.Context, gateway port.PikGateway, raw string) (cityID int, cantonID int, resolved string, err error) {
 	want := domain.NormaliseText(raw)
 	if want == "" {
 		return 0, 0, "", nil
@@ -277,9 +277,9 @@ func resolveLocationName(ctx context.Context, gateway port.OlxGateway, raw strin
 }
 
 // resolveCategoryName resolves a human-readable category name (e.g. "Laptopi",
-// "Automobili", "Stanovi") into an OLX category_id. Exact normalized matches
+// "Automobili", "Stanovi") into a PIK category_id. Exact normalized matches
 // win over prefix/contains matches; shortest name breaks ties deterministically.
-func resolveCategoryName(ctx context.Context, gateway port.OlxGateway, raw string) (int, string, error) {
+func resolveCategoryName(ctx context.Context, gateway port.PikGateway, raw string) (int, string, error) {
 	want := domain.NormaliseText(raw)
 	if want == "" {
 		return 0, "", nil
@@ -317,7 +317,7 @@ func resolveCategoryName(ctx context.Context, gateway port.OlxGateway, raw strin
 		return 0, "", false
 	}
 
-	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+	if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 		if matches, err := dg.FindCategories(ctx, strings.TrimSpace(raw)); err == nil && len(matches) > 0 {
 			cands := make([]candidate, 0, len(matches))
 			for _, m := range matches {

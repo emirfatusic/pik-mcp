@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -35,8 +35,8 @@ func newSellerTestClient(baseURL, cacheDir string, noCache bool) *Client {
 }
 
 func TestAccountEndpointsAndMyListingsStates(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-seller")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-seller")
 
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,8 +102,8 @@ func TestAccountEndpointsAndMyListingsStates(t *testing.T) {
 }
 
 func TestListingLifecycleCacheInvalidationAndNoWriteRetries(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-write")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-write")
 
 	cacheDir := t.TempDir()
 	var postCount atomic.Int32
@@ -201,8 +201,8 @@ func TestListingLifecycleCacheInvalidationAndNoWriteRetries(t *testing.T) {
 }
 
 func TestImageUploadValidationAndMultipartMIME(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-img")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-img")
 
 	var gotParts []string
 	var gotTypes []string
@@ -307,8 +307,8 @@ func TestImageUploadValidationAndMultipartMIME(t *testing.T) {
 }
 
 func TestSponsorAndDiscountEndpoints(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-sp")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-sp")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

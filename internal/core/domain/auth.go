@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-// UserProfile is the authenticated OLX.ba account returned by GET /me.
+// UserProfile is the authenticated PIK account returned by GET /me.
 type UserProfile struct {
 	ID            int      `json:"id"`
 	Username      string   `json:"username"`
@@ -22,16 +22,16 @@ type UserProfile struct {
 	CreatedAt     string   `json:"created_at,omitempty"`
 }
 
-// AuthSource describes where the active OLX credential originated.
+// AuthSource describes where the active PIK credential originated.
 type AuthSource string
 
 const (
 	AuthSourceNone     AuthSource = "none"
 	AuthSourceMemory   AuthSource = "memory"
-	AuthSourceEnvToken AuthSource = "env:OLX_TOKEN"
+	AuthSourceEnvToken AuthSource = "env:PIK_TOKEN"
 	AuthSourceFile     AuthSource = "auth.json"
-	AuthSourceEnvCreds AuthSource = "env:OLX_USERNAME"
-	AuthSourceLegacy   AuthSource = "env:OLX_CLIENT_ID"
+	AuthSourceEnvCreds AuthSource = "env:PIK_USERNAME"
+	AuthSourceLegacy   AuthSource = "env:PIK_CLIENT_ID"
 )
 
 // AuthStatus summarizes the active credential state and optional live /me verification.

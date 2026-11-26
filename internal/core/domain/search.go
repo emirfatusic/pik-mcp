@@ -18,7 +18,7 @@ const (
 	SellerShop    = "shop"
 	SellerPrivate = "private"
 
-	// SortBy fields accepted by the search API. Empty means OLX's own
+	// SortBy fields accepted by the search API. Empty means PIK's own
 	// relevance ordering.
 	SortByPrice     = "price"
 	SortByCreatedAt = "created_at"
@@ -51,7 +51,7 @@ const (
 	AvailabilitySold
 )
 
-// SearchQuery is the set of filters for an OLX.ba article search.
+// SearchQuery is the set of filters for a PIK article search.
 // Nil pointers mean "no filter"; empty strings mean "no filter" for
 // the string fields.
 type SearchQuery struct {
@@ -71,7 +71,7 @@ type SearchQuery struct {
 	CantonIDs []int
 	CityIDs   []int
 
-	// Attributes is the legacy OLX attribute filter in colon-separated
+	// Attributes is the legacy PIK attribute filter in colon-separated
 	// form, e.g. "Boja:Crvena;Godište:2010-2020". The gateway hex-encodes
 	// it verbatim.
 	Attributes string
@@ -83,7 +83,7 @@ type SearchQuery struct {
 	State string
 	// ListingType is sell, buy or rent.
 	ListingType string
-	// SortBy is one of the SortBy* constants; empty keeps OLX relevance.
+	// SortBy is one of the SortBy* constants; empty keeps PIK relevance.
 	SortBy string
 	// SortOrder is SortOrderAsc or SortOrderDesc; only meaningful with SortBy.
 	SortOrder string

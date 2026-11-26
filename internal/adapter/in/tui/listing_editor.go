@@ -145,8 +145,8 @@ var (
 // inside the Account tab.
 type listingEditorModel struct {
 	ctx        context.Context
-	gateway    port.OlxGateway
-	writeGw    port.OlxWriteGateway
+	gateway    port.PikGateway
+	writeGw    port.PikWriteGateway
 	returnView invViewMode
 
 	mode      editorMode
@@ -219,7 +219,7 @@ type listingEditorModel struct {
 	height int
 }
 
-func newListingEditorCreate(ctx context.Context, gw port.OlxGateway, wg port.OlxWriteGateway, returnView invViewMode, width, height int) listingEditorModel {
+func newListingEditorCreate(ctx context.Context, gw port.PikGateway, wg port.PikWriteGateway, returnView invViewMode, width, height int) listingEditorModel {
 	e := newBaseListingEditor(ctx, gw, wg, editorCreate, returnView, width, height)
 	e.step = stepCategory
 	e.listingType = domain.ListingTypeSell
@@ -228,7 +228,7 @@ func newListingEditorCreate(ctx context.Context, gw port.OlxGateway, wg port.Olx
 	return e
 }
 
-func newListingEditorEdit(ctx context.Context, gw port.OlxGateway, wg port.OlxWriteGateway, ad domain.Ad, detail *domain.ListingDetail, state domain.ListingState, returnView invViewMode, width, height int) listingEditorModel {
+func newListingEditorEdit(ctx context.Context, gw port.PikGateway, wg port.PikWriteGateway, ad domain.Ad, detail *domain.ListingDetail, state domain.ListingState, returnView invViewMode, width, height int) listingEditorModel {
 	e := newBaseListingEditor(ctx, gw, wg, editorEdit, returnView, width, height)
 	e.step = stepCoreFields
 	e.listingID = ad.ID
@@ -254,7 +254,7 @@ func newListingEditorEdit(ctx context.Context, gw port.OlxGateway, wg port.OlxWr
 	return e
 }
 
-func newBaseListingEditor(ctx context.Context, gw port.OlxGateway, wg port.OlxWriteGateway, mode editorMode, returnView invViewMode, width, height int) listingEditorModel {
+func newBaseListingEditor(ctx context.Context, gw port.PikGateway, wg port.PikWriteGateway, mode editorMode, returnView invViewMode, width, height int) listingEditorModel {
 	catSearch := textinput.New()
 	catSearch.Placeholder = "search category (e.g. telefoni, automobili) or Enter for tree"
 	catSearch.CharLimit = 80
@@ -435,7 +435,7 @@ func (e *listingEditorModel) fetchCategoryMetadataCmd(catID int, existingAttrs [
 	e.attrLoaded = true
 
 	cmds := []tea.Cmd{e.attrEditor.fetch()}
-	if dg, ok := e.gateway.(port.OlxDiscoveryGateway); ok {
+	if dg, ok := e.gateway.(port.PikDiscoveryGateway); ok {
 		cmds = append(cmds, func() tea.Msg {
 			det, err := dg.Category(e.ctx, catID)
 			if err != nil {
@@ -455,7 +455,7 @@ func (e listingEditorModel) searchCategoriesCmd(query string) tea.Cmd {
 		}
 		var items []pickItem
 		seen := map[int]bool{}
-		if dg, ok := e.gateway.(port.OlxDiscoveryGateway); ok {
+		if dg, ok := e.gateway.(port.PikDiscoveryGateway); ok {
 			if sugg, err := dg.SuggestCategories(e.ctx, q); err == nil {
 				for _, s := range sugg {
 					if s.ID <= 0 || seen[s.ID] {
@@ -1526,7 +1526,7 @@ func (e listingEditorModel) publishListingCmd(listingID int) tea.Cmd {
 
 func (e listingEditorModel) hints() string {
 	if e.submitting {
-		return "submitting to OLX.ba…"
+		return "submitting to PIK…"
 	}
 	if e.confirm != edConfirmNone {
 		return "y/enter confirm · n/esc cancel"
@@ -1576,7 +1576,7 @@ func (e listingEditorModel) View(width, height int) string {
 	case edConfirmSwitchTab:
 		footer = append(footer, styleWarn.Bold(true).Render("Discard unsaved changes and switch tab? (y/n)"))
 	case edConfirmPublish:
-		footer = append(footer, styleWarn.Bold(true).Render("Save and publish this listing to active OLX.ba listings? (y/n)"))
+		footer = append(footer, styleWarn.Bold(true).Render("Save and publish this listing to active PIK listings? (y/n)"))
 	case edConfirmDraftAutoPublish:
 		for _, line := range wrapPlain("WARNING: "+domain.DraftAutoPublishWarning+" Continue? (y/n)", innerW) {
 			footer = append(footer, styleWarn.Bold(true).Render(line))
@@ -1644,7 +1644,7 @@ func (e listingEditorModel) viewCategoryStep(width, height int) string {
 			catLabel = fmt.Sprintf("#%d", e.categoryID)
 		}
 		rows = append(rows, kvRow("Category", fmt.Sprintf("%s (ID %d)", catLabel, e.categoryID), width), "")
-		for _, line := range wrapPlain("OLX.ba restricts changing the category of an existing listing to preserve category-specific attributes. Press Enter or F2/Ctrl+→ to edit listing details.", width) {
+		for _, line := range wrapPlain("PIK restricts changing the category of an existing listing to preserve category-specific attributes. Press Enter or F2/Ctrl+→ to edit listing details.", width) {
 			rows = append(rows, styleDim.Render(line))
 		}
 		return lipgloss.JoinVertical(lipgloss.Left, rows...)

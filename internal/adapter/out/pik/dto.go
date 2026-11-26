@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
-// Wire shapes of the OLX.ba JSON API. Transport concerns stay in the
+// Wire shapes of the PIK JSON API. Transport concerns stay in the
 // adapter; the core only sees domain types.
 
 type adListResponse struct {
@@ -83,7 +83,7 @@ type userProfileWire struct {
 	EmailVerified *bool    `json:"email_verified"`
 	Credit        *float64 `json:"credit"`
 	Credits       *float64 `json:"credits"`
-	OLXCredit     *float64 `json:"olx_credit"`
+	PikCredit     *float64 `json:"olx_credit"`
 	Balance       *float64 `json:"balance"`
 	Avatar        string        `json:"avatar"`
 	CreatedAt     flexTimestamp `json:"created_at"`
@@ -92,7 +92,7 @@ type userProfileWire struct {
 func (u userProfileWire) toDomain() domain.UserProfile {
 	credit := u.Credit
 	if credit == nil {
-		credit = u.OLXCredit
+		credit = u.PikCredit
 	}
 	if credit == nil {
 		credit = u.Credits

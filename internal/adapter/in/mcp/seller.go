@@ -30,12 +30,12 @@ type sponsorPriceArgs struct {
 }
 
 type sponsorListingArgs struct {
-	ID            int      `json:"id" jsonschema:"listing ID to sponsor (spends real OLX credits)"`
+	ID            int      `json:"id" jsonschema:"listing ID to sponsor (spends real PIK credits)"`
 	Type          int      `json:"type" jsonschema:"sponsorship type: 0, 1, or 2"`
 	Days          int      `json:"days" jsonschema:"duration in days: 1, 2, 3, 5, 7, 14, 21, or 30"`
 	RefreshEvery  int      `json:"refresh_every,omitempty" jsonschema:"auto-refresh interval in hours: 0 (none), 3, 6, 8, or 24"`
 	Locations     []string `json:"locations,omitempty" jsonschema:"optional extra placement locations, e.g. ['homepage']"`
-	Confirm       bool     `json:"confirm,omitempty" jsonschema:"must be true to confirm spending real OLX credits after reviewing the price breakdown"`
+	Confirm       bool     `json:"confirm,omitempty" jsonschema:"must be true to confirm spending real PIK credits after reviewing the price breakdown"`
 	ExpectedTotal *float64 `json:"expected_total,omitempty" jsonschema:"optional expected total in KM from get_sponsor_price; aborts if live price differs"`
 }
 
@@ -63,7 +63,7 @@ type writeListingArgs struct {
 	FreeDelivery     *bool                          `json:"free_delivery,omitempty" jsonschema:"whether delivery is free"`
 	Attributes       []domain.ListingAttributeInput `json:"attributes,omitempty" jsonschema:"raw validated {id, value} pairs from list_attributes"`
 	Attrs            []string                       `json:"attrs,omitempty" jsonschema:"human-readable CODE:VALUE attribute strings (resolved via category_id)"`
-	Extra            map[string]any                 `json:"extra,omitempty" jsonschema:"optional extra OLX JSON fields"`
+	Extra            map[string]any                 `json:"extra,omitempty" jsonschema:"optional extra PIK JSON fields"`
 }
 
 type listingIDArgs struct {
@@ -97,7 +97,7 @@ type discountArgs struct {
 	Days  int     `json:"days" jsonschema:"discount duration in days: 3, 7, or 30"`
 }
 
-func runWithAuth[T any](ctx context.Context, gateway port.OlxGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
+func runWithAuth[T any](ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
 	var zero T
 	if ag, ok := port.AsAuthGateway(gateway); ok {
 		if err := handleElicitInputResponse(ctx, ag, req); err != nil {
@@ -115,7 +115,7 @@ func runWithAuth[T any](ctx context.Context, gateway port.OlxGateway, req *mcpsd
 	return nil, res, nil
 }
 
-func fetchPagedListings(ctx context.Context, gateway port.OlxGateway, page int, allPages bool, maxPages int, fetch func(int) (domain.SearchResult, error), filter domain.FilterReport) (domain.SearchDocument, error) {
+func fetchPagedListings(ctx context.Context, gateway port.PikGateway, page int, allPages bool, maxPages int, fetch func(int) (domain.SearchResult, error), filter domain.FilterReport) (domain.SearchDocument, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -164,7 +164,7 @@ func fetchPagedListings(ctx context.Context, gateway port.OlxGateway, page int, 
 	}, nil
 }
 
-func (a writeListingArgs) toDomain(ctx context.Context, gateway port.OlxGateway) (domain.ListingWriteInput, error) {
+func (a writeListingArgs) toDomain(ctx context.Context, gateway port.PikGateway) (domain.ListingWriteInput, error) {
 	in := domain.ListingWriteInput{
 		Title:            a.Title,
 		Description:      a.Description,
@@ -228,12 +228,12 @@ func (a writeListingArgs) toDomain(ctx context.Context, gateway port.OlxGateway)
 	return in, nil
 }
 
-func registerAccountReadTools(server *mcpsdk.Server, gateway port.OlxGateway) {
+func registerAccountReadTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_me",
-		Title:       "Get authenticated OLX account",
-		Description: "Fetch the currently authenticated OLX.ba user profile, verification flags, and OLX credit balance. Uses OLX_TOKEN, auth.json from `pik login`, OLX_USERNAME/OLX_PASSWORD, or interactive MCP elicitation when supported.",
-		Annotations: readOnlyAnnotations("Get authenticated OLX account"),
+		Title:       "Get authenticated PIK account",
+		Description: "Fetch the currently authenticated PIK user profile, verification flags, and PIK credit balance. Uses PIK_TOKEN, auth.json from `pik login`, PIK_USERNAME/PIK_PASSWORD, or interactive MCP elicitation when supported.",
+		Annotations: readOnlyAnnotations("Get authenticated PIK account"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, domain.UserProfile, error) {
 		ag, ok := port.AsAuthGateway(gateway)
 		if !ok {
@@ -245,7 +245,7 @@ func registerAccountReadTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_my_listings",
 		Title:       "List authenticated seller listings",
-		Description: "List your own OLX.ba inventory across any state: 'active' (default), 'finished', 'inactive', 'expired', or 'hidden'. Supports paging, fields projection, and compact/full shaping.",
+		Description: "List your own PIK inventory across any state: 'active' (default), 'finished', 'inactive', 'expired', or 'hidden'. Supports paging, fields projection, and compact/full shaping.",
 		Annotations: readOnlyAnnotations("List authenticated seller listings"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in myListingsArgs) (*mcpsdk.CallToolResult, any, error) {
 		ag, ok := port.AsAccountGateway(gateway)
@@ -270,7 +270,7 @@ func registerAccountReadTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing_limits",
 		Title:       "Get posting listing limits",
-		Description: "Check authenticated OLX.ba per-segment posting quotas (cars, real estate, other) via GET /listing-limits before creating listings.",
+		Description: "Check authenticated PIK per-segment posting quotas (cars, real estate, other) via GET /listing-limits before creating listings.",
 		Annotations: readOnlyAnnotations("Get posting listing limits"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, domain.ListingLimits, error) {
 		ag, ok := port.AsAccountGateway(gateway)
@@ -283,7 +283,7 @@ func registerAccountReadTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_refresh_limits",
 		Title:       "Get listing refresh limits",
-		Description: "Check authenticated OLX.ba free and paid ad-refresh quotas ({free_limit, free_count, paid_count, listing_count}) via GET /listing/refresh/limits before bumping listings.",
+		Description: "Check authenticated PIK free and paid ad-refresh quotas ({free_limit, free_count, paid_count, listing_count}) via GET /listing/refresh/limits before bumping listings.",
 		Annotations: readOnlyAnnotations("Get listing refresh limits"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, domain.RefreshLimits, error) {
 		ag, ok := port.AsAccountGateway(gateway)
@@ -323,7 +323,7 @@ type writeAuditMeta struct {
 
 func runWriteTool[T any](
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	req *mcpsdk.CallToolRequest,
 	toolName string,
 	initialListingID int,
@@ -408,12 +408,12 @@ func runWriteTool[T any](
 	return nil, res, nil
 }
 
-func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
+func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "create_listing",
-		Title:       "Create OLX draft listing",
-		Description: "Create a new OLX.ba listing in DRAFT status. Accepts validated category attributes via attributes=[{id, value}] or attrs=['CODE:VALUE']. Follow up with upload_listing_images and publish_listing (or update_listing).",
-		Annotations: writeOnceAnnotations("Create OLX draft listing"),
+		Title:       "Create PIK draft listing",
+		Description: "Create a new PIK listing in DRAFT status. Accepts validated category attributes via attributes=[{id, value}] or attrs=['CODE:VALUE']. Follow up with upload_listing_images and publish_listing (or update_listing).",
+		Annotations: writeOnceAnnotations("Create PIK draft listing"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		return runWriteTool(ctx, gateway, req, "create_listing", 0, func(*writeAuditMeta) error {
 			if _, ok := port.AsWriteGateway(gateway); !ok {
@@ -436,10 +436,10 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "update_listing",
-		Title: "Update OLX listing",
-		Description: "Update an existing OLX.ba listing via PUT /listings/:id. " +
-			"IMPORTANT: On OLX.ba, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active (same as publish_listing).",
-		Annotations: writeIdempotentAnnotations("Update OLX listing"),
+		Title: "Update PIK listing",
+		Description: "Update an existing PIK listing via PUT /listings/:id. " +
+			"IMPORTANT: On PIK, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active (same as publish_listing).",
+		Annotations: writeIdempotentAnnotations("Update PIK listing"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in writeListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		return runWriteTool(ctx, gateway, req, "update_listing", in.ID, func(*writeAuditMeta) error {
 			if _, ok := port.AsWriteGateway(gateway); !ok {
@@ -459,42 +459,42 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	registerSimpleListingMutation(server, gateway, "publish_listing", "Publish DRAFT listing",
 		"Publish a DRAFT listing to active status via POST /listings/:id/publish.",
 		writeIdempotentAnnotations("Publish DRAFT listing"),
-		func(wg port.OlxWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
+		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.PublishListing(ctx, id)
 		})
 
 	registerSimpleListingMutation(server, gateway, "finish_listing", "Finish/mark listing sold",
 		"Mark an active listing as sold/finished via POST /listings/:id/finish.",
 		writeIdempotentAnnotations("Finish/mark listing sold"),
-		func(wg port.OlxWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
+		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.FinishListing(ctx, id)
 		})
 
 	registerSimpleListingMutation(server, gateway, "hide_listing", "Hide active listing",
 		"Temporarily hide an active listing via POST /listings/:id/hide.",
 		writeIdempotentAnnotations("Hide active listing"),
-		func(wg port.OlxWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
+		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.HideListing(ctx, id)
 		})
 
 	registerSimpleListingMutation(server, gateway, "unhide_listing", "Unhide listing",
 		"Restore a hidden listing via POST /listings/:id/unhide.",
 		writeIdempotentAnnotations("Unhide listing"),
-		func(wg port.OlxWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
+		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.UnhideListing(ctx, id)
 		})
 
 	registerSimpleListingMutation(server, gateway, "refresh_listing", "Refresh/bump listing",
 		"Bump a listing to the top of search results via PUT /listings/:id/refresh. Paid once the free quota from get_refresh_limits is exhausted.",
 		writeOnceAnnotations("Refresh/bump listing"),
-		func(wg port.OlxWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
+		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.RefreshListing(ctx, id)
 		})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "delete_listing",
 		Title:       "Delete listing permanently",
-		Description: "Permanently and irreversibly delete an OLX.ba listing via DELETE /listings/:id. Requires confirm=true.",
+		Description: "Permanently and irreversibly delete a PIK listing via DELETE /listings/:id. Requires confirm=true.",
 		Annotations: destructiveAnnotations("Delete listing permanently"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in confirmListingIDArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		return runWriteTool(ctx, gateway, req, "delete_listing", in.ID, func(meta *writeAuditMeta) error {
@@ -576,7 +576,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "sponsor_listing",
 		Title:       "Sponsor listing (spends credits)",
-		Description: "Sponsor a listing via POST /listings/:id/sponsore (SPENDS REAL OLX CREDITS). Always checks live price via get_sponsor_price first and requires confirm=true (and optional expected_total guard).",
+		Description: "Sponsor a listing via POST /listings/:id/sponsore (SPENDS REAL PIK CREDITS). Always checks live price via get_sponsor_price first and requires confirm=true (and optional expected_total guard).",
 		Annotations: destructiveAnnotations("Sponsor listing (spends credits)"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in sponsorListingArgs) (*mcpsdk.CallToolResult, domain.ListingMutationResult, error) {
 		sReq := domain.SponsorPriceRequest{
@@ -605,7 +605,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 			if !in.Confirm {
 				meta.outcome = "confirm_required"
 				return domain.ListingMutationResult{}, fmt.Errorf(
-					"sponsor_listing spends %.2f KM of real OLX credits (search=%.2f, refresh=%.2f, locations=%.2f, extras=%.2f). Confirm with the user and re-call with confirm=true and expected_total=%.2f",
+					"sponsor_listing spends %.2f KM of real PIK credits (search=%.2f, refresh=%.2f, locations=%.2f, extras=%.2f). Confirm with the user and re-call with confirm=true and expected_total=%.2f",
 					price.Total, price.Search, price.Refresh, price.Locations, price.Extras, price.Total,
 				)
 			}
@@ -648,17 +648,17 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	registerSimpleListingMutation(server, gateway, "finish_discount", "End listing discount early",
 		"End an active listing discount early and restore the original price via POST /listings/:id/discount/finish.",
 		writeIdempotentAnnotations("End listing discount early"),
-		func(wg port.OlxWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
+		func(wg port.PikWriteGateway, ctx context.Context, id int) (domain.ListingMutationResult, error) {
 			return wg.FinishDiscount(ctx, id)
 		})
 }
 
 func registerSimpleListingMutation(
 	server *mcpsdk.Server,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	name, title, desc string,
 	ann *mcpsdk.ToolAnnotations,
-	fn func(port.OlxWriteGateway, context.Context, int) (domain.ListingMutationResult, error),
+	fn func(port.PikWriteGateway, context.Context, int) (domain.ListingMutationResult, error),
 ) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        name,

@@ -17,7 +17,7 @@ import (
 // IDs the API wants, and enriches cards with city/canton/coordinates.
 type resolver struct {
 	ctx     context.Context
-	gateway port.OlxGateway
+	gateway port.PikGateway
 	verbose bool
 	log     io.Writer
 
@@ -36,7 +36,7 @@ type resolver struct {
 	brands map[int]map[int]domain.Brand // category -> brand id -> brand
 }
 
-func newResolver(ctx context.Context, gateway port.OlxGateway) *resolver {
+func newResolver(ctx context.Context, gateway port.PikGateway) *resolver {
 	return &resolver{
 		ctx:            ctx,
 		gateway:        gateway,
@@ -54,7 +54,7 @@ func (r *resolver) setVerbose(verbose bool, log io.Writer) {
 
 func (r *resolver) logf(format string, args ...any) {
 	if r.verbose && r.log != nil {
-		fmt.Fprintf(r.log, "olx: "+format+"\n", args...)
+		fmt.Fprintf(r.log, "pik: "+format+"\n", args...)
 	}
 }
 
@@ -191,7 +191,7 @@ func (r *resolver) ResolveCategory(value string) (*int, error) {
 		matches = partial
 	}
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("unknown category %q (run 'olx categories' to list IDs)", value)
+		return nil, fmt.Errorf("unknown category %q (run 'pik categories' to list IDs)", value)
 	}
 	if len(matches) > 1 {
 		sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
@@ -667,7 +667,7 @@ func (r *resolver) cityByID(id int) (domain.City, bool) {
 			}
 		}
 	}
-	if dg, ok := r.gateway.(port.OlxDiscoveryGateway); ok {
+	if dg, ok := r.gateway.(port.PikDiscoveryGateway); ok {
 		if detail, err := dg.City(r.ctx, id); err == nil && detail.ID != 0 {
 			c := detail.ToCity()
 			r.allCities = append(r.allCities, c)

@@ -11,13 +11,13 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// MeCmd fetches and prints the currently authenticated OLX.ba user profile.
+// MeCmd fetches and prints the currently authenticated PIK user profile.
 type MeCmd struct {
 	HTTPFlags `embed:""`
 	JSON      bool `name:"json" help:"Emit JSON output."`
 }
 
-func (c *MeCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *MeCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, ok := port.AsAuthGateway(gateway)
 	if !ok {
@@ -48,7 +48,7 @@ func (c *MeCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer)
 		fmt.Fprintf(out, "Address:     %s\n", profile.Address)
 	}
 	if profile.Credit != nil {
-		fmt.Fprintf(out, "OLX Credit:  %.2f KM\n", *profile.Credit)
+		fmt.Fprintf(out, "PIK Credit:  %.2f KM\n", *profile.Credit)
 	}
 	if flags := verifiedFlags(profile); len(flags) > 0 {
 		fmt.Fprintf(out, "Verified:    %s\n", strings.Join(flags, ", "))
@@ -84,7 +84,7 @@ type MyListingsCmd struct {
 	URLOnly  bool   `name:"url" help:"Print only listing URLs in human output."`
 }
 
-func (c *MyListingsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *MyListingsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, ok := port.AsAccountGateway(gateway)
 	if !ok {
@@ -103,7 +103,7 @@ func (c *MyListingsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		NoLink:      c.NoLink,
 		URLOnly:     c.URLOnly,
 		Verbose:     c.HTTPFlags.Verbose,
-		Title:       "olx my-listings --state " + string(state),
+		Title:       "pik my-listings --state " + string(state),
 		Report:      domain.FilterReport{Name: "state", Value: string(state), Kind: "enum", Source: domain.FilterServer, Applied: true},
 		Fetch: func(p int) (domain.SearchResult, error) {
 			return ag.MyListings(ctx, state, p)
@@ -125,7 +125,7 @@ type pagedListingsParams struct {
 	Fetch       func(page int) (domain.SearchResult, error)
 }
 
-func renderPagedUserListings(ctx context.Context, gateway port.OlxGateway, out io.Writer, p pagedListingsParams) error {
+func renderPagedUserListings(ctx context.Context, gateway port.PikGateway, out io.Writer, p pagedListingsParams) error {
 	page := max(1, p.Page)
 	maxPages := p.MaxPages
 	if maxPages <= 0 {
@@ -204,7 +204,7 @@ type limitsOutput struct {
 	RefreshLimits domain.RefreshLimits `json:"refresh_limits"`
 }
 
-func (c *LimitsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *LimitsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, ok := port.AsAccountGateway(gateway)
 	if !ok {

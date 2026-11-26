@@ -218,7 +218,7 @@ func TestDispatchWatchAlertsWebhooksExecAndDesktop(t *testing.T) {
 	errs := DispatchWatchAlerts(context.Background(), "cars", events, AlertSinkConfig{
 		Webhooks: []string{
 			srv.URL + "/generic",
-			srv.URL + "/ntfy/olx-alerts",
+			srv.URL + "/ntfy/pik-alerts",
 			srv.URL + "/bot123/sendMessage?chat_id=999",
 		},
 		ExecCmd: "echo alert",
@@ -240,13 +240,13 @@ func TestDispatchWatchAlertsWebhooksExecAndDesktop(t *testing.T) {
 	if len(execCalls) != 2 {
 		t.Fatalf("expected 2 exec calls (new + price_drop), got %d", len(execCalls))
 	}
-	if !strings.Contains(execCalls[0], "OLX_EVENT_KIND=new") || !strings.Contains(execCalls[0], "OLX_IS_DEAL=1") {
+	if !strings.Contains(execCalls[0], "PIK_EVENT_KIND=new") || !strings.Contains(execCalls[0], "PIK_IS_DEAL=1") {
 		t.Errorf("unexpected exec env for new deal: %s", execCalls[0])
 	}
-	if !strings.Contains(execCalls[1], "OLX_EVENT_KIND=price_drop") {
+	if !strings.Contains(execCalls[1], "PIK_EVENT_KIND=price_drop") {
 		t.Errorf("unexpected exec env for price drop: %s", execCalls[1])
 	}
-	if len(desktopCalls) != 1 || !strings.Contains(desktopCalls[0], "OLX Watch: cars (2)") {
+	if len(desktopCalls) != 1 || !strings.Contains(desktopCalls[0], "PIK Watch: cars (2)") {
 		t.Fatalf("unexpected desktop call: %v", desktopCalls)
 	}
 
@@ -301,7 +301,7 @@ func TestRunWatchDoesNotResurrectOrClobberConcurrentChanges(t *testing.T) {
 		if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "golf"}); err != nil {
 			t.Fatal(err)
 		}
-		runner := func(context.Context, port.OlxGateway, *domain.WatchEntry) ([]domain.Ad, error) {
+		runner := func(context.Context, port.PikGateway, *domain.WatchEntry) ([]domain.Ad, error) {
 			if err := store.Remove("golf"); err != nil {
 				t.Fatalf("Remove: %v", err)
 			}
@@ -324,7 +324,7 @@ func TestRunWatchDoesNotResurrectOrClobberConcurrentChanges(t *testing.T) {
 		if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "golf"}); err != nil {
 			t.Fatal(err)
 		}
-		runner := func(context.Context, port.OlxGateway, *domain.WatchEntry) ([]domain.Ad, error) {
+		runner := func(context.Context, port.PikGateway, *domain.WatchEntry) ([]domain.Ad, error) {
 			if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "passat", Force: true}); err != nil {
 				t.Fatalf("Add: %v", err)
 			}
@@ -347,7 +347,7 @@ func TestRunWatchDoesNotResurrectOrClobberConcurrentChanges(t *testing.T) {
 		if _, err := store.Add(WatchAddOptions{Name: "golf", Search: "golf"}); err != nil {
 			t.Fatal(err)
 		}
-		runner := func(context.Context, port.OlxGateway, *domain.WatchEntry) ([]domain.Ad, error) {
+		runner := func(context.Context, port.PikGateway, *domain.WatchEntry) ([]domain.Ad, error) {
 			return ads, nil
 		}
 		if _, err := RunWatch(context.Background(), &watchMockGateway{}, store, "golf", WatchRunOptions{SearchRunner: runner}); err != nil {

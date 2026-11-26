@@ -49,7 +49,7 @@ func (b *batchStubGateway) Categories(context.Context) ([]domain.Category, error
 	return b.cats, nil
 }
 
-func connectTestServer(t *testing.T, gw port.OlxGateway) (*mcpsdk.ClientSession, func()) {
+func connectTestServer(t *testing.T, gw port.PikGateway) (*mcpsdk.ClientSession, func()) {
 	t.Helper()
 	ctx := context.Background()
 	server := NewServer(gw)

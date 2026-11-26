@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"encoding/hex"
@@ -156,9 +156,9 @@ func TestBuildSearchURLWithBase(t *testing.T) {
 		t.Fatalf("expected keyword query param in %q", got)
 	}
 
-	t.Setenv("OLX_BASE_URL", "https://staging.example.test/")
+	t.Setenv("PIK_BASE_URL", "https://staging.example.test/")
 	envGot := buildSearchURL(domain.SearchQuery{Keyword: "audi"})
 	if !strings.HasPrefix(envGot, "https://staging.example.test/search?") {
-		t.Fatalf("expected OLX_BASE_URL prefix, got %q", envGot)
+		t.Fatalf("expected PIK_BASE_URL prefix, got %q", envGot)
 	}
 }

@@ -16,7 +16,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
@@ -42,8 +42,8 @@ func authorizeAndExchangeToken(t *testing.T, ts *httptest.Server, clientID, requ
 	form := url.Values{
 		"gate_token":    {"gate-token"},
 		"granted_scope": {grantedScope},
-		"olx_username":  {"mustafa"},
-		"olx_password":  {"secret-pw"},
+		"pik_username":  {"mustafa"},
+		"pik_password":  {"secret-pw"},
 	}
 	resp, err := noRedirectClient().PostForm(authURL, form)
 	if err != nil {
@@ -154,14 +154,14 @@ func readAuditEntries(t *testing.T, path string) []AuditEntry {
 
 func TestOAuthScopesEnforcementAndAuditLog(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
-	t.Setenv("OLX_TOKEN", "tok-olx-api")
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_TOKEN", "tok-pik-api")
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"token": "tok-olx-api",
+				"token": "tok-pik-api",
 				"user":  map[string]any{"id": 42, "username": "mustafa"},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/me":
@@ -180,7 +180,7 @@ func TestOAuthScopesEnforcementAndAuditLog(t *testing.T) {
 	}))
 	defer api.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     api.URL,
 		NoCache:     true,
 		RPS:         200,

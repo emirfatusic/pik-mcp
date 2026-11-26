@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 func TestCLIBulkListingOperations(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-cli-bulk")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-cli-bulk")
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	origTerm := isTermFn
@@ -95,9 +95,9 @@ func TestCLIBulkListingOperations(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -108,7 +108,7 @@ func TestCLIBulkListingOperations(t *testing.T) {
 
 	runCLI := func(args ...string) (int, string) {
 		var out bytes.Buffer
-		code := Run(ctx, append([]string{"olx"}, args...), gw, &out)
+		code := Run(ctx, append([]string{"pik"}, args...), gw, &out)
 		return code, out.String()
 	}
 

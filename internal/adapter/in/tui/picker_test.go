@@ -33,7 +33,7 @@ func (stubGateway) Brands(context.Context, int) ([]domain.Brand, domain.BrandMet
 }
 func (stubGateway) Models(context.Context, int, int) ([]domain.Model, error) { return nil, nil }
 
-var _ port.OlxGateway = stubGateway{}
+var _ port.PikGateway = stubGateway{}
 
 // TestSearchFormOpensCategoryPicker guards the state transition that opens the
 // picker — a regression that silently kept the form focused on Enter.

@@ -233,7 +233,7 @@ func TestStaleDetailMessageIgnored(t *testing.T) {
 }
 
 func TestDetailPriceHistoryBadge(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
 
 	hs, err := service.DefaultWatchHistoryStore()
 	if err != nil {

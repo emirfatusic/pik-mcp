@@ -94,9 +94,9 @@ func DispatchWatchAlerts(ctx context.Context, watchName string, events []domain.
 		if notifier == nil {
 			notifier = defaultDesktopNotifier
 		}
-		title := fmt.Sprintf("OLX Watch: %s (%d)", watchName, len(alertable))
+		title := fmt.Sprintf("PIK Watch: %s (%d)", watchName, len(alertable))
 		if watchName == "" {
-			title = fmt.Sprintf("OLX Watch (%d alerts)", len(alertable))
+			title = fmt.Sprintf("PIK Watch (%d alerts)", len(alertable))
 		}
 		body := FormatWatchAlertText(watchName, alertable)
 		if err := notifier(ctx, title, body); err != nil {
@@ -164,7 +164,7 @@ func sendWebhookAlert(ctx context.Context, rawURL, format, watchName string, eve
 	resolvedFormat := DetectWebhookFormat(rawURL, format)
 	summary := FormatWatchAlertText(watchName, events)
 	if watchName != "" && resolvedFormat != WebhookFormatNtfy {
-		summary = fmt.Sprintf("OLX Watch [%s]: %d update(s)\n%s", watchName, len(events), summary)
+		summary = fmt.Sprintf("PIK Watch [%s]: %d update(s)\n%s", watchName, len(events), summary)
 	}
 
 	var (
@@ -212,9 +212,9 @@ func sendWebhookAlert(ctx context.Context, rawURL, format, watchName string, eve
 	case WebhookFormatNtfy:
 		contentType = "text/plain; charset=utf-8"
 		body = []byte(summary)
-		title := fmt.Sprintf("OLX Watch: %s (%d)", watchName, len(events))
+		title := fmt.Sprintf("PIK Watch: %s (%d)", watchName, len(events))
 		if watchName == "" {
-			title = fmt.Sprintf("OLX Watch (%d alerts)", len(events))
+			title = fmt.Sprintf("PIK Watch (%d alerts)", len(events))
 		}
 		headers["Title"] = title
 		if events[0].URL != "" {
@@ -276,16 +276,16 @@ func eventEnvVars(ev domain.WatchEvent) []string {
 		discountPct = fmt.Sprintf("%.2f", ev.Deal.DiscountPct)
 	}
 	return append(os.Environ(),
-		"OLX_WATCH_NAME="+ev.Name,
-		"OLX_EVENT_TYPE="+ev.Type,
-		"OLX_EVENT_KIND="+kind,
-		fmt.Sprintf("OLX_LISTING_ID=%d", ev.ID),
-		"OLX_LISTING_TITLE="+ev.Title,
-		"OLX_LISTING_URL="+ev.URL,
-		fmt.Sprintf("OLX_LISTING_PRICE=%.2f", ev.Price),
-		fmt.Sprintf("OLX_OLD_PRICE=%.2f", ev.OldPrice),
-		"OLX_IS_DEAL="+isDeal,
-		"OLX_DISCOUNT_PCT="+discountPct,
+		"PIK_WATCH_NAME="+ev.Name,
+		"PIK_EVENT_TYPE="+ev.Type,
+		"PIK_EVENT_KIND="+kind,
+		fmt.Sprintf("PIK_LISTING_ID=%d", ev.ID),
+		"PIK_LISTING_TITLE="+ev.Title,
+		"PIK_LISTING_URL="+ev.URL,
+		fmt.Sprintf("PIK_LISTING_PRICE=%.2f", ev.Price),
+		fmt.Sprintf("PIK_OLD_PRICE=%.2f", ev.OldPrice),
+		"PIK_IS_DEAL="+isDeal,
+		"PIK_DISCOUNT_PCT="+discountPct,
 	)
 }
 

@@ -21,7 +21,7 @@ type DealItem = domain.DealItem
 // DealsDocument is the schema-v1 JSON output of `pik deals --json`.
 type DealsDocument = domain.DealsDocument
 
-// DealsCmd finds listings priced significantly below the OLX market median for
+// DealsCmd finds listings priced significantly below the PIK market median for
 // comparable items across one or more categories.
 type DealsCmd struct {
 	OutputFlags `embed:""`
@@ -80,13 +80,13 @@ type DealsCmd struct {
 	PerBucket         int      `name:"per-bucket" default:"3" help:"Maximum deals to keep per budget bucket when --buckets is set."`
 	Details           bool     `name:"details" help:"Include hydrated detail objects on returned deals."`
 	Verify            bool     `name:"verify" default:"true" negatable:"" help:"Verify top deal details (city, customs, description traps) after benchmarking."`
-	ExactModel        bool     `name:"exact-model" help:"Hydrate candidates upfront to benchmark by exact OLX model ID instead of title keywords (when available)."`
+	ExactModel        bool     `name:"exact-model" help:"Hydrate candidates upfront to benchmark by exact PIK model ID instead of title keywords (when available)."`
 	Currency          string   `name:"currency" default:"KM" enum:"KM,EUR" help:"Display currency (fixed 1 EUR = 1.95583 KM)."`
 	NoLink            bool     `name:"no-link" help:"Omit the link column."`
 	URLOnly           bool     `name:"url" help:"Print only links."`
 }
 
-func (c *DealsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *DealsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if c.MinDiscount < -99 || c.MinDiscount >= 100 {
 		return fmt.Errorf("--min-discount must be between -99 and 99")
 	}

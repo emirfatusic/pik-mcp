@@ -43,7 +43,7 @@ type Ref struct {
 	Slug string `json:"slug,omitempty"`
 }
 
-// PriceChange records one historical price point emitted by OLX in
+// PriceChange records one historical price point emitted by PIK in
 // ListingDetail.price_history.
 type PriceChange struct {
 	Price     float64 `json:"price"`
@@ -104,7 +104,7 @@ func (d ListingDetail) URL() string {
 }
 
 // IsAvailable reports whether the listing is effectively available, treating
-// status="active" as available regardless of OLX's raw Available flag and
+// status="active" as available regardless of PIK's raw Available flag and
 // returning false whenever Status is non-empty and not "active" (e.g.
 // inactive, finished, expired, hidden, sold, reserved).
 func (d ListingDetail) IsAvailable() bool {
@@ -157,7 +157,7 @@ func (d ListingDetail) MainCity() *City {
 }
 
 // ApplyAttributeSet enriches attribute types using the category's descriptor set.
-// OLX listing detail responses often report "type": "string" even for checkbox
+// PIK listing detail responses often report "type": "string" even for checkbox
 // booleans (emitted as "1"/"0" or "true"/"false") and numeric fields; applying
 // the category descriptor set lets TriStateAttributes normalize them uniformly.
 func (d *ListingDetail) ApplyAttributeSet(set AttributeSet) {
@@ -334,7 +334,7 @@ func (d ListingDetail) HasEquipment(name string) bool {
 }
 
 // DescriptionText strips HTML from additional.description, preserving line
-// breaks and decoding the handful of entities OLX actually emits.
+// breaks and decoding the handful of entities PIK actually emits.
 func (d ListingDetail) DescriptionText() string {
 	return StripHTML(d.Additional.Description)
 }

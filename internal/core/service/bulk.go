@@ -119,13 +119,13 @@ type BulkRefreshOptions struct {
 
 // BulkRefresh bumps eligible active listings oldest-bumped first, strictly
 // capping at free refresh quota when opts.FreeOnly is true.
-func BulkRefresh(ctx context.Context, gateway port.OlxGateway, opts BulkRefreshOptions) (BulkSummary, error) {
+func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshOptions) (BulkSummary, error) {
 	summary := newBulkSummary("refresh", opts.DryRun)
 	ag, ok := port.AsAccountGateway(gateway)
 	if !ok {
 		return summary, fmt.Errorf("gateway does not support seller account queries")
 	}
-	var wg port.OlxWriteGateway
+	var wg port.PikWriteGateway
 	if !opts.DryRun {
 		var okW bool
 		wg, okW = port.AsWriteGateway(gateway)
@@ -231,7 +231,7 @@ func BulkRefresh(ctx context.Context, gateway port.OlxGateway, opts BulkRefreshO
 			}, opts.OnItem)
 			if isQuotaOrCreditError(err) {
 				quotaExhausted = true
-				summary.addWarning("stopped remaining refreshes after quota/credit error from OLX API")
+				summary.addWarning("stopped remaining refreshes after quota/credit error from PIK API")
 				continue
 			}
 			if opts.StopOnError {
@@ -298,7 +298,7 @@ type BulkLifecycleOptions struct {
 }
 
 // BulkLifecycle applies a lifecycle mutation across a list of listing IDs.
-func BulkLifecycle(ctx context.Context, gateway port.OlxGateway, opts BulkLifecycleOptions) (BulkSummary, error) {
+func BulkLifecycle(ctx context.Context, gateway port.PikGateway, opts BulkLifecycleOptions) (BulkSummary, error) {
 	action := strings.ToLower(strings.TrimSpace(opts.Action))
 	switch action {
 	case "hide", "unhide", "finish", "publish", "delete":
@@ -307,7 +307,7 @@ func BulkLifecycle(ctx context.Context, gateway port.OlxGateway, opts BulkLifecy
 	}
 
 	summary := newBulkSummary(action, opts.DryRun)
-	var wg port.OlxWriteGateway
+	var wg port.PikWriteGateway
 	if !opts.DryRun {
 		var ok bool
 		wg, ok = port.AsWriteGateway(gateway)
@@ -389,7 +389,7 @@ type BulkDiscountOptions struct {
 }
 
 // BulkDiscount applies a percentage-based or fixed-price discount across listing IDs.
-func BulkDiscount(ctx context.Context, gateway port.OlxGateway, opts BulkDiscountOptions) (BulkSummary, error) {
+func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscountOptions) (BulkSummary, error) {
 	summary := newBulkSummary("discount_set", opts.DryRun)
 	if opts.Days != 3 && opts.Days != 7 && opts.Days != 30 {
 		return summary, fmt.Errorf("invalid discount days %d (expected 3, 7, or 30)", opts.Days)
@@ -407,7 +407,7 @@ func BulkDiscount(ctx context.Context, gateway port.OlxGateway, opts BulkDiscoun
 		return summary, fmt.Errorf("discount price must be greater than 0, got %.2f", *opts.FixedPrice)
 	}
 
-	var wg port.OlxWriteGateway
+	var wg port.PikWriteGateway
 	if !opts.DryRun {
 		var ok bool
 		wg, ok = port.AsWriteGateway(gateway)
@@ -566,10 +566,10 @@ type BulkUpdateOptions struct {
 }
 
 // BulkUpdate applies per-listing field updates from a batch file, guarding
-// against OLX.ba's DRAFT auto-publish trap unless AllowPublish is set.
-func BulkUpdate(ctx context.Context, gateway port.OlxGateway, opts BulkUpdateOptions) (BulkSummary, error) {
+// against PIK's DRAFT auto-publish trap unless AllowPublish is set.
+func BulkUpdate(ctx context.Context, gateway port.PikGateway, opts BulkUpdateOptions) (BulkSummary, error) {
 	summary := newBulkSummary("update", opts.DryRun)
-	var wg port.OlxWriteGateway
+	var wg port.PikWriteGateway
 	if !opts.DryRun {
 		var ok bool
 		wg, ok = port.AsWriteGateway(gateway)
@@ -767,13 +767,13 @@ type existingSKUListing struct {
 
 // SyncCatalog reconciles catalog rows against the authenticated seller's active
 // and inactive listings matched by normalized SkuNumber.
-func SyncCatalog(ctx context.Context, gateway port.OlxGateway, opts SyncCatalogOptions) (BulkSummary, error) {
+func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogOptions) (BulkSummary, error) {
 	summary := newBulkSummary("sync", opts.DryRun)
 	ag, ok := port.AsAccountGateway(gateway)
 	if !ok {
 		return summary, fmt.Errorf("gateway does not support seller account queries")
 	}
-	var wg port.OlxWriteGateway
+	var wg port.PikWriteGateway
 	if !opts.DryRun {
 		var okW bool
 		wg, okW = port.AsWriteGateway(gateway)
@@ -1086,7 +1086,7 @@ func SyncCatalog(ctx context.Context, gateway port.OlxGateway, opts SyncCatalogO
 
 func catalogRowToCreateInput(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	attrCache map[int]domain.AttributeSet,
 	row CatalogRow,
 ) (domain.ListingWriteInput, error) {
@@ -1176,7 +1176,7 @@ func diffCatalogRow(row CatalogRow, existing domain.ListingDetail) (domain.Listi
 
 func resolveBulkAttrs(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	cache map[int]domain.AttributeSet,
 	catID int,
 	specs []string,
@@ -1199,7 +1199,7 @@ func resolveBulkAttrs(
 	return domain.ParseNumericWriteAttributes(specs)
 }
 
-func fetchAllMyListings(ctx context.Context, ag port.OlxAccountGateway, state domain.ListingState) ([]domain.Ad, error) {
+func fetchAllMyListings(ctx context.Context, ag port.PikAccountGateway, state domain.ListingState) ([]domain.Ad, error) {
 	const maxPages = 500
 	var out []domain.Ad
 	seen := map[int]bool{}
@@ -1256,7 +1256,7 @@ func roundKM(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
-// ParseListingIDsReader parses one listing ID or OLX.ba article URL per line,
+// ParseListingIDsReader parses one listing ID or PIK article URL per line,
 // ignoring blank lines and '#' comments.
 func ParseListingIDsReader(r io.Reader) ([]int, error) {
 	sc := bufio.NewScanner(r)

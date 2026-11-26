@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -36,8 +36,8 @@ const (
 	listingCacheTTL  = 7 * time.Minute
 )
 
-// Client is an outbound adapter implementing port.OlxGateway over the
-// OLX.ba JSON API.
+// Client is an outbound adapter implementing port.PikGateway over the
+// PIK JSON API.
 type Client struct {
 	mu             sync.RWMutex
 	cfg            port.HTTPOptions
@@ -55,20 +55,20 @@ type Client struct {
 }
 
 // Compile-time check that the adapter satisfies the outbound ports.
-var _ port.OlxGateway = (*Client)(nil)
-var _ port.OlxDiscoveryGateway = (*Client)(nil)
-var _ port.OlxAuthGateway = (*Client)(nil)
-var _ port.OlxCredentialExchanger = (*Client)(nil)
-var _ port.OlxTokenVerifier = (*Client)(nil)
-var _ port.OlxProfileGateway = (*Client)(nil)
-var _ port.OlxAccountGateway = (*Client)(nil)
-var _ port.OlxWriteGateway = (*Client)(nil)
+var _ port.PikGateway = (*Client)(nil)
+var _ port.PikDiscoveryGateway = (*Client)(nil)
+var _ port.PikAuthGateway = (*Client)(nil)
+var _ port.PikCredentialExchanger = (*Client)(nil)
+var _ port.PikTokenVerifier = (*Client)(nil)
+var _ port.PikProfileGateway = (*Client)(nil)
+var _ port.PikAccountGateway = (*Client)(nil)
+var _ port.PikWriteGateway = (*Client)(nil)
 var _ port.Configurable = (*Client)(nil)
 var _ port.LatencyLogConfigurable = (*Client)(nil)
 var _ port.ProfileConfigurable = (*Client)(nil)
 var _ port.URLExplainer = (*Client)(nil)
 
-// NewClient creates an OLX API client with the polite defaults: paced
+// NewClient creates a PIK API client with the polite defaults: paced
 // requests, retry/backoff and a small on-disk cache.
 func NewClient() *Client {
 	c := &Client{auth: newAuthState()}
@@ -195,7 +195,7 @@ func (c *Client) SearchURL(q domain.SearchQuery) string {
 	return buildSearchURLWithBase(c.baseURL(), q)
 }
 
-// SearchAds implements port.OlxGateway.
+// SearchAds implements port.PikGateway.
 func (c *Client) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
 	var resp adListResponse
 	if err := c.getJSON(ctx, c.SearchURL(q), &resp); err != nil {
@@ -215,7 +215,7 @@ func (c *Client) SearchAds(ctx context.Context, q domain.SearchQuery) (domain.Se
 	}, nil
 }
 
-// Listing implements port.OlxGateway.
+// Listing implements port.PikGateway.
 func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, error) {
 	var resp domain.ListingDetail
 	url := fmt.Sprintf("%s/listings/%d", c.baseURL(), id)
@@ -249,7 +249,7 @@ func (c *Client) Listing(ctx context.Context, id int) (domain.ListingDetail, err
 	return domain.ListingDetail{}, err
 }
 
-// Categories implements port.OlxGateway.
+// Categories implements port.PikGateway.
 func (c *Client) Categories(ctx context.Context) ([]domain.Category, error) {
 	var resp categoryListResponse
 	if err := c.getJSON(ctx, c.baseURL()+"/categories?include_all=1", &resp); err != nil {
@@ -258,7 +258,7 @@ func (c *Client) Categories(ctx context.Context) ([]domain.Category, error) {
 	return resp.Data, nil
 }
 
-// CategoryAttributes implements port.OlxGateway.
+// CategoryAttributes implements port.PikGateway.
 func (c *Client) CategoryAttributes(ctx context.Context, categoryID int) ([]domain.CategoryAttribute, error) {
 	var resp attributeListResponse
 	url := fmt.Sprintf("%s/categories/%d/attributes", c.baseURL(), categoryID)
@@ -268,7 +268,7 @@ func (c *Client) CategoryAttributes(ctx context.Context, categoryID int) ([]doma
 	return resp.Data, nil
 }
 
-// Locations implements port.OlxGateway.
+// Locations implements port.PikGateway.
 func (c *Client) Locations(ctx context.Context) ([]domain.Country, error) {
 	var resp locationListResponse
 	if err := c.getJSON(ctx, c.baseURL()+"/country-states", &resp); err != nil {
@@ -277,7 +277,7 @@ func (c *Client) Locations(ctx context.Context) ([]domain.Country, error) {
 	return resp.Data, nil
 }
 
-// Cities implements port.OlxGateway.
+// Cities implements port.PikGateway.
 func (c *Client) Cities(ctx context.Context, cantonID int) ([]domain.City, error) {
 	var resp cityListResponse
 	url := fmt.Sprintf("%s/cantons/%d/cities", c.baseURL(), cantonID)
@@ -287,7 +287,7 @@ func (c *Client) Cities(ctx context.Context, cantonID int) ([]domain.City, error
 	return resp.Data, nil
 }
 
-// Brands implements port.OlxGateway.
+// Brands implements port.PikGateway.
 func (c *Client) Brands(ctx context.Context, categoryID int) ([]domain.Brand, domain.BrandMeta, error) {
 	var resp brandListResponse
 	url := fmt.Sprintf("%s/categories/%d/brands", c.baseURL(), categoryID)
@@ -297,7 +297,7 @@ func (c *Client) Brands(ctx context.Context, categoryID int) ([]domain.Brand, do
 	return resp.Data, resp.Meta, nil
 }
 
-// Models implements port.OlxGateway.
+// Models implements port.PikGateway.
 func (c *Client) Models(ctx context.Context, categoryID, brandID int) ([]domain.Model, error) {
 	var resp modelListResponse
 	url := fmt.Sprintf("%s/categories/%d/brands/%d/models", c.baseURL(), categoryID, brandID)
@@ -307,7 +307,7 @@ func (c *Client) Models(ctx context.Context, categoryID, brandID int) ([]domain.
 	return resp.Data, nil
 }
 
-// SuggestCategories implements port.OlxDiscoveryGateway.
+// SuggestCategories implements port.PikDiscoveryGateway.
 func (c *Client) SuggestCategories(ctx context.Context, keyword string) ([]domain.CategorySuggestion, error) {
 	var resp categorySuggestResponse
 	u := fmt.Sprintf("%s/categories/suggest?keyword=%s", c.baseURL(), url.QueryEscape(strings.TrimSpace(keyword)))
@@ -317,7 +317,7 @@ func (c *Client) SuggestCategories(ctx context.Context, keyword string) ([]domai
 	return resp.Data, nil
 }
 
-// FindCategories implements port.OlxDiscoveryGateway.
+// FindCategories implements port.PikDiscoveryGateway.
 func (c *Client) FindCategories(ctx context.Context, name string) ([]domain.CategoryMatch, error) {
 	u := fmt.Sprintf("%s/categories/find?name=%s", c.baseURL(), url.QueryEscape(strings.TrimSpace(name)))
 	body, err := c.get(ctx, u)
@@ -341,7 +341,7 @@ func (c *Client) FindCategories(ctx context.Context, name string) ([]domain.Cate
 	return out, nil
 }
 
-// CategoryChildren implements port.OlxDiscoveryGateway.
+// CategoryChildren implements port.PikDiscoveryGateway.
 func (c *Client) CategoryChildren(ctx context.Context, parentID int) ([]domain.CategoryDetail, error) {
 	u := fmt.Sprintf("%s/categories/%d", c.baseURL(), parentID)
 	var resp rawDataResponse
@@ -352,7 +352,7 @@ func (c *Client) CategoryChildren(ctx context.Context, parentID int) ([]domain.C
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
-	// Live OLX returns a single category object when parentID is a leaf category.
+	// Live PIK returns a single category object when parentID is a leaf category.
 	if bytes.HasPrefix(trimmed, []byte("{")) {
 		return []domain.CategoryDetail{}, nil
 	}
@@ -363,7 +363,7 @@ func (c *Client) CategoryChildren(ctx context.Context, parentID int) ([]domain.C
 	return children, nil
 }
 
-// Category implements port.OlxDiscoveryGateway.
+// Category implements port.PikDiscoveryGateway.
 func (c *Client) Category(ctx context.Context, id int) (domain.CategoryDetail, error) {
 	u := fmt.Sprintf("%s/category/%d", c.baseURL(), id)
 	var resp categoryDetailResponse
@@ -373,7 +373,7 @@ func (c *Client) Category(ctx context.Context, id int) (domain.CategoryDetail, e
 	return resp.Data, nil
 }
 
-// AllCities implements port.OlxDiscoveryGateway.
+// AllCities implements port.PikDiscoveryGateway.
 func (c *Client) AllCities(ctx context.Context) ([]domain.Country, error) {
 	var resp locationListResponse
 	if err := c.getJSON(ctx, c.baseURL()+"/cities", &resp); err != nil {
@@ -382,7 +382,7 @@ func (c *Client) AllCities(ctx context.Context) ([]domain.Country, error) {
 	return resp.Data, nil
 }
 
-// City implements port.OlxDiscoveryGateway.
+// City implements port.PikDiscoveryGateway.
 func (c *Client) City(ctx context.Context, id int) (domain.CityDetail, error) {
 	u := fmt.Sprintf("%s/cities/%d", c.baseURL(), id)
 	body, err := c.get(ctx, u)
@@ -404,7 +404,7 @@ func (c *Client) City(ctx context.Context, id int) (domain.CityDetail, error) {
 	return direct, nil
 }
 
-// Countries implements port.OlxDiscoveryGateway.
+// Countries implements port.PikDiscoveryGateway.
 func (c *Client) Countries(ctx context.Context) ([]domain.Country, error) {
 	var resp locationListResponse
 	if err := c.getJSON(ctx, c.baseURL()+"/countries", &resp); err != nil {
@@ -413,7 +413,7 @@ func (c *Client) Countries(ctx context.Context) ([]domain.Country, error) {
 	return resp.Data, nil
 }
 
-// UserListings implements port.OlxDiscoveryGateway.
+// UserListings implements port.PikDiscoveryGateway.
 func (c *Client) UserListings(ctx context.Context, username string, page int) (domain.SearchResult, error) {
 	uname := strings.TrimSpace(username)
 	u := fmt.Sprintf("%s/users/%s/listings", c.baseURL(), url.PathEscape(uname))
@@ -441,7 +441,7 @@ func (c *Client) UserListings(ctx context.Context, username string, page int) (d
 	}, nil
 }
 
-// getJSON performs a GET with OLX browser-mimicking headers, caching,
+// getJSON performs a GET with PIK browser-mimicking headers, caching,
 // retries and rate limiting, then decodes the body into out.
 func (c *Client) getJSON(ctx context.Context, url string, out any) error {
 	body, err := c.get(ctx, url)
@@ -455,7 +455,7 @@ func (c *Client) getJSON(ctx context.Context, url string, out any) error {
 }
 
 func authPublicEnabled() bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv("OLX_AUTH_PUBLIC")))
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("PIK_AUTH_PUBLIC")))
 	if v == "" {
 		return true
 	}
@@ -477,7 +477,7 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 		if resolved.isEmpty() {
 			return nil, &port.APIError{
 				Status:  http.StatusUnauthorized,
-				Message: "OLX.ba authentication is required; sign in with your OLX.ba account",
+				Message: "PIK authentication is required; sign in with your PIK account",
 				Err:     port.ErrUnauthorized,
 			}
 		}
@@ -515,7 +515,7 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 
 	// Send configured non-interactive credentials on public GETs by default
-	// (opt out with OLX_AUTH_PUBLIC=0) and fall back to anonymous when absent
+	// (opt out with PIK_AUTH_PUBLIC=0) and fall back to anonymous when absent
 	// or rejected. Never trigger interactive elicitation from a public endpoint.
 	if errors.Is(err, ErrUnauthorized) {
 		if !creds.isEmpty() {
@@ -796,7 +796,7 @@ func (c *Client) doHTTP(ctx context.Context, method, rawURL string, payload []by
 				Err:      port.ErrTimeout,
 			}
 		}
-		return nil, 0, 0, fmt.Errorf("error fetching data from OLX: %w", err)
+		return nil, 0, 0, fmt.Errorf("error fetching data from PIK: %w", err)
 	}
 	defer resp.Body.Close()
 	c.logLatency("%s %s -> %d (%dms)", method, rawURL, resp.StatusCode, durMS)
@@ -932,7 +932,7 @@ func (c *Client) invalidateListingCache(listingID int) {
 func (c *Client) logf(format string, args ...any) {
 	cfg := c.options()
 	if cfg.Verbose && cfg.Log != nil {
-		fmt.Fprintf(cfg.Log, "olx: "+format+"\n", args...)
+		fmt.Fprintf(cfg.Log, "pik: "+format+"\n", args...)
 	}
 }
 
@@ -942,13 +942,13 @@ func (c *Client) logLatency(format string, args ...any) {
 	lw := c.latencyLog
 	c.mu.RUnlock()
 	if cfg.Verbose && cfg.Log != nil {
-		fmt.Fprintf(cfg.Log, "olx: "+format+"\n", args...)
+		fmt.Fprintf(cfg.Log, "pik: "+format+"\n", args...)
 		if lw == cfg.Log {
 			return
 		}
 	}
 	if lw != nil {
-		fmt.Fprintf(lw, "olx: "+format+"\n", args...)
+		fmt.Fprintf(lw, "pik: "+format+"\n", args...)
 	}
 }
 

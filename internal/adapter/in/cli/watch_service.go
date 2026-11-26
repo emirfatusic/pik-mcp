@@ -19,9 +19,9 @@ import (
 
 const (
 	watchServiceMinInterval = time.Minute
-	watchServiceName        = "olx-watch"
-	watchLaunchdLabel       = "ba.olx.cli.watch"
-	watchWindowsTaskName    = "OLXWatch"
+	watchServiceName        = "pik-watch"
+	watchLaunchdLabel       = "ba.pik.cli.watch"
+	watchWindowsTaskName    = "PikWatch"
 	watchServiceFileMode    = 0o600
 )
 
@@ -41,7 +41,7 @@ type WatchServiceInstallCmd struct {
 	Webhook       []string      `name:"webhook" help:"POST new and price_drop events to webhook URL (repeatable)."`
 	WebhookFormat string        `name:"webhook-format" default:"auto" enum:"auto,json,ntfy,discord,telegram" help:"Webhook payload template: auto, json, ntfy, discord, or telegram."`
 	Desktop       bool          `name:"desktop" aliases:"notify-desktop" help:"Send desktop notification via notify-send on new/price_drop events."`
-	Exec          string        `name:"exec" help:"Execute shell command per new/price_drop event (receives OLX_* env vars and JSON on stdin)."`
+	Exec          string        `name:"exec" help:"Execute shell command per new/price_drop event (receives PIK_* env vars and JSON on stdin)."`
 	DryRun        bool          `name:"dry-run" aliases:"print" help:"Print the generated service files to stdout without modifying the system."`
 	JSON          bool          `name:"json" help:"Emit JSON output."`
 }
@@ -142,7 +142,7 @@ type watchServiceDriver interface {
 type watchServiceEnv struct {
 	homeDir       string
 	xdgConfigHome string
-	olxConfigDir  string
+	pikConfigDir  string
 	uid           int
 	username      string
 	executable    func() (string, error)
@@ -185,7 +185,7 @@ func resolveWatchServiceEnv() (*watchServiceEnv, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve home directory: %w", err)
 	}
-	cfgDir, err := resolveOlxConfigDir()
+	cfgDir, err := resolvePikConfigDir()
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func resolveWatchServiceEnv() (*watchServiceEnv, error) {
 	return &watchServiceEnv{
 		homeDir:       home,
 		xdgConfigHome: strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")),
-		olxConfigDir:  cfgDir,
+		pikConfigDir:  cfgDir,
 		uid:           os.Getuid(),
 		username:      username,
 		executable:    resolveExecutablePath,
@@ -214,21 +214,21 @@ func defaultLingerPath(username string) string {
 	return filepath.Join("/var/lib/systemd/linger", username)
 }
 
-func resolveOlxConfigDir() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")); dir != "" {
+func resolvePikConfigDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR")); dir != "" {
 		return dir, nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve config directory: %w", err)
 	}
-	return filepath.Join(base, "olx-ba"), nil
+	return filepath.Join(base, "pik"), nil
 }
 
 func resolveExecutablePath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("resolve olx binary path: %w", err)
+		return "", fmt.Errorf("resolve pik binary path: %w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
 		return resolved, nil
@@ -238,7 +238,7 @@ func resolveExecutablePath() (string, error) {
 
 func (c *WatchServiceInstallCmd) Run(ctx context.Context, root *CLI, out io.Writer) error {
 	if c.Interval < watchServiceMinInterval {
-		return fmt.Errorf("--interval must be at least %s (got %s) to respect OLX.ba rate limits", watchServiceMinInterval, c.Interval)
+		return fmt.Errorf("--interval must be at least %s (got %s) to respect PIK rate limits", watchServiceMinInterval, c.Interval)
 	}
 
 	env, err := resolveWatchServiceEnv()
@@ -258,7 +258,7 @@ func (c *WatchServiceInstallCmd) Run(ctx context.Context, root *CLI, out io.Writ
 
 	cfg := watchServiceConfig{
 		BinaryPath:    binPath,
-		ConfigDir:     env.olxConfigDir,
+		ConfigDir:     env.pikConfigDir,
 		Interval:      c.Interval,
 		Webhooks:      c.Webhook,
 		WebhookFormat: c.WebhookFormat,
@@ -499,14 +499,14 @@ func renderSystemdService(cfg watchServiceConfig) string {
 
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
-	b.WriteString("Description=OLX.ba CLI Watch Runner\n")
+	b.WriteString("Description=PIK CLI Watch Runner\n")
 	b.WriteString("After=network-online.target\n")
 	b.WriteString("Wants=network-online.target\n\n")
 	b.WriteString("[Service]\n")
 	b.WriteString("Type=oneshot\n")
 	b.WriteString("ExecStart=" + strings.Join(execParts, " ") + "\n")
 	if strings.TrimSpace(cfg.ConfigDir) != "" {
-		b.WriteString("Environment=" + quoteSystemdEnv("OLX_CONFIG_DIR", cfg.ConfigDir) + "\n")
+		b.WriteString("Environment=" + quoteSystemdEnv("PIK_CONFIG_DIR", cfg.ConfigDir) + "\n")
 	}
 	b.WriteString("StandardOutput=journal\n")
 	b.WriteString("StandardError=journal\n")
@@ -524,7 +524,7 @@ func renderSystemdTimer(cfg watchServiceConfig) string {
 
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
-	b.WriteString("Description=Run OLX.ba CLI watches periodically\n\n")
+	b.WriteString("Description=Run PIK CLI watches periodically\n\n")
 	b.WriteString("[Timer]\n")
 	b.WriteString("OnBootSec=2m\n")
 	b.WriteString("OnUnitActiveSec=" + formatSystemdDuration(cfg.Interval) + "\n")
@@ -565,7 +565,7 @@ func renderLaunchdPlist(cfg watchServiceConfig) string {
 	if strings.TrimSpace(cfg.ConfigDir) != "" {
 		b.WriteString("  <key>EnvironmentVariables</key>\n")
 		b.WriteString("  <dict>\n")
-		b.WriteString("    <key>OLX_CONFIG_DIR</key>\n")
+		b.WriteString("    <key>PIK_CONFIG_DIR</key>\n")
 		b.WriteString("    <string>" + xmlEscapeString(cfg.ConfigDir) + "</string>\n")
 		b.WriteString("  </dict>\n")
 	}

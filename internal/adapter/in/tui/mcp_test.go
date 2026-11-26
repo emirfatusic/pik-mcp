@@ -10,7 +10,7 @@ import (
 )
 
 func TestMCPConfigEnableWritesArgsAndPersistence(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "olx-ba", "tui.json")
+	path := filepath.Join(t.TempDir(), "pik", "tui.json")
 	cfg := mcpConfig{
 		Transport:    "http",
 		Address:      ":9090",

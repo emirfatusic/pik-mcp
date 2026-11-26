@@ -24,7 +24,7 @@ type ShowCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	IDs            []string `arg:"" optional:"" name:"ids" help:"Listing IDs or OLX.ba article URLs."`
+	IDs            []string `arg:"" optional:"" name:"ids" help:"Listing IDs or PIK article URLs."`
 	IDsFile        string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	Resume         bool   `name:"resume" help:"With --out, skip IDs already present in the output file."`
 	NoImages       bool   `name:"no-images" help:"Do not print image URLs."`
@@ -38,7 +38,7 @@ type ShowCmd struct {
 	Envelope       bool   `name:"envelope" help:"Wrap JSON output in {schema_version, items} regardless of listing count."`
 }
 
-func (c *ShowCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ShowCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 
 	ids, err := c.collectIDs()

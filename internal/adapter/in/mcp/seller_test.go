@@ -14,14 +14,14 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 func TestMCPSellerAccountAndWriteTools(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-mcp-seller")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-mcp-seller")
 
 	var deleteCalls atomic.Int32
 	var imgDeleteCalls atomic.Int32
@@ -83,7 +83,7 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 	}))
 	defer api.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     api.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -248,7 +248,7 @@ func TestMCPStdioEnableWritesFlagAndEnv(t *testing.T) {
 		env  []string
 	}{
 		{name: "flag", args: []string{"mcp", "--enable-writes"}},
-		{name: "env", args: []string{"mcp"}, env: []string{"OLX_MCP_ENABLE_WRITES=1"}},
+		{name: "env", args: []string{"mcp"}, env: []string{"PIK_MCP_ENABLE_WRITES=1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(binPath, tc.args...)

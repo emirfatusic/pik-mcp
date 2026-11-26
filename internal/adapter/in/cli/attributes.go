@@ -16,11 +16,11 @@ import (
 type AttributesCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
-	Category    int    `arg:"" help:"Category ID (see 'olx categories')."`
+	Category    int    `arg:"" help:"Category ID (see 'pik categories')."`
 	Attribute   string `arg:"" optional:"" help:"Optional attribute code to inspect in full."`
 }
 
-func (c *AttributesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *AttributesCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	attrs, err := gateway.CategoryAttributes(ctx, c.Category)
 	if err != nil {
@@ -51,7 +51,7 @@ func (c *AttributesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx attributes"); err != nil {
+	if err := rejectTabular(t, "pik attributes"); err != nil {
 		return err
 	}
 
@@ -113,7 +113,7 @@ func (c *AttributesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 	}
 	tw.Flush()
 	if truncated {
-		fmt.Fprintf(os.Stderr, "note: values truncated; use --wide, --json, or 'olx attributes %d <code>' for full values\n", c.Category)
+		fmt.Fprintf(os.Stderr, "note: values truncated; use --wide, --json, or 'pik attributes %d <code>' for full values\n", c.Category)
 	}
 	return nil
 }

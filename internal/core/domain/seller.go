@@ -47,7 +47,7 @@ type RefreshLimits struct {
 	ListingCount int `json:"listing_count"`
 }
 
-// SegmentLimit describes the quota for one OLX listing segment.
+// SegmentLimit describes the quota for one PIK listing segment.
 type SegmentLimit struct {
 	Limit     int `json:"limit"`
 	Used      int `json:"used"`
@@ -167,8 +167,8 @@ func (in ListingWriteInput) validateCommon() error {
 	return nil
 }
 
-// DraftAutoPublishWarning documents the OLX.ba API quirk on PUT /listings/:id.
-const DraftAutoPublishWarning = "Note: on OLX.ba, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active."
+// DraftAutoPublishWarning documents the PIK API quirk on PUT /listings/:id.
+const DraftAutoPublishWarning = "Note: on PIK, the first PUT /listings/:id on a DRAFT listing automatically publishes it to active."
 
 // ListingMutationResult summarizes the result of a listing lifecycle or metadata write.
 type ListingMutationResult struct {

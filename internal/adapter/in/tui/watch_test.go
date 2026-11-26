@@ -50,7 +50,7 @@ func runWatchCmds(m Model, cmd tea.Cmd) Model {
 }
 
 func TestTUISaveWatchFromSearchForm(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
 	gw := &watchTUIGateway{}
 	m := newModel(context.Background(), gw)
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
@@ -107,7 +107,7 @@ func TestTUISaveWatchFromSearchForm(t *testing.T) {
 }
 
 func TestTUIWatchOverlayUnseenRunMarkSeenAndDelete(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
 	store, err := service.DefaultWatchStore()
 	if err != nil {
 		t.Fatalf("DefaultWatchStore: %v", err)

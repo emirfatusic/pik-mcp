@@ -290,7 +290,7 @@ const (
 
 type watchOverlayModel struct {
 	ctx     context.Context
-	gateway port.OlxGateway
+	gateway port.PikGateway
 	width   int
 	height  int
 
@@ -307,7 +307,7 @@ type watchOverlayModel struct {
 	returnState   searchState
 }
 
-func newWatchOverlayModel(ctx context.Context, gateway port.OlxGateway, width, height int, returnState searchState) watchOverlayModel {
+func newWatchOverlayModel(ctx context.Context, gateway port.PikGateway, width, height int, returnState searchState) watchOverlayModel {
 	return watchOverlayModel{
 		ctx:          ctx,
 		gateway:      gateway,

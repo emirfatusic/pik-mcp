@@ -479,7 +479,7 @@ func TestTUISellerInventoryReadOnlyAccountFallback(t *testing.T) {
 	acc, accCmd := m.account.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
 	m.account = acc
 	if accCmd != nil || m.account.inv.confirm != nil || m.account.inv.mutating {
-		t.Fatal("expected write shortcut to be ignored when OlxWriteGateway is not implemented")
+		t.Fatal("expected write shortcut to be ignored when PikWriteGateway is not implemented")
 	}
 	if !strings.Contains(m.View(), "ReadOnly Item") {
 		t.Fatalf("expected listing visible in read-only mode:\n%s", m.View())

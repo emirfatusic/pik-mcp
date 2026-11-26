@@ -18,21 +18,21 @@ import (
 // TuiCmd starts the interactive terminal UI (Bubble Tea).
 type TuiCmd struct{}
 
-func (c *TuiCmd) Run(ctx context.Context, gateway port.OlxGateway) error {
+func (c *TuiCmd) Run(ctx context.Context, gateway port.PikGateway) error {
 	return tui.Run(ctx, gateway)
 }
 
 // CLI is the kong command tree (inbound adapter). Commands receive
 // core ports by injection — they never construct adapters themselves.
 type CLI struct {
-	Profile     string           `name:"profile" env:"OLX_PROFILE" help:"Authentication profile name (default uses auth.json; named profiles use profiles/<name>.json)."`
+	Profile     string           `name:"profile" env:"PIK_PROFILE" help:"Authentication profile name (default uses auth.json; named profiles use profiles/<name>.json)."`
 	VersionFlag kong.VersionFlag `name:"version" help:"Print build version and exit."`
 
 	Search     SearchCmd     `cmd:"" help:"Search listings."`
 	Show       ShowCmd       `cmd:"" aliases:"listing,get" help:"Show the full detail of one or more listings (use --envelope for uniform JSON)."`
 	Compare    CompareCmd    `cmd:"" help:"Compare 2 to 10 listings side by side."`
 	Similar    SimilarCmd    `cmd:"" help:"Find and rank listings similar to a listing ID or URL."`
-	Deals      DealsCmd      `cmd:"" help:"Find listings priced below the OLX market median."`
+	Deals      DealsCmd      `cmd:"" help:"Find listings priced below the PIK market median."`
 	Attributes AttributesCmd `cmd:"" help:"List validated filter attributes of a category."`
 	Watch      WatchCmd      `cmd:"" help:"Save searches and emit new/price-changed/removed listings."`
 	Categories CategoriesCmd `cmd:"" help:"List, search, or inspect categories."`
@@ -41,17 +41,17 @@ type CLI struct {
 	Brands     BrandsCmd     `cmd:"" help:"List brands of a category."`
 	Models     ModelsCmd     `cmd:"" help:"List models of a brand within a category."`
 	Seller     SellerCmd     `cmd:"" help:"Browse active listings of a seller by username."`
-	Me         MeCmd         `cmd:"" help:"Show authenticated OLX.ba user profile and credit balance."`
-	MyListings MyListingsCmd `cmd:"" help:"List your own OLX.ba listings across active, finished, inactive, expired, or hidden states."`
+	Me         MeCmd         `cmd:"" help:"Show authenticated PIK user profile and credit balance."`
+	MyListings MyListingsCmd `cmd:"" help:"List your own PIK listings across active, finished, inactive, expired, or hidden states."`
 	Limits     LimitsCmd     `cmd:"" help:"Show posting segment quotas and ad-refresh limits."`
 	Listings   ListingsCmd   `cmd:"" help:"Create, update, publish, manage images, discount, sponsor, or delete your listings."`
-	Login      LoginCmd      `cmd:"" help:"Sign in to OLX.ba interactively and save token to auth.json."`
-	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved OLX.ba token."`
-	Auth       AuthCmd       `cmd:"" help:"Inspect OLX.ba authentication status."`
+	Login      LoginCmd      `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
+	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved PIK token."`
+	Auth       AuthCmd       `cmd:"" help:"Inspect PIK authentication status."`
 	Completion CompletionCmd `cmd:"" help:"Generate shell completion scripts (bash, zsh, fish)."`
 	Complete   CompleteCmd   `cmd:"" name:"__complete" hidden:"" passthrough:"" help:"Internal dynamic shell completion helper."`
 	Version    VersionCmd    `cmd:"" help:"Print build version, commit, and build date."`
-	Update     UpdateCmd     `cmd:"" help:"Check for updates or self-update the olx binary from GitHub Releases."`
+	Update     UpdateCmd     `cmd:"" help:"Check for updates or self-update the pik binary from GitHub Releases."`
 	Mcp        mcp.McpCmd    `cmd:"" help:"Serve MCP (Model Context Protocol) over stdio for AI agents."`
 	Tui        TuiCmd        `cmd:"" help:"Interactive TUI — search listings and manage the MCP server."`
 }
@@ -119,7 +119,7 @@ func bareProfileArg(args []string) (string, bool) {
 }
 
 // Run parses args and executes the matched command. Returns process exit code.
-func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Writer) int {
+func Run(ctx context.Context, args []string, gateway port.PikGateway, out io.Writer) int {
 	// `pik` with no arguments (or only `--profile <name>`) launches the interactive TUI.
 	if len(args) == 1 {
 		if err := tui.Run(ctx, gateway); err != nil {
@@ -151,11 +151,11 @@ func Run(ctx context.Context, args []string, gateway port.OlxGateway, out io.Wri
 	var cli CLI
 	parser, err := kong.New(&cli,
 		kong.Name("pik"),
-		kong.Description("OLX.ba CLI — search listings from the terminal.\n\n`pik` launches the interactive TUI; `pik <keyword>` is shorthand for `pik search <keyword>`."),
+		kong.Description("PIK CLI — search listings from the terminal.\n\n`pik` launches the interactive TUI; `pik <keyword>` is shorthand for `pik search <keyword>`."),
 		kong.UsageOnError(),
 		kong.Vars{"version": version.String()},
 		kong.Writers(out, os.Stderr),
-		kong.BindTo(gateway, (*port.OlxGateway)(nil)),
+		kong.BindTo(gateway, (*port.PikGateway)(nil)),
 		kong.BindTo(out, (*io.Writer)(nil)),
 		kong.BindTo(ctx, (*context.Context)(nil)),
 	)

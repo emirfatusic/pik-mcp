@@ -8,7 +8,7 @@ import (
 )
 
 // Provenance source and confidence constants for key listing facts so agents
-// never confuse structured OLX attributes with seller-written claims or treat
+// never confuse structured PIK attributes with seller-written claims or treat
 // missing data as negative values.
 const (
 	FieldSourceAttribute   = "structured_attribute"

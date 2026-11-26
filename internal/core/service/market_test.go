@@ -73,7 +73,7 @@ func (m *discoveryMock) UserListings(context.Context, string, int) (domain.Searc
 	return domain.SearchResult{}, nil
 }
 
-var _ port.OlxDiscoveryGateway = (*discoveryMock)(nil)
+var _ port.PikDiscoveryGateway = (*discoveryMock)(nil)
 
 func TestLoadCityHierarchyPrefersAllCities(t *testing.T) {
 	gw := &discoveryMock{

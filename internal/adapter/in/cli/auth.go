@@ -25,28 +25,28 @@ var (
 	readPassFn            = func() ([]byte, error) { return term.ReadPassword(os.Stdin.Fd()) }
 )
 
-// LoginCmd authenticates interactively with OLX.ba and saves the bearer token
+// LoginCmd authenticates interactively with PIK and saves the bearer token
 // to auth.json (0600). Passwords are never accepted as CLI flags.
 type LoginCmd struct {
 	HTTPFlags  `embed:""`
-	Username   string `name:"username" short:"u" help:"OLX.ba username or email (prompted if omitted)."`
-	DeviceName string `name:"device-name" default:"pik-mcp" help:"Device name recorded with OLX."`
+	Username   string `name:"username" short:"u" help:"PIK username or email (prompted if omitted)."`
+	DeviceName string `name:"device-name" default:"pik-mcp" help:"Device name recorded with PIK."`
 	JSON       bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *LoginCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *LoginCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, ok := port.AsAuthGateway(gateway)
 	if !ok {
 		return fmt.Errorf("gateway does not support authentication")
 	}
 	if !isTermFn() {
-		return errors.New("olx login requires an interactive terminal (TTY); for non-interactive use, set OLX_TOKEN or OLX_USERNAME + OLX_PASSWORD")
+		return errors.New("pik login requires an interactive terminal (TTY); for non-interactive use, set PIK_TOKEN or PIK_USERNAME + PIK_PASSWORD")
 	}
 
 	username := strings.TrimSpace(c.Username)
 	if username == "" {
-		fmt.Fprint(authStderr, "OLX.ba username or email: ")
+		fmt.Fprint(authStderr, "PIK username or email: ")
 		reader := bufio.NewReader(authStdin)
 		line, err := reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -93,7 +93,7 @@ type LogoutCmd struct {
 	JSON bool `name:"json" help:"Emit JSON output."`
 }
 
-func (c *LogoutCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *LogoutCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	ag, ok := port.AsAuthGateway(gateway)
 	if !ok {
 		return fmt.Errorf("gateway does not support authentication")
@@ -108,7 +108,7 @@ func (c *LogoutCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	if c.JSON {
 		payload := map[string]any{
 			"logged_out": true,
-			"note":       "Local token cleared. Revoke server-side sessions in OLX.ba account settings if needed.",
+			"note":       "Local token cleared. Revoke server-side sessions in PIK account settings if needed.",
 		}
 		if activeProfile != "" {
 			payload["profile"] = activeProfile
@@ -120,7 +120,7 @@ func (c *LogoutCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	} else {
 		fmt.Fprintln(out, "Logged out (local auth.json cleared).")
 	}
-	fmt.Fprintln(out, "Note: OLX server-side token revocation must be done in your OLX account settings.")
+	fmt.Fprintln(out, "Note: PIK server-side token revocation must be done in your PIK account settings.")
 	return nil
 }
 
@@ -135,7 +135,7 @@ type AuthProfilesCmd struct {
 	JSON bool `name:"json" help:"Emit JSON output."`
 }
 
-func (c *AuthProfilesCmd) Run(_ context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *AuthProfilesCmd) Run(_ context.Context, gateway port.PikGateway, out io.Writer) error {
 	pg, ok := port.AsProfileGateway(gateway)
 	if !ok {
 		return fmt.Errorf("gateway does not support listing profiles")
@@ -183,7 +183,7 @@ type AuthStatusCmd struct {
 	JSON      bool `name:"json" help:"Emit JSON output."`
 }
 
-func (c *AuthStatusCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *AuthStatusCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, ok := port.AsAuthGateway(gateway)
 	if !ok {
@@ -207,7 +207,7 @@ func (c *AuthStatusCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 		if status.ConfigPath != "" {
 			fmt.Fprintf(out, "Config path: %s\n", status.ConfigPath)
 		}
-		fmt.Fprintln(out, "Run `pik login` or set OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.")
+		fmt.Fprintln(out, "Run `pik login` or set PIK_TOKEN / PIK_USERNAME + PIK_PASSWORD.")
 		return nil
 	}
 
@@ -238,7 +238,7 @@ func (c *AuthStatusCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 			fmt.Fprintf(out, "Email:       %s\n", p.Email)
 		}
 		if p.Credit != nil {
-			fmt.Fprintf(out, "OLX Credit:  %.2f KM\n", *p.Credit)
+			fmt.Fprintf(out, "PIK Credit:  %.2f KM\n", *p.Credit)
 		}
 		var flags []string
 		if p.Verified != nil && *p.Verified {

@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"context"
@@ -32,7 +32,7 @@ func newTestClient(baseURL string) *Client {
 
 func TestAuthFilePermissionsAndHandling(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 	path := filepath.Join(cfgDir, "auth.json")
 
 	// Missing file -> not found, no error.
@@ -72,7 +72,7 @@ func TestAuthFilePermissionsAndHandling(t *testing.T) {
 
 func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var lastAuthHeader atomic.Value
 	var lastClientID atomic.Value
@@ -105,10 +105,10 @@ func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 	defer srv.Close()
 
 	// 1. Legacy headers when nothing else is set.
-	// With OLX_AUTH_PUBLIC=0, public search must stay anonymous even with credentials configured.
-	t.Setenv("OLX_AUTH_PUBLIC", "0")
-	t.Setenv("OLX_CLIENT_ID", "cid")
-	t.Setenv("OLX_CLIENT_TOKEN", "ctok")
+	// With PIK_AUTH_PUBLIC=0, public search must stay anonymous even with credentials configured.
+	t.Setenv("PIK_AUTH_PUBLIC", "0")
+	t.Setenv("PIK_CLIENT_ID", "cid")
+	t.Setenv("PIK_CLIENT_TOKEN", "ctok")
 	c := newTestClient(srv.URL)
 	ctx := context.Background()
 
@@ -129,9 +129,9 @@ func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 		t.Fatalf("expected OLX-CLIENT-ID=cid, got %q", cid)
 	}
 
-	// 2. OLX_USERNAME + OLX_PASSWORD beats legacy headers and does NOT write auth.json.
-	t.Setenv("OLX_USERNAME", "bob")
-	t.Setenv("OLX_PASSWORD", "secret")
+	// 2. PIK_USERNAME + PIK_PASSWORD beats legacy headers and does NOT write auth.json.
+	t.Setenv("PIK_USERNAME", "bob")
+	t.Setenv("PIK_PASSWORD", "secret")
 	if _, err := c.Me(ctx); err != nil {
 		t.Fatalf("Me with env credentials: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 		t.Fatalf("env login must NOT write auth.json, stat err=%v", err)
 	}
 
-	// 3. auth.json beats OLX_USERNAME/OLX_PASSWORD when no runtime token is held.
+	// 3. auth.json beats PIK_USERNAME/PIK_PASSWORD when no runtime token is held.
 	c = newTestClient(srv.URL)
 	if err := writeAuthFile(filepath.Join(cfgDir, "auth.json"), storedAuth{
 		Token: "file-tok", Username: "fromfile", SavedAt: time.Now().UTC(),
@@ -156,16 +156,16 @@ func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 		t.Fatalf("expected file-tok, got %q", h)
 	}
 
-	// 4. OLX_TOKEN beats auth.json.
-	t.Setenv("OLX_TOKEN", "env-tok")
+	// 4. PIK_TOKEN beats auth.json.
+	t.Setenv("PIK_TOKEN", "env-tok")
 	if _, err := c.Me(ctx); err != nil {
-		t.Fatalf("Me with OLX_TOKEN: %v", err)
+		t.Fatalf("Me with PIK_TOKEN: %v", err)
 	}
 	if h, _ := lastAuthHeader.Load().(string); h != "Bearer env-tok" {
 		t.Fatalf("expected env-tok, got %q", h)
 	}
 
-	// 5. Runtime Login() sets in-memory token (beats OLX_TOKEN) and writes auth.json.
+	// 5. Runtime Login() sets in-memory token (beats PIK_TOKEN) and writes auth.json.
 	st, err := c.Login(ctx, "runtime-user", "pw", "pik-mcp")
 	if err != nil || !st.Authenticated {
 		t.Fatalf("Login: st=%+v err=%v", st, err)
@@ -180,7 +180,7 @@ func TestCredentialPrecedenceAndPublicReadLaziness(t *testing.T) {
 
 func TestLazyAuthFilePickupAndLogout(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var seenToken atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -231,9 +231,9 @@ func TestLazyAuthFilePickupAndLogout(t *testing.T) {
 
 func TestSingleFlightLoginAnd401RenewalStateMachine(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
-	t.Setenv("OLX_USERNAME", "concurrent-user")
-	t.Setenv("OLX_PASSWORD", "secret")
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_USERNAME", "concurrent-user")
+	t.Setenv("PIK_PASSWORD", "secret")
 
 	var loginCalls atomic.Int32
 	var rejectAll atomic.Bool
@@ -308,7 +308,7 @@ func TestSingleFlightLoginAnd401RenewalStateMachine(t *testing.T) {
 
 func Test401ExternalAuthFileRefresh(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var meCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +345,7 @@ func Test401ExternalAuthFileRefresh(t *testing.T) {
 
 func TestMethodSafeRetriesAndTypedErrors(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var postCalls atomic.Int32
 	var getCalls atomic.Int32
@@ -408,7 +408,7 @@ func TestMethodSafeRetriesAndTypedErrors(t *testing.T) {
 
 func TestPOSTTimeoutDoesNotRetry(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var postCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -438,8 +438,8 @@ func TestPOSTTimeoutDoesNotRetry(t *testing.T) {
 
 func TestAuthProfilesIsolationAndListing(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
-	t.Setenv("OLX_PROFILE", "")
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_PROFILE", "")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -516,14 +516,14 @@ func TestAuthProfilesIsolationAndListing(t *testing.T) {
 		t.Fatalf("shop.json stat err=%v mode=%v", err, info)
 	}
 
-	// Switching via OLX_PROFILE works when explicit override is cleared.
+	// Switching via PIK_PROFILE works when explicit override is cleared.
 	if err := c.SetProfile(""); err != nil {
 		t.Fatalf("SetProfile(\"\"): %v", err)
 	}
-	t.Setenv("OLX_PROFILE", "shop")
+	t.Setenv("PIK_PROFILE", "shop")
 	me, err := c.Me(context.Background())
 	if err != nil || me.Username != "myshop" {
-		t.Fatalf("Me with OLX_PROFILE=shop: me=%+v err=%v", me, err)
+		t.Fatalf("Me with PIK_PROFILE=shop: me=%+v err=%v", me, err)
 	}
 
 	profiles, err := c.ListProfiles()
@@ -572,10 +572,10 @@ func TestExtractErrorSnippetTruncatesOnRuneBoundary(t *testing.T) {
 func TestPublicSearchUsesConfiguredAuthByDefault(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("OLX_AUTH_PUBLIC", "")
-	t.Setenv("OLX_TOKEN", "")
-	t.Setenv("OLX_USERNAME", "")
-	t.Setenv("OLX_PASSWORD", "")
+	t.Setenv("PIK_AUTH_PUBLIC", "")
+	t.Setenv("PIK_TOKEN", "")
+	t.Setenv("PIK_USERNAME", "")
+	t.Setenv("PIK_PASSWORD", "")
 
 	var sawAuth []string
 	var rejectToken atomic.Bool
@@ -598,21 +598,21 @@ func TestPublicSearchUsesConfiguredAuthByDefault(t *testing.T) {
 
 	// 1. Without credentials configured, public search still works anonymously.
 	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "golf"}); err != nil {
-		t.Fatalf("anonymous SearchAds with OLX_AUTH_PUBLIC=1: %v", err)
+		t.Fatalf("anonymous SearchAds with PIK_AUTH_PUBLIC=1: %v", err)
 	}
 	if len(sawAuth) != 1 || sawAuth[0] != "" {
 		t.Fatalf("expected anonymous request when no creds exist, got %v", sawAuth)
 	}
 
 	// 2. With auth.json saved, public search sends Authorization: Bearer.
-	if err := writeAuthFile(filepath.Join(cfgDir, "olx-ba", "auth.json"), storedAuth{
+	if err := writeAuthFile(filepath.Join(cfgDir, "pik", "auth.json"), storedAuth{
 		Token:    "tok-public",
 		Username: "mustafa",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "audi"}); err != nil {
-		t.Fatalf("authenticated SearchAds with OLX_AUTH_PUBLIC=1: %v", err)
+		t.Fatalf("authenticated SearchAds with PIK_AUTH_PUBLIC=1: %v", err)
 	}
 	if len(sawAuth) != 2 || sawAuth[1] != "Bearer tok-public" {
 		t.Fatalf("expected Bearer tok-public on SearchAds, got %v", sawAuth)
@@ -677,9 +677,9 @@ func TestLoginAndProfileDecodeNumericCreatedAt(t *testing.T) {
 func TestExchangeCredentialsDoesNotMutateGlobalAuth(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("OLX_TOKEN", "")
-	t.Setenv("OLX_USERNAME", "")
-	t.Setenv("OLX_PASSWORD", "")
+	t.Setenv("PIK_TOKEN", "")
+	t.Setenv("PIK_USERNAME", "")
+	t.Setenv("PIK_PASSWORD", "")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth/login" {
@@ -697,7 +697,7 @@ func TestExchangeCredentialsDoesNotMutateGlobalAuth(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(srv.URL)
-	tok, prof, err := c.ExchangeCredentials(context.Background(), "friend1", "secret", "olx-ba-mcp")
+	tok, prof, err := c.ExchangeCredentials(context.Background(), "friend1", "secret", "pik-mcp")
 	if err != nil {
 		t.Fatalf("ExchangeCredentials: %v", err)
 	}
@@ -713,7 +713,7 @@ func TestExchangeCredentialsDoesNotMutateGlobalAuth(t *testing.T) {
 	if st.Authenticated || st.Source != domain.AuthSourceNone {
 		t.Fatalf("expected global auth to stay empty, got %+v", st)
 	}
-	if _, err := os.Stat(filepath.Join(cfgDir, "olx-ba", "auth.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(cfgDir, "pik", "auth.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected no global auth.json written, stat err=%v", err)
 	}
 }
@@ -721,10 +721,10 @@ func TestExchangeCredentialsDoesNotMutateGlobalAuth(t *testing.T) {
 func TestStrictRequestAuthIsolation(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("OLX_AUTH_PUBLIC", "1")
-	t.Setenv("OLX_TOKEN", "host-secret-token")
-	t.Setenv("OLX_USERNAME", "host-user")
-	t.Setenv("OLX_PASSWORD", "host-pass")
+	t.Setenv("PIK_AUTH_PUBLIC", "1")
+	t.Setenv("PIK_TOKEN", "host-secret-token")
+	t.Setenv("PIK_USERNAME", "host-user")
+	t.Setenv("PIK_PASSWORD", "host-pass")
 
 	var sawAuth []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -760,7 +760,7 @@ func TestStrictRequestAuthIsolation(t *testing.T) {
 
 	// 1. Strict request auth uses friend-token (never host-secret-token) for search, /me, and draft fallback.
 	aliceCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
-		UserID:      "olx-99",
+		UserID:      "pik-99",
 		BearerToken: "friend-token",
 		Username:    "alice",
 		Strict:      true,
@@ -780,9 +780,9 @@ func TestStrictRequestAuthIsolation(t *testing.T) {
 		t.Fatalf("alice draft Listing: %+v, err=%v", d, err)
 	}
 
-	// 2. Empty strict request auth must NEVER fall back to host-secret-token or OLX_USERNAME/PASSWORD.
+	// 2. Empty strict request auth must NEVER fall back to host-secret-token or PIK_USERNAME/PASSWORD.
 	emptyStrictCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
-		UserID: "olx-100",
+		UserID: "pik-100",
 		Strict: true,
 	})
 	if _, err := c.Me(emptyStrictCtx); !errors.Is(err, port.ErrUnauthorized) {
@@ -794,7 +794,7 @@ func TestStrictRequestAuthIsolation(t *testing.T) {
 
 	// 3. Expired strict token gets 401 on /me and never renews using host env creds.
 	expiredStrictCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
-		UserID:      "olx-101",
+		UserID:      "pik-101",
 		BearerToken: "expired-token",
 		Strict:      true,
 	})
@@ -812,10 +812,10 @@ func TestStrictRequestAuthIsolation(t *testing.T) {
 func TestRequireAuthBlocksAnonymousSearchFallback(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("OLX_AUTH_PUBLIC", "0") // RequireAuth must ignore OLX_AUTH_PUBLIC=0
-	t.Setenv("OLX_TOKEN", "")
-	t.Setenv("OLX_USERNAME", "")
-	t.Setenv("OLX_PASSWORD", "")
+	t.Setenv("PIK_AUTH_PUBLIC", "0") // RequireAuth must ignore PIK_AUTH_PUBLIC=0
+	t.Setenv("PIK_TOKEN", "")
+	t.Setenv("PIK_USERNAME", "")
+	t.Setenv("PIK_PASSWORD", "")
 
 	var sawAuth []string
 	var rejectToken atomic.Bool
@@ -841,9 +841,9 @@ func TestRequireAuthBlocksAnonymousSearchFallback(t *testing.T) {
 		MaxRetries:  1,
 	})
 
-	// 1. Valid RequireAuth token succeeds and populates cache even with OLX_AUTH_PUBLIC=0.
+	// 1. Valid RequireAuth token succeeds and populates cache even with PIK_AUTH_PUBLIC=0.
 	validCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
-		UserID:      "olx-1",
+		UserID:      "pik-1",
 		BearerToken: "valid-tok",
 		Strict:      true,
 		RequireAuth: true,
@@ -852,12 +852,12 @@ func TestRequireAuthBlocksAnonymousSearchFallback(t *testing.T) {
 		t.Fatalf("valid RequireAuth SearchAds: %v", err)
 	}
 	if len(sawAuth) != 1 || sawAuth[0] != "Bearer valid-tok" {
-		t.Fatalf("expected Bearer valid-tok even with OLX_AUTH_PUBLIC=0, got %v", sawAuth)
+		t.Fatalf("expected Bearer valid-tok even with PIK_AUTH_PUBLIC=0, got %v", sawAuth)
 	}
 
 	// 2. Empty RequireAuth token cannot even read the cached search result.
 	emptyCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
-		UserID:      "olx-2",
+		UserID:      "pik-2",
 		Strict:      true,
 		RequireAuth: true,
 	})
@@ -879,7 +879,7 @@ func TestRequireAuthBlocksAnonymousSearchFallback(t *testing.T) {
 
 func TestVerifyToken(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

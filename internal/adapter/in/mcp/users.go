@@ -24,7 +24,7 @@ type storedUserAuth struct {
 	SavedAt  time.Time `json:"saved_at"`
 }
 
-// userAuthStore persists per-user OLX.ba bearer tokens for multi-user MCP OAuth
+// userAuthStore persists per-user PIK bearer tokens for multi-user MCP OAuth
 // under <dataDir>/users/<userID>/auth.json (0600). Passwords are never stored.
 type userAuthStore struct {
 	mu      sync.RWMutex
@@ -56,17 +56,17 @@ func validateMultiUserID(userID string) (string, error) {
 	return trimmed, nil
 }
 
-// deriveMultiUserID returns a stable, filesystem-safe user ID for an OLX.ba account.
+// deriveMultiUserID returns a stable, filesystem-safe user ID for a PIK account.
 func deriveMultiUserID(profile domain.UserProfile, fallbackUsername string) string {
 	if profile.ID > 0 {
-		return fmt.Sprintf("olx-%d", profile.ID)
+		return fmt.Sprintf("pik-%d", profile.ID)
 	}
 	raw := strings.ToLower(strings.TrimSpace(profile.Username))
 	if raw == "" {
 		raw = strings.ToLower(strings.TrimSpace(fallbackUsername))
 	}
 	sum := sha256.Sum256([]byte(raw))
-	return "olx-u-" + hex.EncodeToString(sum[:8])
+	return "pik-u-" + hex.EncodeToString(sum[:8])
 }
 
 func (s *userAuthStore) authPath(userID string) (string, error) {
@@ -77,7 +77,7 @@ func (s *userAuthStore) authPath(userID string) (string, error) {
 	return filepath.Join(s.dataDir, "users", id, "auth.json"), nil
 }
 
-// Save atomically persists a user's OLX.ba bearer token (0600).
+// Save atomically persists a user's PIK bearer token (0600).
 func (s *userAuthStore) Save(userID, token, username, email string) error {
 	path, err := s.authPath(userID)
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *userAuthStore) Save(userID, token, username, email string) error {
 	}
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return errors.New("empty OLX token")
+		return errors.New("empty PIK token")
 	}
 
 	s.mu.Lock()
@@ -138,7 +138,7 @@ func (s *userAuthStore) Save(userID, token, username, email string) error {
 	return nil
 }
 
-// Load reads a user's stored OLX.ba bearer token from disk.
+// Load reads a user's stored PIK bearer token from disk.
 func (s *userAuthStore) Load(userID string) (storedUserAuth, bool, error) {
 	path, err := s.authPath(userID)
 	if err != nil {
@@ -167,17 +167,17 @@ func (s *userAuthStore) Load(userID string) (storedUserAuth, bool, error) {
 }
 
 func mcpConfigDir() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR")); dir != "" {
 		return dir, nil
 	}
-	if dir := strings.TrimSpace(os.Getenv("OLX_MCP_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_MCP_CONFIG_DIR")); dir != "" {
 		return dir, nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve config directory: %w", err)
 	}
-	return filepath.Join(base, "olx-ba"), nil
+	return filepath.Join(base, "pik"), nil
 }
 
 func userWatchPath(userID string) (string, error) {

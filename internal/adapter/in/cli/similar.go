@@ -20,7 +20,7 @@ type SimilarCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	Ref           string   `arg:"" optional:"" help:"Reference listing ID or OLX.ba article URL."`
+	Ref           string   `arg:"" optional:"" help:"Reference listing ID or PIK article URL."`
 	Query         string   `name:"query" help:"Reference title/specs when you have no listing ID/URL (e.g. 'HP ZBook 15 G4 i7-7700HQ 16GB')."`
 	Category      []string `name:"category" short:"c" help:"Category ID or name (used with --query)."`
 	State         string   `name:"state" help:"Condition (new or used) when using --query."`
@@ -52,7 +52,7 @@ type SimilarCmd struct {
 	CopyLink      bool     `name:"copy-link" help:"Copy the first result link to the clipboard."`
 }
 
-func (c *SimilarCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *SimilarCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if c.Limit < 0 {
 		return fmt.Errorf("--limit must be zero or positive")
 	}

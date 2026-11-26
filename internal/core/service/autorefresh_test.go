@@ -386,7 +386,7 @@ func TestAutoRefreshAuthExpiredStopsImmediately(t *testing.T) {
 
 func TestDefaultAutoRefreshStatePathProfileIsolation(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", dir)
+	t.Setenv("PIK_CONFIG_DIR", dir)
 
 	defPath, err := DefaultAutoRefreshStatePath("")
 	if err != nil {

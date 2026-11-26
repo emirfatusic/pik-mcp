@@ -80,12 +80,12 @@ func (d DerivedFilterInput) TechFilterReports() []domain.FilterReport {
 	return reports
 }
 
-// CanonicalFuel normalises common Bosnian and English fuel names to OLX values.
+// CanonicalFuel normalises common Bosnian and English fuel names to PIK values.
 func CanonicalFuel(s string) string {
 	return domain.CanonicalFuel(s)
 }
 
-// CanonicalTransmission normalises manual/automatic transmission aliases to OLX values.
+// CanonicalTransmission normalises manual/automatic transmission aliases to PIK values.
 func CanonicalTransmission(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "manual", "manuelni", "manuel":
@@ -111,7 +111,7 @@ type ResolvedCategoryFilters struct {
 // categoryID) and maps derived filters to server/client attribute filters.
 func ResolveCategoryFilters(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	categoryID *int,
 	attrSpecs []string,
 	derived DerivedFilterInput,

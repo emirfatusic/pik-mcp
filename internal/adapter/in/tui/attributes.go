@@ -31,7 +31,7 @@ const (
 // numbers.
 type attributeModel struct {
 	ctx        context.Context
-	gateway    port.OlxGateway
+	gateway    port.PikGateway
 	categoryID int
 	width      int
 	height     int
@@ -95,7 +95,7 @@ func (i valueItem) Title() string {
 }
 func (i valueItem) Description() string { return "" }
 
-func newAttributeModel(ctx context.Context, gateway port.OlxGateway,
+func newAttributeModel(ctx context.Context, gateway port.PikGateway,
 	categoryID, width, height int, filters map[string]domain.AttributeFilter) attributeModel {
 
 	width = max(width, 1)
@@ -140,7 +140,7 @@ func newAttributeModel(ctx context.Context, gateway port.OlxGateway,
 // newWriteAttributeModel constructs an attributeModel configured for listing
 // creation/editing: single-select enums/booleans, scalar numbers and strings,
 // required-field badges, and ListingAttributeInput output.
-func newWriteAttributeModel(ctx context.Context, gateway port.OlxGateway,
+func newWriteAttributeModel(ctx context.Context, gateway port.PikGateway,
 	categoryID, width, height int, existing []domain.Attribute) attributeModel {
 
 	a := newAttributeModel(ctx, gateway, categoryID, width, height, nil)

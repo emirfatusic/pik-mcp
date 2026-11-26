@@ -1,6 +1,6 @@
 # pik-mcp
 
-Search, track, compare, and manage [OLX.ba](https://olx.ba) listings from a plain scripting **CLI**, an interactive Bubble Tea **TUI**, or an **MCP server** for AI agents.
+Search, track, compare, and manage [PIK](https://pik.ba) listings from a plain scripting **CLI**, an interactive Bubble Tea **TUI**, or an **MCP server** for AI agents.
 
 ## Features
 
@@ -79,13 +79,13 @@ pik locations --countries
 # Save searches and track new, price-changed, and removed listings
 pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin" --min-discount 15
 pik watch run tuzla-cars --json
-pik watch run --all --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
+pik watch run --all --interval 15m --webhook https://ntfy.sh/my-pik-alerts --desktop
 pik watch history 80511083
 pik watch history tuzla-cars --since 30d
 pik watch prune --older-than 90d
 
 # Install as a user-level background daemon (systemd on Linux, launchd on macOS)
-pik watch service install --interval 15m --webhook https://ntfy.sh/my-olx-alerts
+pik watch service install --interval 15m --webhook https://ntfy.sh/my-pik-alerts
 pik watch service status
 pik watch service logs --follow
 pik watch service remove
@@ -93,7 +93,7 @@ pik watch service remove
 
 ### Authentication & seller management (optional)
 
-Public search, analytics, and taxonomy commands work unauthenticated. Seller commands authenticate lazily via `OLX_TOKEN`, `~/.config/olx-ba/auth.json` (`0600`, written by `pik login`; named profiles via `--profile <name>` / `OLX_PROFILE`), or `OLX_USERNAME` + `OLX_PASSWORD`.
+Public search, analytics, and taxonomy commands work unauthenticated. Seller commands authenticate lazily via `PIK_TOKEN`, `~/.config/pik/auth.json` (`0600`, written by `pik login`; named profiles via `--profile <name>` / `PIK_PROFILE`), or `PIK_USERNAME` + `PIK_PASSWORD`.
 
 ```bash
 # Sign-in, profiles, profile info, inventory, and quotas
@@ -130,7 +130,7 @@ pik listings sponsor price 80511083 --type 1 --days 7 --refresh-every 6
 pik listings sponsor buy 80511083 --type 1 --days 7 --yes
 ```
 
-> **HTTP & caching:** Requests are paced (2 req/s, concurrency 2, hard cap 4), retry HTTP 429 with backoff/`Retry-After`, and cache responses for 15 minutes. Tune with `--no-cache`, `--offline`, `--cache DIR`, `--cache-ttl`, `--rps`, `--concurrency`, `--timeout`, `-v`, or `OLX_BASE_URL`.
+> **HTTP & caching:** Requests are paced (2 req/s, concurrency 2, hard cap 4), retry HTTP 429 with backoff/`Retry-After`, and cache responses for 15 minutes. Tune with `--no-cache`, `--offline`, `--cache DIR`, `--cache-ttl`, `--rps`, `--concurrency`, `--timeout`, `-v`, or `PIK_BASE_URL`.
 
 ---
 
@@ -139,14 +139,14 @@ pik listings sponsor buy 80511083 --type 1 --days 7 --yes
 Run `pik` with no arguments (or `pik tui`, optionally with `--profile <name>`) to launch the interactive terminal UI. Switch tabs with `tab` / `shift+tab` and open context-sensitive help with `?`.
 
 - **Search:** Live filter form (keyword, price, category/brand/model, canton/city, condition, listing type, sort) with fuzzy pickers (`/`), interactive category-attribute editor, scrollable results list, hydrated detail view (`enter`, `m` market price hint, `o` open in browser), **terminal image preview gallery & lightbox** (`p` toggle preview, `P` fullscreen lightbox, `[`/`]` cycle photos; supports Kitty, iTerm2, Sixel, and ANSI half-blocks), and **Watches** overlay (`ctrl+w` save, `ctrl+o`/`w` view unseen matches & price-history badges).
-- **Account:** Sign in/out, view `/me` profile, OLX credits, and posting/refresh quotas, browse inventory across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden`, launch the **full listing creation (`n`) and editing (`E`) wizard**, manage images (`i` — upload `u`, delete `d`, promote main `m`), quick-edit price (`e`), set/end discounts (`c`/`%`), bump (`b`), hide/unhide (`v`), publish (`a`), finish (`x`), or delete (`d`).
-- **MCP:** Configure and start/stop the HTTP/OAuth/Cloudflare-tunnel MCP server with live log streaming. Settings persist to `~/.config/olx-ba/tui.json`.
+- **Account:** Sign in/out, view `/me` profile, PIK credits, and posting/refresh quotas, browse inventory across `1:active`, `2:finished`, `3:inactive`, `4:expired`, and `5:hidden`, launch the **full listing creation (`n`) and editing (`E`) wizard**, manage images (`i` — upload `u`, delete `d`, promote main `m`), quick-edit price (`e`), set/end discounts (`c`/`%`), bump (`b`), hide/unhide (`v`), publish (`a`), finish (`x`), or delete (`d`).
+- **MCP:** Configure and start/stop the HTTP/OAuth/Cloudflare-tunnel MCP server with live log streaming. Settings persist to `~/.config/pik/tui.json`.
 
 ---
 
 ## MCP Server
 
-Expose OLX.ba to Claude Desktop, Cursor, ChatGPT, and other MCP clients. See [docs/mcp-server.md](docs/mcp-server.md) for client configuration snippets, OAuth setup, and the complete tool catalog.
+Expose PIK to Claude Desktop, Cursor, ChatGPT, and other MCP clients. See [docs/mcp-server.md](docs/mcp-server.md) for client configuration snippets, OAuth setup, and the complete tool catalog.
 
 ```bash
 # Local stdio transport (default — 28 read/discovery/watch/account tools)
@@ -160,7 +160,7 @@ pik mcp --http :8080 --tunnel --oauth
 ```
 
 - **Default tools (28):** Search & analytics (`search_listings`, `get_listing`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price`), discovery & taxonomy (12 tools), saved watches & price history (`watch_list`, `watch_add`, `watch_run`, `watch_remove`, `watch_history`), and authenticated account reads (5 tools).
-- **Write tools (14, opt-in via `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1`):** Listing CRUD, lifecycle, images, discounts, and sponsorships. All mutations are gated by OAuth `read write` scope (when using OAuth) and logged to `~/.config/olx-ba/audit.jsonl` (`0600`).
+- **Write tools (14, opt-in via `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1`):** Listing CRUD, lifecycle, images, discounts, and sponsorships. All mutations are gated by OAuth `read write` scope (when using OAuth) and logged to `~/.config/pik/audit.jsonl` (`0600`).
 
 ---
 

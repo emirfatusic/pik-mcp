@@ -1,4 +1,4 @@
-// Package mcp is an inbound adapter exposing the OLX.ba gateway as MCP
+// Package mcp is an inbound adapter exposing the PIK gateway as MCP
 // tools over stdio (newline-delimited JSON-RPC), so AI agents can search
 // listings and discover filter IDs.
 package mcp
@@ -38,12 +38,12 @@ type searchArgs struct {
 	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id"`
 	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
 	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
-	SellerType        string   `json:"seller_type,omitempty" jsonschema:"seller type filter: 'all' (default), 'shop' (OLX Shop), or 'private'"`
+	SellerType        string   `json:"seller_type,omitempty" jsonschema:"seller type filter: 'all' (default), 'shop' (PIK Shop), or 'private'"`
 	Attributes        string   `json:"attributes,omitempty" jsonschema:"validated attribute filters, semicolon-separated CODE:VALUE, e.g. 'gorivo:benzin;godiste:2008-2013' (requires category_id)"`
 	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters as separate CODE:VALUE strings"`
 	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
 	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
-	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: OLX relevance)"`
+	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: PIK relevance)"`
 	SortOrder         string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
 	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 20, 40 when all_pages=true, max 100)"`
 	Page              int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
@@ -127,7 +127,7 @@ type dealsArgs struct {
 	PerBucket         int      `json:"per_bucket,omitempty" jsonschema:"maximum deals per budget bucket (default 3)"`
 	Details           bool     `json:"details,omitempty" jsonschema:"include hydrated detail objects on returned deals"`
 	VerifyDetails     *bool    `json:"verify_details,omitempty" jsonschema:"verify top deal details (city, customs, description traps) after benchmarking (default true)"`
-	ExactModel        bool     `json:"exact_model,omitempty" jsonschema:"hydrate candidates upfront to benchmark by exact OLX model ID instead of title keywords (when available)"`
+	ExactModel        bool     `json:"exact_model,omitempty" jsonschema:"hydrate candidates upfront to benchmark by exact PIK model ID instead of title keywords (when available)"`
 	CreatedSince      string   `json:"created_since,omitempty" jsonschema:"only deals published on/after YYYY-MM-DD or RFC3339"`
 	RefreshedSince    string   `json:"refreshed_since,omitempty" jsonschema:"only deals refreshed/bumped on/after YYYY-MM-DD or RFC3339"`
 	UpdatedSince      string   `json:"updated_since,omitempty" jsonschema:"only deals updated on/after YYYY-MM-DD or RFC3339"`
@@ -137,7 +137,7 @@ type dealsArgs struct {
 }
 
 type similarArgs struct {
-	IDOrURL       string  `json:"id_or_url,omitempty" jsonschema:"reference listing ID or OLX.ba URL"`
+	IDOrURL       string  `json:"id_or_url,omitempty" jsonschema:"reference listing ID or PIK URL"`
 	Query         string  `json:"query,omitempty" jsonschema:"free-text query when not referencing an existing listing ID"`
 	CategoryID    int     `json:"category_id,omitempty" jsonschema:"category ID when using query"`
 	BrandID       int     `json:"brand_id,omitempty" jsonschema:"brand ID"`
@@ -158,7 +158,7 @@ type similarArgs struct {
 }
 
 type suggestPriceArgs struct {
-	IDOrURL       string   `json:"id_or_url,omitempty" jsonschema:"draft or active listing ID or OLX.ba URL"`
+	IDOrURL       string   `json:"id_or_url,omitempty" jsonschema:"draft or active listing ID or PIK URL"`
 	Title         string   `json:"title,omitempty" jsonschema:"listing title (for pre-creation estimates or override)"`
 	CategoryID    int      `json:"category_id,omitempty" jsonschema:"category ID from suggest_category, find_category, or list_categories"`
 	BrandID       int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
@@ -215,12 +215,12 @@ func (a searchArgs) toQuery() domain.SearchQuery {
 type noArgs struct{}
 
 type listingArgs struct {
-	ID            int      `json:"id,omitempty" jsonschema:"numeric listing ID (from search_listings or an olx.ba URL). Either id or id_or_url is required"`
-	IDOrURL       string   `json:"id_or_url,omitempty" jsonschema:"numeric listing ID (e.g. '79571154') or full OLX.ba URL (e.g. 'https://olx.ba/artikal/laptop-lenovo-79571154')"`
+	ID            int      `json:"id,omitempty" jsonschema:"numeric listing ID (from search_listings or a pik.ba URL). Either id or id_or_url is required"`
+	IDOrURL       string   `json:"id_or_url,omitempty" jsonschema:"numeric listing ID (e.g. '79571154') or full PIK URL (e.g. 'https://olx.ba/artikal/laptop-lenovo-79571154')"`
 	IncludeImages *bool    `json:"include_images,omitempty" jsonschema:"include image URL list in compact output (set false to omit images and save tokens)"`
 	Fields        []string `json:"fields,omitempty" jsonschema:"optional list of fields to project, e.g. ['id','title','price','description','attributes']"`
 	Full          bool     `json:"full,omitempty" jsonschema:"include seller medals, all city entries, slug, and null fields (default compact)"`
-	Fresh         *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live detail from OLX (default true)"`
+	Fresh         *bool    `json:"fresh,omitempty" jsonschema:"bypass local HTTP cache and fetch live detail from PIK (default true)"`
 }
 
 type listCategoriesArgs struct {
@@ -258,7 +258,7 @@ type modelArgs struct {
 }
 
 type userListingsArgs struct {
-	Username string   `json:"username" jsonschema:"OLX.ba seller username"`
+	Username string   `json:"username" jsonschema:"PIK seller username"`
 	Page     int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
 	AllPages bool     `json:"all_pages,omitempty" jsonschema:"fetch multiple pages (bounded by max_pages)"`
 	MaxPages int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
@@ -336,7 +336,7 @@ func isEmptyMCPStubDetail(d *domain.ListingDetail) bool {
 
 // runMCPSearch mirrors the CLI search pipeline (validated attrs, availability,
 // sorting, dedupe, paging) and returns the same schema-v1 document.
-func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (domain.SearchDocument, error) {
+func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (domain.SearchDocument, error) {
 	createdSince, refreshedSince, updatedSince, err := parseFreshnessFilters(
 		in.CreatedSince, in.RefreshedSince, in.UpdatedSince, in.MaxAgeDays, in.MaxRefreshAgeDays,
 	)
@@ -681,7 +681,7 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	needDetails := needFullDetails || in.IncludeSnippets
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
-		// On OLX, date >= created_at, so cards bumped before created_since cannot be created on/after created_since.
+		// On PIK, date >= created_at, so cards bumped before created_since cannot be created on/after created_since.
 		if createdSince != nil {
 			kept := ads[:0]
 			for _, ad := range ads {
@@ -813,7 +813,7 @@ func runMCPSearch(ctx context.Context, gateway port.OlxGateway, in searchArgs) (
 	}, nil
 }
 
-func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (domain.DealsDocument, error) {
+func runMCPDeals(ctx context.Context, gateway port.PikGateway, in dealsArgs) (domain.DealsDocument, error) {
 	catIDs := append([]int{}, in.CategoryIDs...)
 	if in.CategoryID != 0 {
 		found := false
@@ -1032,7 +1032,7 @@ func runMCPDeals(ctx context.Context, gateway port.OlxGateway, in dealsArgs) (do
 	}, nil
 }
 
-func resolveMCPExcludeModels(ctx context.Context, gateway port.OlxGateway, categoryID, brandID int, values []string) ([]int, []string, error) {
+func resolveMCPExcludeModels(ctx context.Context, gateway port.PikGateway, categoryID, brandID int, values []string) ([]int, []string, error) {
 	if categoryID <= 0 || brandID <= 0 {
 		return domain.ResolveModelExclusions(nil, values)
 	}
@@ -1043,7 +1043,7 @@ func resolveMCPExcludeModels(ctx context.Context, gateway port.OlxGateway, categ
 	return domain.ResolveModelExclusions(models, values)
 }
 
-func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs) (service.SimilarDocument, error) {
+func runMCPSimilar(ctx context.Context, gateway port.PikGateway, in similarArgs) (service.SimilarDocument, error) {
 	var priceFrom, priceTo *int
 	if in.PriceFrom != 0 {
 		v := in.PriceFrom
@@ -1094,17 +1094,17 @@ func runMCPSimilar(ctx context.Context, gateway port.OlxGateway, in similarArgs)
 	})
 }
 
-func runMCPGetListing(ctx context.Context, gateway port.OlxGateway, in listingArgs) (*domain.DetailDoc, error) {
+func runMCPGetListing(ctx context.Context, gateway port.PikGateway, in listingArgs) (*domain.DetailDoc, error) {
 	id := in.ID
 	if strings.TrimSpace(in.IDOrURL) != "" {
 		parsed, err := domain.ParseListingID(in.IDOrURL)
 		if err != nil {
-			return nil, fmt.Errorf("[INVALID_ID_OR_URL] %w (expected a numeric listing ID or OLX artikal URL)", err)
+			return nil, fmt.Errorf("[INVALID_ID_OR_URL] %w (expected a numeric listing ID or PIK artikal URL)", err)
 		}
 		id = parsed
 	}
 	if id <= 0 {
-		return nil, fmt.Errorf("[INVALID_ID_OR_URL] id or id_or_url must provide a positive listing ID or OLX artikal URL")
+		return nil, fmt.Errorf("[INVALID_ID_OR_URL] id or id_or_url must provide a positive listing ID or PIK artikal URL")
 	}
 	fresh := true
 	if in.Fresh != nil {
@@ -1130,7 +1130,7 @@ func runMCPGetListing(ctx context.Context, gateway port.OlxGateway, in listingAr
 	return doc, nil
 }
 
-func runMCPSuggestPrice(ctx context.Context, gateway port.OlxGateway, in suggestPriceArgs) (domain.PriceSuggestion, error) {
+func runMCPSuggestPrice(ctx context.Context, gateway port.PikGateway, in suggestPriceArgs) (domain.PriceSuggestion, error) {
 	var cantons, cities []int
 	if in.CantonID != 0 {
 		cantons = []int{in.CantonID}
@@ -1155,8 +1155,8 @@ func runMCPSuggestPrice(ctx context.Context, gateway port.OlxGateway, in suggest
 	})
 }
 
-func runMCPUserListings(ctx context.Context, gateway port.OlxGateway, in userListingsArgs) (domain.SearchDocument, error) {
-	dg, ok := gateway.(port.OlxDiscoveryGateway)
+func runMCPUserListings(ctx context.Context, gateway port.PikGateway, in userListingsArgs) (domain.SearchDocument, error) {
+	dg, ok := gateway.(port.PikDiscoveryGateway)
 	if !ok {
 		return domain.SearchDocument{}, fmt.Errorf("gateway does not support seller listing lookup")
 	}
@@ -1221,35 +1221,35 @@ func destructiveAnnotations(title string) *mcpsdk.ToolAnnotations {
 	}
 }
 
-// formatToolError attaches actionable context for common OLX API failures
+// formatToolError attaches actionable context for common PIK API failures
 // so MCP clients and models know how to recover.
 func formatToolError(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, port.ErrElicitationDeclined) {
-		return fmt.Errorf("[AUTH_CANCELLED] %w\n\n(Sign-in was cancelled. You can run `pik login` in a terminal anytime without restarting the MCP server, or configure OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
+		return fmt.Errorf("[AUTH_CANCELLED] %w\n\n(Sign-in was cancelled. You can run `pik login` in a terminal anytime without restarting the MCP server, or configure PIK_TOKEN / PIK_USERNAME + PIK_PASSWORD.)", err)
 	}
 	if errors.Is(err, port.ErrUnauthorized) {
-		return fmt.Errorf("[UNAUTHORIZED] %w\n\n(OLX.ba authentication is required or the token was rejected. Run `pik login` in a terminal — no MCP server restart is required — or set OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD.)", err)
+		return fmt.Errorf("[UNAUTHORIZED] %w\n\n(PIK authentication is required or the token was rejected. Run `pik login` in a terminal — no MCP server restart is required — or set PIK_TOKEN / PIK_USERNAME + PIK_PASSWORD.)", err)
 	}
 	if errors.Is(err, port.ErrValidation) {
-		return fmt.Errorf("[VALIDATION_ERROR] %w\n\n(OLX rejected the request parameters; review the field error above.)", err)
+		return fmt.Errorf("[VALIDATION_ERROR] %w\n\n(PIK rejected the request parameters; review the field error above.)", err)
 	}
 	if errors.Is(err, port.ErrBlocked) || errors.Is(err, port.ErrNotFound) {
-		return fmt.Errorf("[LISTING_NOT_FOUND] %w\n\n(OLX returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
+		return fmt.Errorf("[LISTING_NOT_FOUND] %w\n\n(PIK returns 403/404 for endpoints requiring authentication or lacking permission, or for removed listings, so a 404 here may mean \"not allowed\" or \"removed\".)", err)
 	}
 	if errors.Is(err, port.ErrRateLimited) {
 		var apiErr *port.APIError
 		if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
 			secs := int(math.Ceil(apiErr.RetryAfter.Seconds()))
-			return fmt.Errorf("[RATE_LIMITED] {\"error\":\"RATE_LIMITED\",\"retry_after_seconds\":%d} %w\n\n(OLX rate limit cooldown active; wait %ds before retrying.)", secs, err, secs)
+			return fmt.Errorf("[RATE_LIMITED] {\"error\":\"RATE_LIMITED\",\"retry_after_seconds\":%d} %w\n\n(PIK rate limit cooldown active; wait %ds before retrying.)", secs, err, secs)
 		}
-		return fmt.Errorf("[RATE_LIMITED] %w\n\n(OLX rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
+		return fmt.Errorf("[RATE_LIMITED] %w\n\n(PIK rate-limited requests even after retries; wait briefly or reduce all_pages / concurrency.)", err)
 	}
 	var netErr net.Error
 	if errors.Is(err, port.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return fmt.Errorf("[TIMEOUT] %w\n\n(OLX did not respond before the request timeout; try again, narrow the query, or increase the timeout.)", err)
+		return fmt.Errorf("[TIMEOUT] %w\n\n(PIK did not respond before the request timeout; try again, narrow the query, or increase the timeout.)", err)
 	}
 	return err
 }
@@ -1264,30 +1264,30 @@ type ServerOptions struct {
 
 // NewServer builds an MCP server exposing read-only search, discovery, and
 // account inspection tools. Use NewServerWithOptions to enable seller writes.
-func NewServer(gateway port.OlxGateway) *mcpsdk.Server {
+func NewServer(gateway port.PikGateway) *mcpsdk.Server {
 	return NewServerWithOptions(gateway, ServerOptions{})
 }
 
 // NewServerWithOptions builds an MCP server configured by opts.
-func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.Server {
-	instructions := "Tools for searching, analyzing, and inspecting accounts on OLX.ba marketplace.\n\n" +
+func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.Server {
+	instructions := "Tools for searching, analyzing, and inspecting accounts on PIK marketplace.\n\n" +
 		"Typical flows:\n" +
 		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
 		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
-		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; get_listing (accepts numeric ID or full OLX URL) for one listing; get_listings_batch to inspect up to 10 listings in parallel.\n" +
+		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; get_listing (accepts numeric ID or full PIK URL) for one listing; get_listings_batch to inspect up to 10 listings in parallel.\n" +
 		"- Market analysis: compare_listings compares 2-10 listings side by side with diff flags and best-value callouts; find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings; suggest_listing_price recommends competitive and fast-sale asking prices for a draft/active listing ID or title+category+attrs.\n" +
 		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking), watch_run (by name or all=true), watch_history (recorded listing price trajectory or watch market trend), and watch_remove.\n" +
-		"- Authenticated account inspection: get_me (profile + OLX credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
+		"- Authenticated account inspection: get_me (profile + PIK credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
 	if opts.EnableWrites {
 		instructions += "- Seller write flows (--enable-writes active): create_listing (starts in DRAFT) -> upload_listing_images -> publish_listing; lifecycle actions (finish_listing, hide_listing, unhide_listing, refresh_listing, delete_listing); discounts (set_discount where price is the NEW final price in KM for 3/7/30 days, finish_discount); sponsorship (always run get_sponsor_price first, then sponsor_listing with confirm=true).\n" +
-			"- CRITICAL OLX API QUIRK: the first update_listing (PUT /listings/:id) on a DRAFT listing automatically publishes it to active (same as publish_listing). Warn the user before updating a draft!\n" +
-			"- Safety guards: delete_listing, delete_listing_image, and sponsor_listing (spends real OLX credits) are destructive and require confirm=true.\n"
+			"- CRITICAL PIK API QUIRK: the first update_listing (PUT /listings/:id) on a DRAFT listing automatically publishes it to active (same as publish_listing). Warn the user before updating a draft!\n" +
+			"- Safety guards: delete_listing, delete_listing_image, and sponsor_listing (spends real PIK credits) are destructive and require confirm=true.\n"
 	} else {
-		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or OLX_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, and sponsorship.\n"
+		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or PIK_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, and sponsorship.\n"
 	}
 	instructions += "\nAuthentication guidance:\n" +
 		"- Public search and discovery tools work anonymously with zero setup.\n" +
-		"- Never ask the user to paste their OLX password into chat; prefer MCP elicitation or running `pik login` in a terminal (takes effect immediately without restarting the MCP server).\n\n" +
+		"- Never ask the user to paste their PIK password into chat; prefer MCP elicitation or running `pik login` in a terminal (takes effect immediately without restarting the MCP server).\n\n" +
 		"Context efficiency:\n" +
 		"- search_listings (default per_page=20), list_user_listings, list_my_listings, get_listing, list_cities, and list_categories return compact outputs by default; use fields (e.g. ['id','title','price','city']) to project specific fields, or full=true / max_depth=-1 when complete payloads are needed.\n\n" +
 		"Defaults, freshness & source-of-truth conventions:\n" +
@@ -1296,8 +1296,8 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		"- Freshness: live search/detail tools bypass stale HTTP cache by default (fresh=true) and emit fetched_at, price.price_updated_at, created_at (never swapped with bumped_at/refreshed_at), and verified_active (false until detail is fetched).\n" +
 		"- Pre-ranking workflow: (1) search_listings with budget/noise filters, (2) filter by refreshed_since/max_refresh_age_days or created_since/max_age_days, (3) verify shortlisted candidates via verify_details=true, get_listing, or compare_listings in the current session, (4) check price.confirmed, verified_active, and field_facts (missing='nije navedeno' vs structured_attribute vs description claims) before ranking.\n" +
 		"- search_listings excludes sold/reserved listings (available_only=true) and deduplicates repeated ads (dedupe=true) by default.\n" +
-		"- Active listings with status='active' are treated as available even when OLX emits available=false.\n" +
-		"- OLX returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed."
+		"- Active listings with status='active' are treated as available even when PIK emits available=false.\n" +
+		"- PIK returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed."
 
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "pik-mcp",
@@ -1307,19 +1307,19 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	})
 	server.AddReceivingMiddleware(elicitTimeoutMiddleware(), queryLogMiddleware())
 	// Serialize heavy find_deals invocations (concurrency = 1) so parallel LLM
-	// tool calls do not starve the global OLX rate limiter and hit timeouts.
+	// tool calls do not starve the global PIK rate limiter and hit timeouts.
 	dealsSem := make(chan struct{}, 1)
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "search_listings",
-		Title: "Search OLX listings",
-		Description: `Search OLX.ba listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
+		Title: "Search PIK listings",
+		Description: `Search PIK listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
 			`For best recall in technical categories (laptops, phones, cars), pass category_id first (from suggest_category, find_category, or list_categories) and leave keyword broad or empty so listings with incomplete titles are not missed. ` +
 			`Supports category name resolution (e.g. category='Laptopi'), location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), exclude_sponsored, exclude_title (fast title filter), exclude_keywords (title+description filter), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
 			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
 			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,
-		Annotations: readOnlyAnnotations("Search OLX listings"),
+		Annotations: readOnlyAnnotations("Search PIK listings"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPSearch(ctx, gateway, in)
 		if err != nil {
@@ -1335,7 +1335,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing",
 		Title:       "Get listing detail",
-		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, cleaned plain-text description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Accepts either numeric id or id_or_url (numeric ID or full OLX.ba artikal URL including slugged URLs). Compact by default (omits seller medals and null fields); pass include_images=false to omit image URLs, full=true, or fields for specific shaping.",
+		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, cleaned plain-text description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Accepts either numeric id or id_or_url (numeric ID or full PIK artikal URL including slugged URLs). Compact by default (omits seller medals and null fields); pass include_images=false to omit image URLs, full=true, or fields for specific shaping.",
 		Annotations: readOnlyAnnotations("Get listing detail"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPGetListing(ctx, gateway, in)
@@ -1371,15 +1371,15 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "list_categories",
-		Title: "List OLX categories",
-		Description: "List OLX.ba categories with IDs for search_listings, wrapped in {\"categories\": [...], \"count\": N}. Defaults to max_depth=1 (top-level + direct children) to save context; " +
+		Title: "List PIK categories",
+		Description: "List PIK categories with IDs for search_listings, wrapped in {\"categories\": [...], \"count\": N}. Defaults to max_depth=1 (top-level + direct children) to save context; " +
 			"pass query to search categories by name (e.g. 'laptop'), parent_id to fetch direct children of a category, max_depth=0 for top-level only, or full=true (max_depth=-1) for the entire tree.",
-		Annotations: readOnlyAnnotations("List OLX categories"),
+		Annotations: readOnlyAnnotations("List PIK categories"),
 		// Out is `any` for the recursive types (Category, Model): schema
 		// inference panics on cycles, so the output schema is omitted instead.
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listCategoriesArgs) (*mcpsdk.CallToolResult, any, error) {
 		if q := strings.TrimSpace(in.Query); q != "" {
-			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+			if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 				if matches, err := dg.FindCategories(ctx, q); err == nil {
 					if matches == nil {
 						matches = []domain.CategoryMatch{}
@@ -1413,7 +1413,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 			return nil, categoriesOutput{Categories: matches, Count: len(matches)}, nil
 		}
 		if in.ParentID > 0 && !in.Full && (in.MaxDepth == nil || *in.MaxDepth <= 1) {
-			if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+			if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 				children, err := dg.CategoryChildren(ctx, in.ParentID)
 				if err == nil {
 					if children == nil {
@@ -1446,13 +1446,13 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "suggest_category",
 		Title:       "Suggest categories by keyword",
-		Description: "Suggest relevant OLX.ba categories for a search keyword (e.g. 'audi', 'iphone', 'stan') without pulling the full category tree.",
+		Description: "Suggest relevant PIK categories for a search keyword (e.g. 'audi', 'iphone', 'stan') without pulling the full category tree.",
 		Annotations: readOnlyAnnotations("Suggest categories by keyword"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in suggestCategoryArgs) (*mcpsdk.CallToolResult, []domain.CategorySuggestion, error) {
 		if strings.TrimSpace(in.Keyword) == "" {
 			return nil, nil, fmt.Errorf("keyword must be non-empty")
 		}
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return nil, nil, fmt.Errorf("gateway does not support category suggestions")
 		}
@@ -1466,13 +1466,13 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "find_category",
 		Title:       "Find categories by name",
-		Description: "Find OLX.ba categories matching a name and return {\"categories\": [...], \"count\": N} with IDs and full tree paths (e.g. 'Vozila > Automobili').",
+		Description: "Find PIK categories matching a name and return {\"categories\": [...], \"count\": N} with IDs and full tree paths (e.g. 'Vozila > Automobili').",
 		Annotations: readOnlyAnnotations("Find categories by name"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in findCategoryArgs) (*mcpsdk.CallToolResult, findCategoryOutput, error) {
 		if strings.TrimSpace(in.Name) == "" {
 			return nil, findCategoryOutput{}, fmt.Errorf("name must be non-empty")
 		}
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return nil, findCategoryOutput{}, fmt.Errorf("gateway does not support category search")
 		}
@@ -1495,7 +1495,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		if in.CategoryID <= 0 {
 			return nil, domain.CategoryDetail{}, fmt.Errorf("category_id must be positive")
 		}
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return nil, domain.CategoryDetail{}, fmt.Errorf("gateway does not support category metadata lookup")
 		}
@@ -1522,10 +1522,10 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_countries",
 		Title:       "List countries",
-		Description: "List all countries recognized by OLX.ba with their IDs and ISO codes.",
+		Description: "List all countries recognized by PIK with their IDs and ISO codes.",
 		Annotations: readOnlyAnnotations("List countries"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ noArgs) (*mcpsdk.CallToolResult, []domain.Country, error) {
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return nil, nil, fmt.Errorf("gateway does not support country listing")
 		}
@@ -1584,7 +1584,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 		if in.CityID <= 0 {
 			return nil, domain.CityDetail{}, fmt.Errorf("city_id must be positive")
 		}
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return nil, domain.CityDetail{}, fmt.Errorf("gateway does not support single-city lookup")
 		}
@@ -1642,7 +1642,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "find_deals",
 		Title: "Find below-market deals",
-		Description: "Find listings priced significantly below the OLX market median. " +
+		Description: "Find listings priced significantly below the PIK market median. " +
 			"For real-estate categories (auto or per_unit='m2'), benchmarks KM/m2 grouped by category and condition (stanje). " +
 			"Heavy operation: runs sequentially (max 1 concurrent call) with an ~18s time budget and request caps (returns partial=true if cut short). " +
 			"Do NOT call find_deals in parallel; combine filters or call sequentially.",
@@ -1677,7 +1677,7 @@ func NewServerWithOptions(gateway port.OlxGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "suggest_listing_price",
 		Title: "Suggest listing asking price",
-		Description: "Benchmark a draft/active listing ID or title+category+attributes against live OLX market peers to compute " +
+		Description: "Benchmark a draft/active listing ID or title+category+attributes against live PIK market peers to compute " +
 			"sample size, p25/median/p75 KM (and KM/m2 for real estate), recommended fast-sale and competitive asking prices, and seller price comparison.",
 		Annotations: readOnlyAnnotations("Suggest listing asking price"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in suggestPriceArgs) (*mcpsdk.CallToolResult, domain.PriceSuggestion, error) {

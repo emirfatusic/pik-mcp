@@ -133,7 +133,7 @@ func NormalizeAutoRefreshProfile(name string) (string, error) {
 }
 
 // DefaultAutoRefreshStatePath returns the per-profile state file path, honoring
-// OLX_CONFIG_DIR / OLX_MCP_CONFIG_DIR and falling back to <UserConfigDir>/olx-ba/.
+// PIK_CONFIG_DIR / PIK_MCP_CONFIG_DIR and falling back to <UserConfigDir>/pik/.
 func DefaultAutoRefreshStatePath(profile string) (string, error) {
 	norm, err := NormalizeAutoRefreshProfile(profile)
 	if err != nil {
@@ -141,16 +141,16 @@ func DefaultAutoRefreshStatePath(profile string) (string, error) {
 	}
 	var dir string
 	switch {
-	case strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")) != "":
-		dir = strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR"))
-	case strings.TrimSpace(os.Getenv("OLX_MCP_CONFIG_DIR")) != "":
-		dir = strings.TrimSpace(os.Getenv("OLX_MCP_CONFIG_DIR"))
+	case strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR")) != "":
+		dir = strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR"))
+	case strings.TrimSpace(os.Getenv("PIK_MCP_CONFIG_DIR")) != "":
+		dir = strings.TrimSpace(os.Getenv("PIK_MCP_CONFIG_DIR"))
 	default:
 		base, err := os.UserConfigDir()
 		if err != nil {
 			return "", fmt.Errorf("resolve auto-refresh config dir: %w", err)
 		}
-		dir = filepath.Join(base, "olx-ba")
+		dir = filepath.Join(base, "pik")
 	}
 	filename := "autorefresh-state.json"
 	if norm != "default" {
@@ -299,13 +299,13 @@ func parseClockMinutes(hhmm string) (int, error) {
 	return h*60 + m, nil
 }
 
-// AutoRefreshService executes quota-aware auto-refresh passes against an OlxGateway.
+// AutoRefreshService executes quota-aware auto-refresh passes against an PikGateway.
 type AutoRefreshService struct {
-	gateway port.OlxGateway
+	gateway port.PikGateway
 }
 
 // NewAutoRefreshService constructs an AutoRefreshService backed by gateway.
-func NewAutoRefreshService(gateway port.OlxGateway) *AutoRefreshService {
+func NewAutoRefreshService(gateway port.PikGateway) *AutoRefreshService {
 	return &AutoRefreshService{gateway: gateway}
 }
 
@@ -377,7 +377,7 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 	if !ok {
 		return result, fmt.Errorf("gateway does not support seller account queries")
 	}
-	var wg port.OlxWriteGateway
+	var wg port.PikWriteGateway
 	if !cfg.DryRun {
 		var okW bool
 		wg, okW = port.AsWriteGateway(s.gateway)
@@ -386,7 +386,7 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 		}
 	}
 
-	// Step 2: Quota check (fail closed — never spend paid OLX credits).
+	// Step 2: Quota check (fail closed — never spend paid PIK credits).
 	limits, err := ag.RefreshLimits(ctx)
 	if err != nil {
 		if IsUnauthorizedError(err) {
@@ -537,7 +537,7 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 				break
 			}
 
-			// Per-listing error: apply exponential backoff so we don't hammer OLX.
+			// Per-listing error: apply exponential backoff so we don't hammer PIK.
 			cur := state.Listings[key]
 			cur.ConsecutiveErrs++
 			retryAt := now.Add(listingErrorBackoff(cur.ConsecutiveErrs))
@@ -671,20 +671,20 @@ func intSet(vals []int) map[int]bool {
 // FormatAutoRefreshNotification formats a concise summary for webhook notifications.
 func FormatAutoRefreshNotification(res AutoRefreshRunResult, errMsg string) (title, text string) {
 	if res.AuthExpired {
-		title = "OLX Auto-Refresh: Auth Expired"
+		title = "PIK Auto-Refresh: Auth Expired"
 		detail := strings.TrimSpace(errMsg)
 		if detail == "" {
-			detail = "OLX API returned 401 Unauthorized"
+			detail = "PIK API returned 401 Unauthorized"
 		}
-		text = fmt.Sprintf("OLX Auto-Refresh (%s): authentication expired (%s). Run `pik login` to refresh credentials.", res.Profile, detail)
+		text = fmt.Sprintf("PIK Auto-Refresh (%s): authentication expired (%s). Run `pik login` to refresh credentials.", res.Profile, detail)
 		return title, text
 	}
 	if strings.TrimSpace(errMsg) != "" {
-		title = "OLX Auto-Refresh Error"
-		text = fmt.Sprintf("OLX Auto-Refresh (%s) error: %s", res.Profile, strings.TrimSpace(errMsg))
+		title = "PIK Auto-Refresh Error"
+		text = fmt.Sprintf("PIK Auto-Refresh (%s) error: %s", res.Profile, strings.TrimSpace(errMsg))
 		return title, text
 	}
-	title = fmt.Sprintf("OLX Auto-Refresh: %d listing(s) bumped", len(res.Refreshed))
+	title = fmt.Sprintf("PIK Auto-Refresh: %d listing(s) bumped", len(res.Refreshed))
 	var lines []string
 	usedAfter := res.FreeUsedBefore + len(res.Refreshed)
 	lines = append(lines, fmt.Sprintf("Bumped %d listing(s) (free quota: %d/%d used)", len(res.Refreshed), usedAfter, res.FreeLimit))

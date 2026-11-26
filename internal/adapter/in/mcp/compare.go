@@ -11,7 +11,7 @@ import (
 )
 
 type compareArgs struct {
-	IDs          []string `json:"ids" jsonschema:"2 to 10 listing IDs or OLX.ba URLs to compare"`
+	IDs          []string `json:"ids" jsonschema:"2 to 10 listing IDs or PIK URLs to compare"`
 	OnlyDiff     bool     `json:"only_diff,omitempty" jsonschema:"omit rows where all listings have identical values"`
 	Near         string   `json:"near,omitempty" jsonschema:"optional city name or lat,lon for distance comparison"`
 	Currency     string   `json:"currency,omitempty" jsonschema:"display currency: KM (default) or EUR"`
@@ -19,7 +19,7 @@ type compareArgs struct {
 	Fresh        *bool    `json:"fresh,omitempty" jsonschema:"bypass local cache and fetch live listing details (default true)"`
 }
 
-func runMCPCompare(ctx context.Context, gateway port.OlxGateway, in compareArgs) (domain.CompareDocument, error) {
+func runMCPCompare(ctx context.Context, gateway port.PikGateway, in compareArgs) (domain.CompareDocument, error) {
 	fresh := true
 	if in.Fresh != nil {
 		fresh = *in.Fresh
@@ -34,11 +34,11 @@ func runMCPCompare(ctx context.Context, gateway port.OlxGateway, in compareArgs)
 	})
 }
 
-func registerCompareTools(server *mcpsdk.Server, gateway port.OlxGateway) {
+func registerCompareTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "compare_listings",
 		Title: "Compare listings side by side",
-		Description: "Compare 2 to 10 OLX.ba listing IDs or URLs in a transposed side-by-side matrix " +
+		Description: "Compare 2 to 10 PIK listing IDs or URLs in a transposed side-by-side matrix " +
 			"(price, KM/m2 for real estate, condition, status, city, optional distance_km, seller trust signals, and normalized category attributes) " +
 			"with diff flags (all_equal) and best-value winner indices (best_index).",
 		Annotations: readOnlyAnnotations("Compare listings side by side"),

@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
-// MyListings implements port.OlxAccountGateway.
+// MyListings implements port.PikAccountGateway.
 func (c *Client) MyListings(ctx context.Context, state domain.ListingState, page int) (domain.SearchResult, error) {
 	parsedState, err := domain.ParseListingState(string(state))
 	if err != nil {
@@ -37,7 +37,7 @@ func (c *Client) MyListings(ctx context.Context, state domain.ListingState, page
 		}
 	} else {
 		if me.ID <= 0 {
-			return domain.SearchResult{}, fmt.Errorf("OLX /me response did not include user ID required for %s listings", parsedState)
+			return domain.SearchResult{}, fmt.Errorf("PIK /me response did not include user ID required for %s listings", parsedState)
 		}
 		endpoint = fmt.Sprintf("%s/users/%d/listings/%s", c.baseURL(), me.ID, parsedState)
 	}
@@ -73,7 +73,7 @@ func (c *Client) MyListings(ctx context.Context, state domain.ListingState, page
 	}, nil
 }
 
-// ListingLimits implements port.OlxAccountGateway.
+// ListingLimits implements port.PikAccountGateway.
 func (c *Client) ListingLimits(ctx context.Context) (domain.ListingLimits, error) {
 	body, err := c.doAuthed(ctx, http.MethodGet, c.baseURL()+"/listing-limits", nil, true, true)
 	if err != nil {
@@ -82,7 +82,7 @@ func (c *Client) ListingLimits(ctx context.Context) (domain.ListingLimits, error
 	return decodeListingLimits(body)
 }
 
-// RefreshLimits implements port.OlxAccountGateway.
+// RefreshLimits implements port.PikAccountGateway.
 func (c *Client) RefreshLimits(ctx context.Context) (domain.RefreshLimits, error) {
 	body, err := c.doAuthed(ctx, http.MethodGet, c.baseURL()+"/listing/refresh/limits", nil, true, true)
 	if err != nil {
@@ -102,7 +102,7 @@ func (c *Client) RefreshLimits(ctx context.Context) (domain.RefreshLimits, error
 	return out, nil
 }
 
-// CreateListing implements port.OlxWriteGateway.
+// CreateListing implements port.PikWriteGateway.
 func (c *Client) CreateListing(ctx context.Context, input domain.ListingWriteInput) (domain.ListingMutationResult, error) {
 	if err := input.ValidateCreate(); err != nil {
 		return domain.ListingMutationResult{}, err
@@ -123,7 +123,7 @@ func (c *Client) CreateListing(ctx context.Context, input domain.ListingWriteInp
 	return res, nil
 }
 
-// UpdateListing implements port.OlxWriteGateway.
+// UpdateListing implements port.PikWriteGateway.
 func (c *Client) UpdateListing(ctx context.Context, id int, input domain.ListingWriteInput) (domain.ListingMutationResult, error) {
 	if id <= 0 {
 		return domain.ListingMutationResult{}, fmt.Errorf("listing id must be positive")
@@ -143,32 +143,32 @@ func (c *Client) UpdateListing(ctx context.Context, id int, input domain.Listing
 	return res, nil
 }
 
-// PublishListing implements port.OlxWriteGateway.
+// PublishListing implements port.PikWriteGateway.
 func (c *Client) PublishListing(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/publish", nil)
 }
 
-// DeleteListing implements port.OlxWriteGateway.
+// DeleteListing implements port.PikWriteGateway.
 func (c *Client) DeleteListing(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodDelete, id, "", nil)
 }
 
-// FinishListing implements port.OlxWriteGateway.
+// FinishListing implements port.PikWriteGateway.
 func (c *Client) FinishListing(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/finish", nil)
 }
 
-// HideListing implements port.OlxWriteGateway.
+// HideListing implements port.PikWriteGateway.
 func (c *Client) HideListing(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/hide", nil)
 }
 
-// UnhideListing implements port.OlxWriteGateway.
+// UnhideListing implements port.PikWriteGateway.
 func (c *Client) UnhideListing(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/unhide", nil)
 }
 
-// RefreshListing implements port.OlxWriteGateway.
+// RefreshListing implements port.PikWriteGateway.
 func (c *Client) RefreshListing(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodPut, id, "/refresh", nil)
 }
@@ -223,7 +223,7 @@ func decodeMutationResult(fallbackID int, body []byte) (domain.ListingMutationRe
 
 	var raw map[string]any
 	if err := json.Unmarshal(trimmed, &raw); err != nil {
-		return domain.ListingMutationResult{}, fmt.Errorf("error decoding OLX response JSON: %w", err)
+		return domain.ListingMutationResult{}, fmt.Errorf("error decoding PIK response JSON: %w", err)
 	}
 
 	payload := raw

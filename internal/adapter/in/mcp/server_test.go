@@ -16,7 +16,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
@@ -252,7 +252,7 @@ func TestMCPRealEstateSearchDealsAndSimilar(t *testing.T) {
 	}
 }
 
-func fakeOLXServer() *httptest.Server {
+func fakePikServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
@@ -402,10 +402,10 @@ func assertToolText(t *testing.T, res *mcpsdk.CallToolResult) string {
 }
 
 func TestMCPServerProtocolAndAnnotations(t *testing.T) {
-	api := fakeOLXServer()
+	api := fakePikServer()
 	defer api.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     api.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -676,7 +676,7 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 }
 
 func TestMCPStdioSubprocess(t *testing.T) {
-	api := fakeOLXServer()
+	api := fakePikServer()
 	defer api.Close()
 
 	binPath := filepath.Join(t.TempDir(), "pik")
@@ -688,7 +688,7 @@ func TestMCPStdioSubprocess(t *testing.T) {
 	t.Run("read_only_default", func(t *testing.T) {
 		cmd := exec.Command(binPath, "mcp")
 		cmd.Env = append(os.Environ(),
-			"OLX_BASE_URL="+api.URL,
+			"PIK_BASE_URL="+api.URL,
 			"XDG_CACHE_HOME="+t.TempDir(),
 		)
 
@@ -753,14 +753,14 @@ func TestMCPStdioSubprocess(t *testing.T) {
 			env  []string
 		}{
 			{name: "flag", args: []string{"mcp", "--enable-writes"}},
-			{name: "env", args: []string{"mcp"}, env: []string{"OLX_MCP_ENABLE_WRITES=1"}},
+			{name: "env", args: []string{"mcp"}, env: []string{"PIK_MCP_ENABLE_WRITES=1"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				cmd := exec.Command(binPath, tc.args...)
 				cmd.Env = append(os.Environ(),
-					"OLX_BASE_URL="+writeAPI.URL,
-					"OLX_TOKEN=smoke-token",
-					"OLX_CONFIG_DIR="+t.TempDir(),
+					"PIK_BASE_URL="+writeAPI.URL,
+					"PIK_TOKEN=smoke-token",
+					"PIK_CONFIG_DIR="+t.TempDir(),
 					"XDG_CACHE_HOME="+t.TempDir(),
 				)
 				cmd.Env = append(cmd.Env, tc.env...)
@@ -808,7 +808,7 @@ func TestMCPStdioSubprocess(t *testing.T) {
 
 func TestMCPElicitationFlow(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	var validToken atomic.Value
 	validToken.Store("tok-v1")
@@ -847,7 +847,7 @@ func TestMCPElicitationFlow(t *testing.T) {
 	}))
 	defer api.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     api.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -941,22 +941,22 @@ func TestMCPElicitationFlow(t *testing.T) {
 		t.Fatalf("expected IsError with 'pik login' hint, got %+v (%s)", declinedRes, assertToolText(t, declinedRes))
 	}
 
-	// 3. OLX_NO_ELICIT=1 skips elicitation even when client supports it.
-	t.Setenv("OLX_NO_ELICIT", "1")
+	// 3. PIK_NO_ELICIT=1 skips elicitation even when client supports it.
+	t.Setenv("PIK_NO_ELICIT", "1")
 	beforeCalls := elicitCalls.Load()
 	noElicitRes, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "get_me", Arguments: map[string]any{}})
 	if err != nil {
-		t.Fatalf("CallTool get_me OLX_NO_ELICIT: %v", err)
+		t.Fatalf("CallTool get_me PIK_NO_ELICIT: %v", err)
 	}
 	if elicitCalls.Load() != beforeCalls {
-		t.Fatalf("OLX_NO_ELICIT=1 must skip elicitation")
+		t.Fatalf("PIK_NO_ELICIT=1 must skip elicitation")
 	}
 	if !noElicitRes.IsError || !strings.Contains(assertToolText(t, noElicitRes), "pik login") {
 		t.Fatalf("expected IsError with 'pik login' hint, got %s", assertToolText(t, noElicitRes))
 	}
 
 	// 4. Client without elicitation capability gets clear `pik login` guidance.
-	t.Setenv("OLX_NO_ELICIT", "")
+	t.Setenv("PIK_NO_ELICIT", "")
 	st2, ct2 := mcpsdk.NewInMemoryTransports()
 	ss2, err := srv.Connect(ctx, st2, nil)
 	if err != nil {
@@ -974,13 +974,13 @@ func TestMCPElicitationFlow(t *testing.T) {
 		t.Fatalf("CallTool plain client get_me: %v", err)
 	}
 	if !plainRes.IsError || !strings.Contains(assertToolText(t, plainRes), "pik login") {
-		t.Fatalf("expected actionable olx login error for non-eliciting client, got %s", assertToolText(t, plainRes))
+		t.Fatalf("expected actionable pik login error for non-eliciting client, got %s", assertToolText(t, plainRes))
 	}
 }
 
 func TestMCPSuggestListingPrice(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1008,7 +1008,7 @@ func TestMCPSuggestListingPrice(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		NoCache:     true,
 		RPS:         100,

@@ -42,7 +42,7 @@ func configPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "olx-ba", "tui.json"), nil
+	return filepath.Join(base, "pik", "tui.json"), nil
 }
 
 func loadConfig() (mcpConfig, error) {

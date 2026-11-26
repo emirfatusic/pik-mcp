@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -50,7 +50,7 @@ type loadedImage struct {
 	data     []byte
 }
 
-// UploadListingImages implements port.OlxWriteGateway.
+// UploadListingImages implements port.PikWriteGateway.
 func (c *Client) UploadListingImages(ctx context.Context, id int, sources []string) (domain.ImageUploadResult, error) {
 	if id <= 0 {
 		return domain.ImageUploadResult{}, fmt.Errorf("listing id must be positive")
@@ -116,12 +116,12 @@ func (c *Client) UploadListingImages(ctx context.Context, id int, sources []stri
 	return out, nil
 }
 
-// DeleteListingImage implements port.OlxWriteGateway.
+// DeleteListingImage implements port.PikWriteGateway.
 func (c *Client) DeleteListingImage(ctx context.Context, listingID int, imageID string) (domain.ListingMutationResult, error) {
 	return c.mutateListingImage(ctx, listingID, imageID, "/image-delete")
 }
 
-// SetMainListingImage implements port.OlxWriteGateway.
+// SetMainListingImage implements port.PikWriteGateway.
 func (c *Client) SetMainListingImage(ctx context.Context, listingID int, imageID string) (domain.ListingMutationResult, error) {
 	return c.mutateListingImage(ctx, listingID, imageID, "/image-main")
 }

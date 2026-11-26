@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"encoding/hex"
@@ -10,12 +10,12 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
-// buildSearchURL maps a domain search query to the default OLX.ba search API URL.
+// buildSearchURL maps a domain search query to the default PIK search API URL.
 func buildSearchURL(q domain.SearchQuery) string {
 	return buildSearchURLWithBase(port.DefaultBaseURL(), q)
 }
 
-// buildSearchURLWithBase maps a domain search query to the OLX.ba search API URL
+// buildSearchURLWithBase maps a domain search query to the PIK search API URL
 // rooted at base.
 //
 // Verified against the live API (2026-08): `order_by`/`order_direction` are
@@ -29,7 +29,7 @@ func buildSearchURL(q domain.SearchQuery) string {
 func buildSearchURLWithBase(base string, q domain.SearchQuery) string {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" {
-		base = port.DefaultOLXBaseURL
+		base = port.DefaultPikBaseURL
 	}
 	perPage := q.PerPage
 	if perPage <= 0 {

@@ -42,7 +42,7 @@ func (k pickerKind) title() string {
 // enter returns the selection to the form.
 type pickerModel struct {
 	ctx     context.Context
-	gateway port.OlxGateway
+	gateway port.PikGateway
 	kind    pickerKind
 	list    list.Model
 
@@ -54,7 +54,7 @@ type pickerModel struct {
 	err     string
 }
 
-// pickItem is a list item carrying the OLX ID and display name.
+// pickItem is a list item carrying the PIK ID and display name.
 type pickItem struct {
 	id   int
 	name string
@@ -79,7 +79,7 @@ type pickerFetchedMsg struct {
 	err   string
 }
 
-func newPicker(ctx context.Context, gateway port.OlxGateway, kind pickerKind,
+func newPicker(ctx context.Context, gateway port.PikGateway, kind pickerKind,
 	categoryID, brandID, cantonID, width, height int) pickerModel {
 
 	l := list.New(nil, newPickerDelegate(), width, height)
@@ -121,7 +121,7 @@ func (p pickerModel) fetch() tea.Cmd {
 	}
 }
 
-func fetchPickerItems(ctx context.Context, gateway port.OlxGateway, kind pickerKind,
+func fetchPickerItems(ctx context.Context, gateway port.PikGateway, kind pickerKind,
 	categoryID, brandID, cantonID int) ([]pickItem, error) {
 
 	switch kind {

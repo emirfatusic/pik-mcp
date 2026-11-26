@@ -14,9 +14,9 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
-func (c *ListingsCreateCmd) runInteractive(ctx context.Context, gateway port.OlxGateway, wg port.OlxWriteGateway, out io.Writer) error {
+func (c *ListingsCreateCmd) runInteractive(ctx context.Context, gateway port.PikGateway, wg port.PikWriteGateway, out io.Writer) error {
 	if !isTermFn() {
-		return errors.New("olx listings create --interactive requires an interactive terminal (TTY)")
+		return errors.New("pik listings create --interactive requires an interactive terminal (TTY)")
 	}
 
 	in, err := c.ListingWriteFlags.buildInput(ctx, gateway)
@@ -37,7 +37,7 @@ func (c *ListingsCreateCmd) runInteractive(ctx context.Context, gateway port.Olx
 		return strings.TrimSpace(line), nil
 	}
 
-	fmt.Fprintln(authStderr, "OLX.ba Interactive Listing Wizard (creates DRAFT first)")
+	fmt.Fprintln(authStderr, "PIK Interactive Listing Wizard (creates DRAFT first)")
 
 	// 1. Title.
 	for strings.TrimSpace(in.Title) == "" {
@@ -61,7 +61,7 @@ func (c *ListingsCreateCmd) runInteractive(ctx context.Context, gateway port.Olx
 		}
 		in.CategoryID = &catID
 		catDetail = detail
-	} else if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+	} else if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 		if d, err := dg.Category(ctx, *in.CategoryID); err == nil {
 			catDetail = &d
 		}
@@ -402,11 +402,11 @@ type wizardCatOption struct {
 
 func wizardPickCategory(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	defaultKW string,
 	promptLine func(string) (string, error),
 ) (int, *domain.CategoryDetail, error) {
-	dg, hasDisc := gateway.(port.OlxDiscoveryGateway)
+	dg, hasDisc := gateway.(port.PikDiscoveryGateway)
 	kw := defaultKW
 	for {
 		var options []wizardCatOption
@@ -482,8 +482,8 @@ func wizardPickCategory(
 	}
 }
 
-func loadPickedCategory(ctx context.Context, gateway port.OlxGateway, catID int) (int, *domain.CategoryDetail, error) {
-	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+func loadPickedCategory(ctx context.Context, gateway port.PikGateway, catID int) (int, *domain.CategoryDetail, error) {
+	if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 		if d, err := dg.Category(ctx, catID); err == nil {
 			return catID, &d, nil
 		}
@@ -635,7 +635,7 @@ func filterModels(models []domain.Model, filter string) []domain.Model {
 	return out
 }
 
-func wizardPickCity(ctx context.Context, gateway port.OlxGateway, promptLine func(string) (string, error)) (int, string, error) {
+func wizardPickCity(ctx context.Context, gateway port.PikGateway, promptLine func(string) (string, error)) (int, string, error) {
 	raw, err := promptLine("City name or ID (optional, Enter to skip): ")
 	if err != nil || raw == "" {
 		return 0, "", err

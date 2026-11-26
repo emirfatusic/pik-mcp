@@ -30,7 +30,7 @@ func ResolvePowerBounds(minKW, maxKW, minHP, maxHP *int) (*int, *int) {
 	return minKW, maxKW
 }
 
-// CanonicalFuel normalises common Bosnian and English fuel names to OLX values.
+// CanonicalFuel normalises common Bosnian and English fuel names to PIK values.
 func CanonicalFuel(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "petrol", "gasoline", "benzin":

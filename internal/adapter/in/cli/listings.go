@@ -29,9 +29,9 @@ type ListingsCmd struct {
 	AutoRefresh  ListingsAutoRefreshCmd  `cmd:"" name:"auto-refresh" help:"Quota-aware auto-refresh scheduler (strictly within free refresh quota)."`
 	Image        ListingsImageCmd        `cmd:"" help:"Upload, delete, or set main cover image on a listing."`
 	Discount     ListingsDiscountCmd     `cmd:"" help:"Set or finish a listing discount."`
-	Sponsor      ListingsSponsorCmd      `cmd:"" help:"Check sponsorship price or sponsor a listing (spends real OLX credits)."`
+	Sponsor      ListingsSponsorCmd      `cmd:"" help:"Check sponsorship price or sponsor a listing (spends real PIK credits)."`
 	Sync         ListingsSyncCmd         `cmd:"" help:"Synchronize a CSV/JSON/JSONL catalog sheet against your listings by SKU."`
-	PriceSuggest ListingsPriceSuggestCmd `cmd:"" name:"price-suggest" help:"Suggest competitive and fast-sale asking prices using live OLX market benchmarks."`
+	PriceSuggest ListingsPriceSuggestCmd `cmd:"" name:"price-suggest" help:"Suggest competitive and fast-sale asking prices using live PIK market benchmarks."`
 }
 
 // ListingWriteFlags holds the shared fields for `listings create` and `listings update`.
@@ -59,7 +59,7 @@ type ListingWriteFlags struct {
 	InputJSON        string   `name:"input-json" help:"Path to JSON payload file ('-' reads stdin); CLI flags override fields."`
 }
 
-func (f ListingWriteFlags) buildInput(ctx context.Context, gateway port.OlxGateway) (domain.ListingWriteInput, error) {
+func (f ListingWriteFlags) buildInput(ctx context.Context, gateway port.PikGateway) (domain.ListingWriteInput, error) {
 	var in domain.ListingWriteInput
 	if path := strings.TrimSpace(f.InputJSON); path != "" {
 		var raw []byte
@@ -173,7 +173,7 @@ type ListingsCreateCmd struct {
 	JSON              bool `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsCreateCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsCreateCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	wg, ok := port.AsWriteGateway(gateway)
 	if !ok {
@@ -198,13 +198,13 @@ type ListingsUpdateCmd struct {
 	HTTPFlags         `embed:""`
 	ListingWriteFlags `embed:""`
 	BulkFlags         `embed:""`
-	ID                string `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID                string `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	Batch             string `name:"batch" help:"Path to CSV, JSON, or JSONL batch update file."`
-	AllowPublish      bool   `name:"allow-publish" help:"Allow updating DRAFT/inactive listings in --batch (PUT auto-publishes them on OLX.ba)."`
+	AllowPublish      bool   `name:"allow-publish" help:"Allow updating DRAFT/inactive listings in --batch (PUT auto-publishes them on PIK)."`
 	JSON              bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsUpdateCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsUpdateCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if strings.TrimSpace(c.Batch) != "" {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --batch, not both")
@@ -237,12 +237,12 @@ func (c *ListingsUpdateCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 // ListingsPublishCmd publishes a DRAFT listing.
 type ListingsPublishCmd struct {
 	HTTPFlags `embed:""`
-	ID        string `arg:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" help:"Listing ID or PIK article URL."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsPublishCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
-	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "published", c.JSON, func(wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) {
+func (c *ListingsPublishCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "published", c.JSON, func(wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) {
 		return wg.PublishListing(ctx, id)
 	})
 }
@@ -251,12 +251,12 @@ func (c *ListingsPublishCmd) Run(ctx context.Context, gateway port.OlxGateway, o
 type ListingsDeleteCmd struct {
 	HTTPFlags `embed:""`
 	BulkFlags `embed:""`
-	ID        string `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	IDsFile   string `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin); always requires --yes or TTY confirmation."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsDeleteCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsDeleteCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if strings.TrimSpace(c.IDsFile) != "" {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --ids-file, not both")
@@ -289,12 +289,12 @@ func (c *ListingsDeleteCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 type ListingsFinishCmd struct {
 	HTTPFlags `embed:""`
 	BulkFlags `embed:""`
-	ID        string `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	IDsFile   string `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsFinishCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsFinishCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if strings.TrimSpace(c.IDsFile) != "" {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --ids-file, not both")
@@ -304,7 +304,7 @@ func (c *ListingsFinishCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 	if strings.TrimSpace(c.ID) == "" {
 		return fmt.Errorf("listing ID or --ids-file is required")
 	}
-	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "finished", c.JSON, func(wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) {
+	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "finished", c.JSON, func(wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) {
 		return wg.FinishListing(ctx, id)
 	})
 }
@@ -313,12 +313,12 @@ func (c *ListingsFinishCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 type ListingsHideCmd struct {
 	HTTPFlags `embed:""`
 	BulkFlags `embed:""`
-	ID        string `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	IDsFile   string `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsHideCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsHideCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if strings.TrimSpace(c.IDsFile) != "" {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --ids-file, not both")
@@ -328,7 +328,7 @@ func (c *ListingsHideCmd) Run(ctx context.Context, gateway port.OlxGateway, out 
 	if strings.TrimSpace(c.ID) == "" {
 		return fmt.Errorf("listing ID or --ids-file is required")
 	}
-	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "hidden", c.JSON, func(wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) {
+	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "hidden", c.JSON, func(wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) {
 		return wg.HideListing(ctx, id)
 	})
 }
@@ -337,12 +337,12 @@ func (c *ListingsHideCmd) Run(ctx context.Context, gateway port.OlxGateway, out 
 type ListingsUnhideCmd struct {
 	HTTPFlags `embed:""`
 	BulkFlags `embed:""`
-	ID        string `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	IDsFile   string `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsUnhideCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsUnhideCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if strings.TrimSpace(c.IDsFile) != "" {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --ids-file, not both")
@@ -352,7 +352,7 @@ func (c *ListingsUnhideCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 	if strings.TrimSpace(c.ID) == "" {
 		return fmt.Errorf("listing ID or --ids-file is required")
 	}
-	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "unhidden", c.JSON, func(wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) {
+	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "unhidden", c.JSON, func(wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) {
 		return wg.UnhideListing(ctx, id)
 	})
 }
@@ -361,7 +361,7 @@ func (c *ListingsUnhideCmd) Run(ctx context.Context, gateway port.OlxGateway, ou
 type ListingsRefreshCmd struct {
 	HTTPFlags     `embed:""`
 	BulkFlags     `embed:""`
-	ID            string `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID            string `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	All           bool   `name:"all" help:"Refresh all eligible active listings oldest-bumped first."`
 	FreeOnly      bool   `name:"free-only" default:"true" negatable:"" help:"With --all, strictly cap refreshes at remaining free quota (use --no-free-only to allow paid)."`
 	Category      int    `name:"category" help:"With --all, restrict to listings in this category ID."`
@@ -370,7 +370,7 @@ type ListingsRefreshCmd struct {
 	JSON          bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsRefreshCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsRefreshCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if c.All {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --all, not both")
@@ -380,7 +380,7 @@ func (c *ListingsRefreshCmd) Run(ctx context.Context, gateway port.OlxGateway, o
 	if strings.TrimSpace(c.ID) == "" {
 		return fmt.Errorf("listing ID or --all is required")
 	}
-	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "refreshed", c.JSON, func(wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) {
+	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "refreshed", c.JSON, func(wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) {
 		return wg.RefreshListing(ctx, id)
 	})
 }
@@ -394,12 +394,12 @@ type ListingsImageCmd struct {
 
 type ListingsImageUploadCmd struct {
 	HTTPFlags `embed:""`
-	ID        string   `arg:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string   `arg:"" help:"Listing ID or PIK article URL."`
 	Sources   []string `arg:"" help:"Local image paths or http(s):// image URLs."`
 	JSON      bool     `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsImageUploadCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsImageUploadCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	wg, ok := port.AsWriteGateway(gateway)
 	if !ok {
@@ -425,13 +425,13 @@ func (c *ListingsImageUploadCmd) Run(ctx context.Context, gateway port.OlxGatewa
 
 type ListingsImageDeleteCmd struct {
 	HTTPFlags `embed:""`
-	ID        string `arg:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" help:"Listing ID or PIK article URL."`
 	ImageID   string `arg:"" help:"Image ID to delete."`
 	Yes       bool   `name:"yes" short:"y" help:"Confirm image deletion without interactive prompt."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsImageDeleteCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsImageDeleteCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	wg, ok := port.AsWriteGateway(gateway)
 	if !ok {
@@ -453,12 +453,12 @@ func (c *ListingsImageDeleteCmd) Run(ctx context.Context, gateway port.OlxGatewa
 
 type ListingsImageMainCmd struct {
 	HTTPFlags `embed:""`
-	ID        string `arg:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" help:"Listing ID or PIK article URL."`
 	ImageID   string `arg:"" help:"Image ID to promote to main cover photo."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsImageMainCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsImageMainCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	wg, ok := port.AsWriteGateway(gateway)
 	if !ok {
@@ -484,7 +484,7 @@ type ListingsDiscountCmd struct {
 type ListingsDiscountSetCmd struct {
 	HTTPFlags `embed:""`
 	BulkFlags `embed:""`
-	ID        string   `arg:"" optional:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string   `arg:"" optional:"" help:"Listing ID or PIK article URL."`
 	IDsFile   string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	Price     *float64 `name:"price" help:"New final discounted price in KM (not the discount delta)."`
 	Percent   *float64 `name:"percent" help:"Discount percentage off current price (0-100, e.g. 10 for 10% off)."`
@@ -492,7 +492,7 @@ type ListingsDiscountSetCmd struct {
 	JSON      bool     `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsDiscountSetCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsDiscountSetCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if strings.TrimSpace(c.IDsFile) != "" {
 		if strings.TrimSpace(c.ID) != "" {
 			return fmt.Errorf("pass either a listing ID or --ids-file, not both")
@@ -538,12 +538,12 @@ func (c *ListingsDiscountSetCmd) Run(ctx context.Context, gateway port.OlxGatewa
 
 type ListingsDiscountFinishCmd struct {
 	HTTPFlags `embed:""`
-	ID        string `arg:"" help:"Listing ID or OLX.ba article URL."`
+	ID        string `arg:"" help:"Listing ID or PIK article URL."`
 	JSON      bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsDiscountFinishCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
-	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "discount finished", c.JSON, func(wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) {
+func (c *ListingsDiscountFinishCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	return runListingIDAction(ctx, gateway, out, c.HTTPFlags, c.ID, "discount finished", c.JSON, func(wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) {
 		return wg.FinishDiscount(ctx, id)
 	})
 }
@@ -551,7 +551,7 @@ func (c *ListingsDiscountFinishCmd) Run(ctx context.Context, gateway port.OlxGat
 // ListingsSponsorCmd groups dry-run price calculation and paid sponsorship purchase.
 type ListingsSponsorCmd struct {
 	Price ListingsSponsorPriceCmd `cmd:"" help:"Calculate sponsorship cost breakdown in KM without spending credits."`
-	Buy   ListingsSponsorBuyCmd   `cmd:"" help:"Sponsor a listing (spends real OLX credits; checks price first and requires --yes or TTY confirmation)."`
+	Buy   ListingsSponsorBuyCmd   `cmd:"" help:"Sponsor a listing (spends real PIK credits; checks price first and requires --yes or TTY confirmation)."`
 }
 
 type SponsorFlags struct {
@@ -573,11 +573,11 @@ func (f SponsorFlags) toDomain() domain.SponsorPriceRequest {
 type ListingsSponsorPriceCmd struct {
 	HTTPFlags    `embed:""`
 	SponsorFlags `embed:""`
-	ID           string `arg:"" help:"Listing ID or OLX.ba article URL."`
+	ID           string `arg:"" help:"Listing ID or PIK article URL."`
 	JSON         bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsSponsorPriceCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsSponsorPriceCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, ok := port.AsAccountGateway(gateway)
 	if !ok {
@@ -601,12 +601,12 @@ func (c *ListingsSponsorPriceCmd) Run(ctx context.Context, gateway port.OlxGatew
 type ListingsSponsorBuyCmd struct {
 	HTTPFlags    `embed:""`
 	SponsorFlags `embed:""`
-	ID           string `arg:"" help:"Listing ID or OLX.ba article URL."`
-	Yes          bool   `name:"yes" short:"y" help:"Confirm spending OLX credits without interactive prompt."`
+	ID           string `arg:"" help:"Listing ID or PIK article URL."`
+	Yes          bool   `name:"yes" short:"y" help:"Confirm spending PIK credits without interactive prompt."`
 	JSON         bool   `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsSponsorBuyCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsSponsorBuyCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	ag, hasAcct := port.AsAccountGateway(gateway)
 	wg, hasWrite := port.AsWriteGateway(gateway)
@@ -625,7 +625,7 @@ func (c *ListingsSponsorBuyCmd) Run(ctx context.Context, gateway port.OlxGateway
 	if !c.Yes {
 		printSponsorPrice(authStderr, id, price)
 	}
-	if err := confirmAction(c.Yes, fmt.Sprintf("Sponsor listing %d for %.2f KM of real OLX credits?", id, price.Total)); err != nil {
+	if err := confirmAction(c.Yes, fmt.Sprintf("Sponsor listing %d for %.2f KM of real PIK credits?", id, price.Total)); err != nil {
 		return err
 	}
 	res, err := wg.SponsorListing(ctx, id, req)
@@ -637,12 +637,12 @@ func (c *ListingsSponsorBuyCmd) Run(ctx context.Context, gateway port.OlxGateway
 
 func runListingIDAction(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	out io.Writer,
 	httpFlags HTTPFlags,
 	rawID, verb string,
 	asJSON bool,
-	fn func(port.OlxWriteGateway, int) (domain.ListingMutationResult, error),
+	fn func(port.PikWriteGateway, int) (domain.ListingMutationResult, error),
 ) error {
 	port.Configure(gateway, httpFlags.options())
 	wg, ok := port.AsWriteGateway(gateway)
@@ -717,7 +717,7 @@ func confirmAction(yes bool, prompt string) error {
 // ListingsPriceSuggestCmd benchmarks a listing or synthetic spec against live market ads.
 type ListingsPriceSuggestCmd struct {
 	HTTPFlags     `embed:""`
-	ID            string   `arg:"" optional:"" help:"Draft or active listing ID or OLX.ba URL."`
+	ID            string   `arg:"" optional:"" help:"Draft or active listing ID or PIK URL."`
 	Title         string   `name:"title" help:"Listing title (for pre-creation estimates or override)."`
 	CategoryID    int      `name:"category-id" short:"c" help:"Category ID."`
 	BrandID       int      `name:"brand-id" help:"Brand ID."`
@@ -733,7 +733,7 @@ type ListingsPriceSuggestCmd struct {
 	JSON          bool     `name:"json" help:"Emit JSON output."`
 }
 
-func (c *ListingsPriceSuggestCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsPriceSuggestCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 	res, err := service.SuggestListingPrice(ctx, gateway, service.PriceSuggestRequest{
 		IDOrURL:       c.ID,

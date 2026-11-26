@@ -40,7 +40,7 @@ type CompleteCmd struct {
 	Args []string `arg:"" optional:"" help:"Completion tokens: <shell> [prior...] <cur>."`
 }
 
-func (c *CompleteCmd) Run(_ context.Context, k *kong.Kong, gateway port.OlxGateway, out io.Writer) error {
+func (c *CompleteCmd) Run(_ context.Context, k *kong.Kong, gateway port.PikGateway, out io.Writer) error {
 	if len(c.Args) < 2 {
 		return nil
 	}
@@ -77,7 +77,7 @@ func sanitizeDesc(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func completeTokens(app *kong.Application, gateway port.OlxGateway, prior []string, cur string) []completionItem {
+func completeTokens(app *kong.Application, gateway port.PikGateway, prior []string, cur string) []completionItem {
 	if app == nil || app.Node == nil {
 		return nil
 	}
@@ -288,7 +288,7 @@ func flagNameCompletions(node *kong.Node, cur string) []completionItem {
 	return items
 }
 
-func flagValueCompletions(node *kong.Node, f *kong.Flag, gateway port.OlxGateway, prefix string) []completionItem {
+func flagValueCompletions(node *kong.Node, f *kong.Flag, gateway port.PikGateway, prefix string) []completionItem {
 	var raw []completionItem
 	if f.Enum != "" {
 		for _, v := range strings.Split(f.Enum, ",") {
@@ -389,7 +389,7 @@ func valuesToItems(vals ...string) []completionItem {
 	return items
 }
 
-func profileCompletions(gateway port.OlxGateway) []completionItem {
+func profileCompletions(gateway port.PikGateway) []completionItem {
 	seen := map[string]bool{}
 	var items []completionItem
 	if pg, ok := port.AsProfileGateway(gateway); ok {

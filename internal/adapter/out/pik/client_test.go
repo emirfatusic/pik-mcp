@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -89,7 +89,7 @@ func TestClientRetries429And5xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 	opts := port.DefaultHTTPOptions()
 	opts.NoCache = true
 	opts.RPS = 100
@@ -120,7 +120,7 @@ func TestClientFailsFastOnLongRetryAfter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 	opts := port.DefaultHTTPOptions()
 	opts.NoCache = true
 	opts.RPS = 100
@@ -284,8 +284,8 @@ func TestClientDiscoveryEndpoints(t *testing.T) {
 }
 
 func TestLiveSearch(t *testing.T) {
-	if os.Getenv("OLX_LIVE_TESTS") == "" {
-		t.Skip("set OLX_LIVE_TESTS=1 to run live OLX API contract tests")
+	if os.Getenv("PIK_LIVE_TESTS") == "" {
+		t.Skip("set PIK_LIVE_TESTS=1 to run live PIK API contract tests")
 	}
 	client := NewClient()
 	ctx := context.Background()
@@ -314,8 +314,8 @@ func TestLiveSearch(t *testing.T) {
 }
 
 func TestLiveListingAndTaxonomyContracts(t *testing.T) {
-	if os.Getenv("OLX_LIVE_TESTS") == "" {
-		t.Skip("set OLX_LIVE_TESTS=1 to run live OLX API contract tests")
+	if os.Getenv("PIK_LIVE_TESTS") == "" {
+		t.Skip("set PIK_LIVE_TESTS=1 to run live PIK API contract tests")
 	}
 	client := NewClient()
 	ctx := context.Background()

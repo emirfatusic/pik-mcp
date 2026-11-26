@@ -26,7 +26,7 @@ func matchArtikalID(s string) (int, bool) {
 }
 
 // ParseListingID extracts a positive numeric listing ID from either a bare
-// integer ("79571154") or an OLX.ba article URL
+// integer ("79571154") or a PIK article URL
 // ("https://olx.ba/artikal/79571154", "https://olx.ba/artikal/79571154/slug",
 // "https://olx.ba/artikal/laptop-lenovo-i5-1235u-79571154").
 func ParseListingID(raw string) (int, error) {
@@ -41,14 +41,16 @@ func ParseListingID(raw string) (int, error) {
 		return id, nil
 	}
 
-	// Accept scheme-less olx.ba/artikal/<id> as well as full http(s) URLs.
+	// Accept scheme-less olx.ba/artikal/<id> or pik.ba/artikal/<id> as well as full http(s) URLs.
 	candidate := s
-	if !strings.Contains(candidate, "://") && strings.Contains(strings.ToLower(candidate), "olx.ba/") {
+	lowerCandidate := strings.ToLower(candidate)
+	if !strings.Contains(candidate, "://") && (strings.Contains(lowerCandidate, "olx.ba/") || strings.Contains(lowerCandidate, "pik.ba/")) {
 		candidate = "https://" + candidate
 	}
 	if u, err := url.Parse(candidate); err == nil && (u.Scheme != "" || strings.HasPrefix(u.Path, "/artikal/")) {
-		if u.Host != "" && !strings.Contains(strings.ToLower(u.Host), "olx.ba") {
-			return 0, fmt.Errorf("unsupported URL host %q (expected olx.ba)", u.Host)
+		lowerHost := strings.ToLower(u.Host)
+		if u.Host != "" && !strings.Contains(lowerHost, "olx.ba") && !strings.Contains(lowerHost, "pik.ba") {
+			return 0, fmt.Errorf("unsupported URL host %q (expected olx.ba or pik.ba)", u.Host)
 		}
 		if id, ok := matchArtikalID(u.Path); ok {
 			return id, nil
@@ -57,5 +59,5 @@ func ParseListingID(raw string) (int, error) {
 	if id, ok := matchArtikalID(s); ok {
 		return id, nil
 	}
-	return 0, fmt.Errorf("invalid listing ID or OLX URL %q", raw)
+	return 0, fmt.Errorf("invalid listing ID or PIK URL %q", raw)
 }

@@ -135,7 +135,7 @@ type PriceHistory struct {
 	HasDiscount bool     `json:"has_discount"`
 }
 
-// PriceChangeEntry is one historical price change recorded by OLX on a listing.
+// PriceChangeEntry is one historical price change recorded by PIK on a listing.
 type PriceChangeEntry struct {
 	Price     float64 `json:"price"`
 	AmountEUR float64 `json:"amount_eur"`
@@ -714,7 +714,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 	return doc
 }
 
-// StampFetch records when the item was fetched from OLX (or cache) onto the item
+// StampFetch records when the item was fetched from PIK (or cache) onto the item
 // and any embedded DetailDoc.
 func (item *SearchItem) StampFetch(fetchedAt time.Time, fromCache bool) {
 	if item == nil || fetchedAt.IsZero() {
@@ -730,7 +730,7 @@ func (item *SearchItem) StampFetch(fetchedAt time.Time, fromCache bool) {
 	}
 }
 
-// StampFetch records when the detail was fetched from OLX (or cache).
+// StampFetch records when the detail was fetched from PIK (or cache).
 func (doc *DetailDoc) StampFetch(fetchedAt time.Time, fromCache bool) {
 	if doc == nil || fetchedAt.IsZero() {
 		return

@@ -74,7 +74,7 @@ func (g *discoveryFakeGateway) UserListings(_ context.Context, username string, 
 	}, nil
 }
 
-var _ port.OlxDiscoveryGateway = (*discoveryFakeGateway)(nil)
+var _ port.PikDiscoveryGateway = (*discoveryFakeGateway)(nil)
 
 func TestCategoriesCmdDiscoveryFlags(t *testing.T) {
 	gw := &discoveryFakeGateway{}
@@ -151,8 +151,8 @@ func TestLocationsCitiesAndSellerCmds(t *testing.T) {
 	}
 
 	buf.Reset()
-	if code := Run(ctx, []string{"olx", "seller", "testshop", "--json", "--fields", "id,title,city"}, gw, &buf); code != 0 {
-		t.Fatalf("olx seller failed with code %d", code)
+	if code := Run(ctx, []string{"pik", "seller", "testshop", "--json", "--fields", "id,title,city"}, gw, &buf); code != 0 {
+		t.Fatalf("pik seller failed with code %d", code)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {

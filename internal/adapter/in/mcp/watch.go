@@ -219,11 +219,11 @@ func watchHistoryStoreForRequest(ctx context.Context, req *mcpsdk.CallToolReques
 	return store.HistoryStore(), nil
 }
 
-func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
+func registerWatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "watch_list",
 		Title:       "List saved watches",
-		Description: "List saved OLX.ba search watches with listing counts, last run timestamps, deal thresholds, and unseen event counts. Pass name to also inspect unseen matches/price drops.",
+		Description: "List saved PIK search watches with listing counts, last run timestamps, deal thresholds, and unseen event counts. Pass name to also inspect unseen matches/price drops.",
 		Annotations: &mcpsdk.ToolAnnotations{
 			Title:           "List saved watches",
 			ReadOnlyHint:    true,
@@ -260,7 +260,7 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "watch_add",
 		Title:       "Save a search watch",
-		Description: "Save a named OLX.ba search watch to track new listings, price changes, and removed ads over time. Accepts structured filters (keyword, category_id, price_to, fuel, etc.) or CLI-style search flags, plus optional min_discount (%) to flag below-market deals.",
+		Description: "Save a named PIK search watch to track new listings, price changes, and removed ads over time. Accepts structured filters (keyword, category_id, price_to, fuel, etc.) or CLI-style search flags, plus optional min_discount (%) to flag below-market deals.",
 		Annotations: &mcpsdk.ToolAnnotations{
 			Title:           "Save a search watch",
 			ReadOnlyHint:    false,
@@ -298,7 +298,7 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.OlxGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "watch_run",
 		Title:       "Run saved watch(es)",
-		Description: "Run one saved watch by name or all saved watches (all=true) against OLX.ba, diff against the previous snapshot, optionally flag deals beating the market median by min_discount %, and persist the updated state.",
+		Description: "Run one saved watch by name or all saved watches (all=true) against PIK, diff against the previous snapshot, optionally flag deals beating the market median by min_discount %, and persist the updated state.",
 		Annotations: &mcpsdk.ToolAnnotations{
 			Title:           "Run saved watch(es)",
 			ReadOnlyHint:    false,

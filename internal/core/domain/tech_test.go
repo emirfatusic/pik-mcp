@@ -20,7 +20,7 @@ func TestIsTechCategory(t *testing.T) {
 	}
 }
 
-func TestExtractTechSpecs_RealOLXTitles(t *testing.T) {
+func TestExtractTechSpecs_RealPikTitles(t *testing.T) {
 	intP := func(v int) *int { return &v }
 	fltP := func(v float64) *float64 { return &v }
 

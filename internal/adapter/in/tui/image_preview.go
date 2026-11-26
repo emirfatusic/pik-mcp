@@ -178,7 +178,7 @@ func defaultImagePreviewEngine() *imagePreviewEngine {
 	defaultImgEngineOnce.Do(func() {
 		cacheDir := ""
 		if base, err := os.UserCacheDir(); err == nil && base != "" {
-			cacheDir = filepath.Join(base, "olx-ba", "images")
+			cacheDir = filepath.Join(base, "pik", "images")
 		}
 		defaultImgEngine = newImagePreviewEngine(cacheDir, nil)
 	})

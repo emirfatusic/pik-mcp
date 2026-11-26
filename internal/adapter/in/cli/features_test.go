@@ -40,7 +40,7 @@ func TestSearchCmdAttrCommaPreservedByKong(t *testing.T) {
 	}
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "-c", "39",
+		"pik", "search", "-c", "39",
 		"--attr", "display-incha:14,14.1",
 		"--attr", "ssd-kapacitet-gb>=256",
 		"--attr", "ssd-kapacitet-gb<=512",
@@ -188,7 +188,7 @@ func TestSimilarCmdRanksAndAcceptsURL(t *testing.T) {
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "similar", "https://olx.ba/artikal/79571154",
+		"pik", "similar", "https://olx.ba/artikal/79571154",
 		"--limit", "1", "--json",
 	}, gw, &out)
 	if code != 0 {
@@ -219,7 +219,7 @@ func TestSearchCategoryByNameAndNearSortOnly(t *testing.T) {
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "ps2",
+		"pik", "search", "ps2",
 		"-c", "Automobili",
 		"--near", "44.5384,18.6671",
 		"--sort-by", "distance",
@@ -254,15 +254,15 @@ func TestSearchDeliverySummaryAndRegexExclude(t *testing.T) {
 			Meta: domain.SearchMeta{Total: 3, LastPage: 1},
 		},
 		listing: map[int]domain.ListingDetail{
-			1: {ID: 1, Title: "PlayStation 2 slim", Price: 35, Available: true, Status: "active", Shipping: "olx", Additional: domain.Additional{Description: "Sve ispravno, brza posta"}},
-			2: {ID: 2, Title: "PlayStation 2 neispravan", Price: 20, Available: true, Status: "active", Shipping: "olx", Additional: domain.Additional{Description: "Za dijelove"}},
+			1: {ID: 1, Title: "PlayStation 2 slim", Price: 35, Available: true, Status: "active", Shipping: "pik", Additional: domain.Additional{Description: "Sve ispravno, brza posta"}},
+			2: {ID: 2, Title: "PlayStation 2 neispravan", Price: 20, Available: true, Status: "active", Shipping: "pik", Additional: domain.Additional{Description: "Za dijelove"}},
 			3: {ID: 3, Title: "PlayStation 2 fat", Price: 30, Available: true, Status: "active", Additional: domain.Additional{Description: "Samo licno"}},
 		},
 	}
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "ps2",
+		"pik", "search", "ps2",
 		"--delivery",
 		"--summary",
 		"--exclude-title", "/neisprav|dijelov/",
@@ -304,7 +304,7 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search",
+		"pik", "search",
 		"--title-regex", "/1235u/",
 		"--json",
 	}, gw, &out)
@@ -323,7 +323,7 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 
 	var countOut bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "search", "--fast-count",
+		"pik", "search", "--fast-count",
 	}, gw, &countOut)
 	if code != 0 {
 		t.Fatalf("fast-count exit code = %d", code)
@@ -334,7 +334,7 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 
 	var idsOut bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "search", "--title-regex", "/1235u/", "--ids-only",
+		"pik", "search", "--title-regex", "/1235u/", "--ids-only",
 	}, gw, &idsOut)
 	if code != 0 {
 		t.Fatalf("ids-only exit code = %d", code)
@@ -345,7 +345,7 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 
 	var jsonlOut bytes.Buffer
 	code = Run(context.Background(), []string{
-		"olx", "search", "--no-dedupe", "--jsonl",
+		"pik", "search", "--no-dedupe", "--jsonl",
 	}, gw, &jsonlOut)
 	if code != 0 {
 		t.Fatalf("streaming jsonl exit code = %d", code)
@@ -360,8 +360,8 @@ func TestSearchTitleRegexAndFastCount(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "streaming", args: []string{"olx", "search", "--no-dedupe", "--jsonl", "--slim"}},
-		{name: "buffered", args: []string{"olx", "search", "--jsonl", "--slim"}},
+		{name: "streaming", args: []string{"pik", "search", "--no-dedupe", "--jsonl", "--slim"}},
+		{name: "buffered", args: []string{"pik", "search", "--jsonl", "--slim"}},
 	} {
 		var slimOut bytes.Buffer
 		if code := Run(context.Background(), tc.args, gw, &slimOut); code != 0 {
@@ -399,7 +399,7 @@ func TestFieldsAutoHydrateUpdatedAtAndSellerUsername(t *testing.T) {
 
 	var jsonOut bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "search", "zbook", "--fields", "id,updated_at,seller.username,seller_type", "--json",
+		"pik", "search", "zbook", "--fields", "id,updated_at,seller.username,seller_type", "--json",
 	}, gw, &jsonOut)
 	if code != 0 {
 		t.Fatalf("Run exit code = %d", code)
@@ -421,7 +421,7 @@ func TestFieldsAutoHydrateUpdatedAtAndSellerUsername(t *testing.T) {
 
 	// Non-vehicle results should use compact general columns instead of car columns.
 	var tblOut bytes.Buffer
-	code = Run(context.Background(), []string{"olx", "search", "zbook"}, gw, &tblOut)
+	code = Run(context.Background(), []string{"pik", "search", "zbook"}, gw, &tblOut)
 	if code != 0 {
 		t.Fatalf("table Run exit code = %d", code)
 	}
@@ -461,7 +461,7 @@ func TestSimilarCmdQueryModeAndPriceStats(t *testing.T) {
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "similar",
+		"pik", "similar",
 		"--query", "HP ZBook 15 G4 i7-7700HQ",
 		"--include-sold",
 		"--exclude-noise",
@@ -528,7 +528,7 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 			{ID: 6, Title: "Golf nil", Price: domain.PriceInfo{Amount: 15000}, CreatedAt: nil},
 		}
 		var buf bytes.Buffer
-		printAds(&buf, items, domain.PageStats{CurrentPage: 1, Pages: 1, Total: 6}, "olx search", opts, []string{"id", "title", "age"}, true)
+		printAds(&buf, items, domain.PageStats{CurrentPage: 1, Pages: 1, Total: 6}, "pik search", opts, []string{"id", "title", "age"}, true)
 		out := buf.String()
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		if len(lines) < 7 {
@@ -560,7 +560,7 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 		}
 
 		var tblOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "golf"}, gw, &tblOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "golf"}, gw, &tblOut); code != 0 {
 			t.Fatalf("table Run exit code = %d\n%s", code, tblOut.String())
 		}
 		tblLines := strings.Split(strings.TrimSpace(tblOut.String()), "\n")
@@ -574,7 +574,7 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 		wantISO := twoDaysAgo.UTC().Format(time.RFC3339)
 
 		var jsonOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "golf", "--json"}, gw, &jsonOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "golf", "--json"}, gw, &jsonOut); code != 0 {
 			t.Fatalf("json Run exit code = %d\n%s", code, jsonOut.String())
 		}
 		var doc struct {
@@ -594,7 +594,7 @@ func TestRelativeAgeColumnAndSchemaPreservation(t *testing.T) {
 		}
 
 		var jsonlOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "golf", "--jsonl"}, gw, &jsonlOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "golf", "--jsonl"}, gw, &jsonlOut); code != 0 {
 			t.Fatalf("jsonl Run exit code = %d\n%s", code, jsonlOut.String())
 		}
 		var lineItem map[string]any

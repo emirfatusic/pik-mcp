@@ -17,7 +17,7 @@ import (
 
 var isStderrTermFn = func() bool { return term.IsTerminal(os.Stderr.Fd()) }
 
-// SearchCmd searches listings on OLX.ba. Filters accept IDs or human names
+// SearchCmd searches listings on PIK. Filters accept IDs or human names
 // (cantons/cities/brands/models); validated attribute filters are echoed.
 type SearchCmd struct {
 	OutputFlags `embed:""`
@@ -125,7 +125,7 @@ func (c *SearchCmd) errOut() io.Writer {
 	return os.Stderr
 }
 
-func (c *SearchCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *SearchCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	if c.HydrateTop < 0 {
 		return fmt.Errorf("--hydrate-top must be zero or positive")
 	}
@@ -445,7 +445,7 @@ func (c *SearchCmd) effectiveRadius() float64 {
 	return 50
 }
 
-func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.OlxGateway, res *resolver) (searchPlan, error) {
+func (c *SearchCmd) buildPlan(ctx context.Context, gateway port.PikGateway, res *resolver) (searchPlan, error) {
 	keywords := splitOrKeywords(c.Keyword, c.Or)
 	firstKeyword := ""
 	if len(keywords) > 0 {
@@ -855,7 +855,7 @@ func (c *SearchCmd) paginationPlan(plan searchPlan) (earlyStop bool, fullFetchRe
 	return earlyStop, fullFetchReasons
 }
 
-func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.OlxGateway, res *resolver, plan searchPlan, earlyStop bool) ([]domain.Ad, domain.PageStats, error) {
+func (c *SearchCmd) fetchAll(ctx context.Context, gateway port.PikGateway, res *resolver, plan searchPlan, earlyStop bool) ([]domain.Ad, domain.PageStats, error) {
 	kws := plan.keywords
 	if len(kws) == 0 {
 		kws = []string{plan.q.Keyword}
@@ -939,7 +939,7 @@ func searchProgressLabel(cat *int, multiCat bool, kw string, multiKw bool) strin
 	return fmt.Sprintf("search [%s]", strings.Join(parts, " "))
 }
 
-func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, res *resolver, plan searchPlan, q domain.SearchQuery, label string, earlyStop bool) ([]domain.Ad, domain.PageStats, error) {
+func (c *SearchCmd) fetch(ctx context.Context, gateway port.PikGateway, res *resolver, plan searchPlan, q domain.SearchQuery, label string, earlyStop bool) ([]domain.Ad, domain.PageStats, error) {
 	all := (c.All || c.MaxPages > 0 || c.Limit > 0 || c.Facets != "" || c.Count) && !c.FastCount
 	tty := isStderrTermFn()
 	page := q.Page
@@ -1017,7 +1017,7 @@ func (c *SearchCmd) fetch(ctx context.Context, gateway port.OlxGateway, res *res
 	return ads, stats, nil
 }
 
-func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.OlxGateway, res *resolver, plan searchPlan, out io.Writer) error {
+func (c *SearchCmd) streamJSONL(ctx context.Context, gateway port.PikGateway, res *resolver, plan searchPlan, out io.Writer) error {
 	target, err := openOutput(c.OutputFlags, out)
 	if err != nil {
 		return err
@@ -1204,7 +1204,7 @@ func validateSort(c *SearchCmd) error {
 	return nil
 }
 
-func (c *SearchCmd) printExplain(errOut io.Writer, gateway port.OlxGateway, plan searchPlan, earlyStop bool, fullFetchReasons []string) {
+func (c *SearchCmd) printExplain(errOut io.Writer, gateway port.PikGateway, plan searchPlan, earlyStop bool, fullFetchReasons []string) {
 	if url, ok := port.ExplainSearch(gateway, plan.q); ok {
 		fmt.Fprintf(errOut, "GET %s\n", url)
 	}
@@ -1280,11 +1280,11 @@ func formatReports(reports []domain.FilterReport) string {
 
 // hydrate fetches details for every ad. Failures are per-item: the run
 // continues and the item simply has no detail section.
-func hydrate(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool) map[int]*domain.ListingDetail {
+func hydrate(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, verbose bool) map[int]*domain.ListingDetail {
 	return hydrateTo(ctx, gateway, ads, verbose, os.Stderr)
 }
 
-func hydrateTo(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, verbose bool, errOut io.Writer) map[int]*domain.ListingDetail {
+func hydrateTo(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, verbose bool, errOut io.Writer) map[int]*domain.ListingDetail {
 	showProgress := len(ads) > 20
 	tty := isStderrTermFn()
 	out := service.HydrateDetails(
@@ -1418,7 +1418,7 @@ func brandIDsOr(ids []int, values []string) []int {
 // commandLine reconstructs the invocation for pagination hints.
 func (c *SearchCmd) commandLine() string {
 	var b strings.Builder
-	b.WriteString("olx search")
+	b.WriteString("pik search")
 	if c.Keyword != "" {
 		b.WriteByte(' ')
 		if strings.ContainsAny(c.Keyword, " \t") {

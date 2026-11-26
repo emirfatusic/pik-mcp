@@ -35,7 +35,7 @@ func WatchHistoryDirForWatchPath(watchPath string) string {
 }
 
 // DefaultWatchHistoryDir returns the default watch-history directory,
-// honoring OLX_CONFIG_DIR alongside watches.json.
+// honoring PIK_CONFIG_DIR alongside watches.json.
 func DefaultWatchHistoryDir() (string, error) {
 	watchPath, err := DefaultWatchPath()
 	if err != nil {

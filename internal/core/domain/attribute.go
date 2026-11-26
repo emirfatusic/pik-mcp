@@ -167,7 +167,7 @@ type AttributeFilter struct {
 }
 
 // NeedsClientCheck reports whether this filter cannot be fully enforced by the
-// OLX search API alone (for example strict < / >, unfilterable attributes, or
+// PIK search API alone (for example strict < / >, unfilterable attributes, or
 // free-text string attributes).
 func (f AttributeFilter) NeedsClientCheck() bool {
 	return f.StrictMin || f.StrictMax || !f.Descriptor.Filterable || (f.Descriptor.Type == "string" && len(f.Descriptor.Values) == 0)

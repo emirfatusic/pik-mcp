@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
 func TestCLIListingsAutoRefresh(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
-	t.Setenv("OLX_TOKEN", "tok-cli-autorefresh")
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_TOKEN", "tok-cli-autorefresh")
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	origStderr := authStderr
@@ -68,13 +68,13 @@ func TestCLIListingsAutoRefresh(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	t.Setenv("OLX_BASE_URL", srv.URL)
-	newGateway := func() *olx.Client {
+	t.Setenv("PIK_BASE_URL", srv.URL)
+	newGateway := func() *pik.Client {
 		opts := port.DefaultHTTPOptions()
 		opts.BaseURL = srv.URL
 		opts.NoCache = true
 		opts.RPS = 50
-		c := olx.NewClient()
+		c := pik.NewClient()
 		c.Configure(opts)
 		return c
 	}
@@ -82,7 +82,7 @@ func TestCLIListingsAutoRefresh(t *testing.T) {
 	// 1. Dry-run preview
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "listings", "auto-refresh", "--once", "--dry-run", "--reserve-free", "1", "--min-age", "48h", "--json", "--no-cache",
+		"pik", "listings", "auto-refresh", "--once", "--dry-run", "--reserve-free", "1", "--min-age", "48h", "--json", "--no-cache",
 	}, newGateway(), &out)
 	if code != 0 {
 		t.Fatalf("dry-run exited %d: %s", code, out.String())
@@ -104,7 +104,7 @@ func TestCLIListingsAutoRefresh(t *testing.T) {
 	// 2. Live run with --reserve-free 2 (budget=1), --webhook, and --profile shop
 	out.Reset()
 	code = Run(context.Background(), []string{
-		"olx", "--profile", "shop", "listings", "auto-refresh", "--once",
+		"pik", "--profile", "shop", "listings", "auto-refresh", "--once",
 		"--reserve-free", "2", "--min-age", "48h", "--json", "--no-cache",
 		"--webhook", webhookSrv.URL, "--webhook-format", "json",
 	}, newGateway(), &out)
@@ -132,7 +132,7 @@ func TestCLIListingsAutoRefresh(t *testing.T) {
 	// 3. Invalid flags (--once + --interval)
 	out.Reset()
 	code = Run(context.Background(), []string{
-		"olx", "listings", "auto-refresh", "--once", "--interval", "1h",
+		"pik", "listings", "auto-refresh", "--once", "--interval", "1h",
 	}, newGateway(), &out)
 	if code == 0 {
 		t.Fatal("expected non-zero exit when both --once and --interval are provided")
@@ -144,7 +144,7 @@ func TestCLIListingsAutoRefresh(t *testing.T) {
 	defer cancel()
 	cancelOnWrite := &cancelWriter{w: &out, cancel: cancel}
 	code = Run(dctx, []string{
-		"olx", "listings", "auto-refresh", "--interval", "50ms", "--dry-run", "--no-cache",
+		"pik", "listings", "auto-refresh", "--interval", "50ms", "--dry-run", "--no-cache",
 	}, newGateway(), cancelOnWrite)
 	if code != 0 {
 		t.Fatalf("daemon mode exited %d: %s", code, out.String())

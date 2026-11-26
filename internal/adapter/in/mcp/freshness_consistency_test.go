@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
@@ -66,7 +66,7 @@ func TestMCPPriceChangeBypassCacheAndSearchDetailConsistency(t *testing.T) {
 	defer srv.Close()
 
 	// Enable disk cache (15m TTL) to verify MCP fresh=true bypasses stale cache.
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		CacheDir:    t.TempDir(),
 		CacheTTL:    15 * time.Minute,

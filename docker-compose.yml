@@ -12,15 +12,15 @@ services:
       - "127.0.0.1:${MCP_PORT:-8080}:8080"
     environment:
       TZ: ${TZ:-Europe/Sarajevo}
-      OLX_PROFILE: ${OLX_PROFILE:-}
-      OLX_TOKEN: ${OLX_TOKEN:-}
-      OLX_USERNAME: ${OLX_USERNAME:-}
-      OLX_PASSWORD: ${OLX_PASSWORD:-}
-      OLX_AUTH_PUBLIC: ${OLX_AUTH_PUBLIC:-1}
-      OLX_MCP_PUBLIC_URL: ${OLX_MCP_PUBLIC_URL:-}
-      OLX_MCP_BEARER_TOKEN: ${OLX_MCP_BEARER_TOKEN:-}
-      OLX_NO_ELICIT: ${OLX_NO_ELICIT:-}
-      OLX_ELICIT_TIMEOUT_MS: ${OLX_ELICIT_TIMEOUT_MS:-}
+      PIK_PROFILE: ${PIK_PROFILE:-}
+      PIK_TOKEN: ${PIK_TOKEN:-}
+      PIK_USERNAME: ${PIK_USERNAME:-}
+      PIK_PASSWORD: ${PIK_PASSWORD:-}
+      PIK_AUTH_PUBLIC: ${PIK_AUTH_PUBLIC:-1}
+      PIK_MCP_PUBLIC_URL: ${PIK_MCP_PUBLIC_URL:-}
+      PIK_MCP_BEARER_TOKEN: ${PIK_MCP_BEARER_TOKEN:-}
+      PIK_NO_ELICIT: ${PIK_NO_ELICIT:-}
+      PIK_ELICIT_TIMEOUT_MS: ${PIK_ELICIT_TIMEOUT_MS:-}
     command:
       - mcp
       - --http
@@ -31,7 +31,7 @@ services:
       # If you don't use a named Cloudflare tunnel (CLOUDFLARE_TUNNEL_TOKEN),
       # add "--tunnel" above (with INSTALL_CLOUDFLARED=true) for an ephemeral trycloudflare.com URL.
     volumes:
-      - olx-data:/data
+      - pik-data:/data
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "8080"]
       interval: 30s
@@ -58,4 +58,4 @@ services:
         max-file: "3"
 
 volumes:
-  olx-data:
+  pik-data:

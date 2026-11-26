@@ -70,7 +70,7 @@ func (g *editorTestGateway) Cities(_ context.Context, cantonID int) ([]domain.Ci
 	return g.cities[cantonID], nil
 }
 
-// OlxDiscoveryGateway implementation.
+// PikDiscoveryGateway implementation.
 func (g *editorTestGateway) SuggestCategories(_ context.Context, _ string) ([]domain.CategorySuggestion, error) {
 	return g.suggestions, nil
 }
@@ -99,7 +99,7 @@ func (g *editorTestGateway) UserListings(_ context.Context, _ string, _ int) (do
 	return domain.SearchResult{}, nil
 }
 
-// OlxWriteGateway overrides.
+// PikWriteGateway overrides.
 func (g *editorTestGateway) CreateListing(_ context.Context, in domain.ListingWriteInput) (domain.ListingMutationResult, error) {
 	g.callLog = append(g.callLog, "create")
 	g.createdInputs = append(g.createdInputs, in)

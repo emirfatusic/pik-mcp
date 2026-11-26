@@ -53,17 +53,17 @@ RUN set -eux; \
     apt-get purge -y --auto-remove curl; \
     rm -rf /var/lib/apt/lists/*
 
-RUN groupadd -g 1000 olx && \
-    useradd -u 1000 -g 1000 -m -s /bin/sh olx && \
-    mkdir -p /data/config/olx-ba /data/cache/olx-ba && \
+RUN groupadd -g 1000 pik && \
+    useradd -u 1000 -g 1000 -m -s /bin/sh pik && \
+    mkdir -p /data/config/pik /data/cache/pik && \
     chown -R 1000:1000 /data
 
 COPY --from=builder /out/pik /usr/local/bin/pik
 
-USER olx
+USER pik
 WORKDIR /data
 
-ENV HOME=/home/olx \
+ENV HOME=/home/pik \
     XDG_CONFIG_HOME=/data/config \
     XDG_CACHE_HOME=/data/cache
 

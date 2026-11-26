@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -104,21 +104,21 @@ func (s *authState) activeProfileName() (string, error) {
 	if explicit {
 		return ValidateProfileName(profile)
 	}
-	return ValidateProfileName(os.Getenv("OLX_PROFILE"))
+	return ValidateProfileName(os.Getenv("PIK_PROFILE"))
 }
 
 func configDir() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR")); dir != "" {
 		return dir, nil
 	}
-	if dir := strings.TrimSpace(os.Getenv("OLX_MCP_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_MCP_CONFIG_DIR")); dir != "" {
 		return dir, nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve config directory: %w", err)
 	}
-	return filepath.Join(base, "olx-ba"), nil
+	return filepath.Join(base, "pik"), nil
 }
 
 func authFilePathForProfile(profile string) (path string, resolved string, err error) {
@@ -145,7 +145,7 @@ func (c *Client) authFilePath() (path string, profile string, err error) {
 }
 
 // SetProfile implements port.ProfileConfigurable. Passing an empty string clears
-// any explicit profile override and falls back to OLX_PROFILE / "default".
+// any explicit profile override and falls back to PIK_PROFILE / "default".
 func (c *Client) SetProfile(profile string) error {
 	trimmed := strings.TrimSpace(profile)
 	var normalized string
@@ -161,7 +161,7 @@ func (c *Client) SetProfile(profile string) error {
 	defer c.auth.mu.Unlock()
 	prev := c.auth.profile
 	if !c.auth.profileExplicit {
-		if envProf, err := ValidateProfileName(os.Getenv("OLX_PROFILE")); err == nil {
+		if envProf, err := ValidateProfileName(os.Getenv("PIK_PROFILE")); err == nil {
 			prev = envProf
 		} else {
 			prev = DefaultProfileName
@@ -171,7 +171,7 @@ func (c *Client) SetProfile(profile string) error {
 	if trimmed == "" {
 		c.auth.profileExplicit = false
 		c.auth.profile = ""
-		if envProf, err := ValidateProfileName(os.Getenv("OLX_PROFILE")); err == nil {
+		if envProf, err := ValidateProfileName(os.Getenv("PIK_PROFILE")); err == nil {
 			next = envProf
 		} else {
 			next = DefaultProfileName
@@ -190,7 +190,7 @@ func (c *Client) SetProfile(profile string) error {
 	return nil
 }
 
-// ListProfiles implements port.OlxProfileGateway.
+// ListProfiles implements port.PikProfileGateway.
 func (c *Client) ListProfiles() ([]domain.AuthProfileInfo, error) {
 	dir, err := configDir()
 	if err != nil {
@@ -342,8 +342,8 @@ func (s *authState) clear() {
 	s.memSavedAt = nil
 }
 
-// ExchangeCredentials implements port.OlxCredentialExchanger. It exchanges
-// username/password for an OLX.ba bearer token and profile without mutating
+// ExchangeCredentials implements port.PikCredentialExchanger. It exchanges
+// username/password for a PIK bearer token and profile without mutating
 // global client auth state or writing auth.json.
 func (c *Client) ExchangeCredentials(ctx context.Context, username, password, deviceName string) (string, domain.UserProfile, error) {
 	username = strings.TrimSpace(username)
@@ -372,7 +372,7 @@ func (c *Client) ExchangeCredentials(ctx context.Context, username, password, de
 	return res.Token, profile, nil
 }
 
-// VerifyToken implements port.OlxTokenVerifier. It validates an OLX.ba bearer
+// VerifyToken implements port.PikTokenVerifier. It validates a PIK bearer
 // token directly against GET /me without mutating global client auth state or
 // writing auth.json. An optional leading "Bearer " prefix is stripped.
 func (c *Client) VerifyToken(ctx context.Context, token string) (domain.UserProfile, error) {
@@ -394,7 +394,7 @@ func (c *Client) VerifyToken(ctx context.Context, token string) (domain.UserProf
 	return decodeUserProfile(body)
 }
 
-// Login implements port.OlxAuthGateway.
+// Login implements port.PikAuthGateway.
 func (c *Client) Login(ctx context.Context, username, password, deviceName string) (domain.AuthStatus, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
@@ -447,7 +447,7 @@ func (c *Client) Login(ctx context.Context, username, password, deviceName strin
 	}, nil
 }
 
-// Logout implements port.OlxAuthGateway.
+// Logout implements port.PikAuthGateway.
 func (c *Client) Logout(ctx context.Context) error {
 	_ = ctx
 	c.auth.clear()
@@ -458,7 +458,7 @@ func (c *Client) Logout(ctx context.Context) error {
 	return removeAuthFile(path)
 }
 
-// AuthStatus implements port.OlxAuthGateway.
+// AuthStatus implements port.PikAuthGateway.
 func (c *Client) AuthStatus(ctx context.Context, verify bool) (domain.AuthStatus, error) {
 	if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
 		status := domain.AuthStatus{
@@ -542,7 +542,7 @@ func (c *Client) AuthStatus(ctx context.Context, verify bool) (domain.AuthStatus
 	return status, nil
 }
 
-// Me implements port.OlxAuthGateway.
+// Me implements port.PikAuthGateway.
 func (c *Client) Me(ctx context.Context) (domain.UserProfile, error) {
 	return c.meWithOptions(ctx, true)
 }
@@ -568,7 +568,7 @@ func (c *Client) inspectCreds(path string, pathErr error) (resolvedCreds, error)
 		}, nil
 	}
 
-	if tok := strings.TrimSpace(os.Getenv("OLX_TOKEN")); tok != "" {
+	if tok := strings.TrimSpace(os.Getenv("PIK_TOKEN")); tok != "" {
 		return resolvedCreds{source: domain.AuthSourceEnvToken, bearer: tok}, nil
 	}
 
@@ -586,11 +586,11 @@ func (c *Client) inspectCreds(path string, pathErr error) (resolvedCreds, error)
 		}
 	}
 
-	if u, p := strings.TrimSpace(os.Getenv("OLX_USERNAME")), os.Getenv("OLX_PASSWORD"); u != "" && p != "" {
+	if u, p := strings.TrimSpace(os.Getenv("PIK_USERNAME")), os.Getenv("PIK_PASSWORD"); u != "" && p != "" {
 		return resolvedCreds{source: domain.AuthSourceEnvCreds, username: u}, nil
 	}
 
-	if id, tok := strings.TrimSpace(os.Getenv("OLX_CLIENT_ID")), strings.TrimSpace(os.Getenv("OLX_CLIENT_TOKEN")); id != "" && tok != "" {
+	if id, tok := strings.TrimSpace(os.Getenv("PIK_CLIENT_ID")), strings.TrimSpace(os.Getenv("PIK_CLIENT_TOKEN")); id != "" && tok != "" {
 		return resolvedCreds{source: domain.AuthSourceLegacy, clientID: id, clientToken: tok}, nil
 	}
 
@@ -599,10 +599,10 @@ func (c *Client) inspectCreds(path string, pathErr error) (resolvedCreds, error)
 
 // resolveCreds resolves credentials according to the strict precedence order:
 // 1. In-memory token (runtime login / env login)
-// 2. OLX_TOKEN env var
+// 2. PIK_TOKEN env var
 // 3. auth.json on disk (re-read lazily while no runtime token is held)
-// 4. OLX_USERNAME + OLX_PASSWORD env vars -> single-flight POST /auth/login (in-memory only)
-// 5. Legacy OLX_CLIENT_ID + OLX_CLIENT_TOKEN env headers
+// 4. PIK_USERNAME + PIK_PASSWORD env vars -> single-flight POST /auth/login (in-memory only)
+// 5. Legacy PIK_CLIENT_ID + PIK_CLIENT_TOKEN env headers
 // 6. MCP elicitation (when allowElicit is true and ctx has an ElicitorFunc)
 func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bool) (resolvedCreds, error) {
 	if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
@@ -616,7 +616,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 		}
 		return resolvedCreds{source: domain.AuthSourceNone}, &port.APIError{
 			Status:  http.StatusUnauthorized,
-			Message: "OLX.ba session missing or expired for this user; re-authorize via OAuth to sign in again",
+			Message: "PIK session missing or expired for this user; re-authorize via OAuth to sign in again",
 			Err:     port.ErrUnauthorized,
 		}
 	}
@@ -631,7 +631,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 		}, nil
 	}
 
-	if tok := strings.TrimSpace(os.Getenv("OLX_TOKEN")); tok != "" {
+	if tok := strings.TrimSpace(os.Getenv("PIK_TOKEN")); tok != "" {
 		return resolvedCreds{source: domain.AuthSourceEnvToken, bearer: tok}, nil
 	}
 
@@ -658,12 +658,12 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 	}
 
 	if allowEnvLogin {
-		if u, p := strings.TrimSpace(os.Getenv("OLX_USERNAME")), os.Getenv("OLX_PASSWORD"); u != "" && p != "" {
+		if u, p := strings.TrimSpace(os.Getenv("PIK_USERNAME")), os.Getenv("PIK_PASSWORD"); u != "" && p != "" {
 			return c.singleFlightEnvLogin(ctx, u, p, activeProfile)
 		}
 	}
 
-	if id, tok := strings.TrimSpace(os.Getenv("OLX_CLIENT_ID")), strings.TrimSpace(os.Getenv("OLX_CLIENT_TOKEN")); id != "" && tok != "" {
+	if id, tok := strings.TrimSpace(os.Getenv("PIK_CLIENT_ID")), strings.TrimSpace(os.Getenv("PIK_CLIENT_TOKEN")); id != "" && tok != "" {
 		return resolvedCreds{source: domain.AuthSourceLegacy, clientID: id, clientToken: tok}, nil
 	}
 
@@ -675,7 +675,7 @@ func (c *Client) resolveCreds(ctx context.Context, allowEnvLogin, allowElicit bo
 
 	return resolvedCreds{source: domain.AuthSourceNone}, &port.APIError{
 		Status:  http.StatusUnauthorized,
-		Message: "not logged in; run `pik login` (no MCP restart required) or set OLX_TOKEN / OLX_USERNAME + OLX_PASSWORD",
+		Message: "not logged in; run `pik login` (no MCP restart required) or set PIK_TOKEN / PIK_USERNAME + PIK_PASSWORD",
 		Err:     port.ErrUnauthorized,
 	}
 }
@@ -714,7 +714,7 @@ func (c *Client) singleFlightElicitLogin(ctx context.Context, elicit port.Elicit
 		if tok, src, uname, saved := c.auth.snapshot(); tok != "" && (src == domain.AuthSourceMemory || src == domain.AuthSourceEnvCreds) {
 			return resolvedCreds{source: src, bearer: tok, username: uname, savedAt: saved}, nil
 		}
-		creds, err := elicit(ctx, "Sign in to OLX.ba to access your account.")
+		creds, err := elicit(ctx, "Sign in to PIK to access your account.")
 		if err != nil {
 			return resolvedCreds{}, err
 		}
@@ -786,7 +786,7 @@ func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit
 	}
 
 	// 3. Re-authenticate via single-flight env credentials or MCP elicitation.
-	if u, p := strings.TrimSpace(os.Getenv("OLX_USERNAME")), os.Getenv("OLX_PASSWORD"); u != "" && p != "" && sent.source != domain.AuthSourceEnvToken {
+	if u, p := strings.TrimSpace(os.Getenv("PIK_USERNAME")), os.Getenv("PIK_PASSWORD"); u != "" && p != "" && sent.source != domain.AuthSourceEnvToken {
 		v, err, _ := c.auth.sf.Do("renew:env:"+activeProfile, func() (any, error) {
 			if curTok, curSrc, curUser, curSaved := c.auth.snapshot(); curTok != "" && curTok != sent.bearer {
 				return resolvedCreds{source: curSrc, bearer: curTok, username: curUser, savedAt: curSaved}, nil
@@ -814,7 +814,7 @@ func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit
 				if curTok, curSrc, curUser, curSaved := c.auth.snapshot(); curTok != "" && curTok != sent.bearer {
 					return resolvedCreds{source: curSrc, bearer: curTok, username: curUser, savedAt: curSaved}, nil
 				}
-				creds, err := elicit(ctx, "Your OLX.ba session expired or was rejected. Please sign in again.")
+				creds, err := elicit(ctx, "Your PIK session expired or was rejected. Please sign in again.")
 				if err != nil {
 					return resolvedCreds{}, err
 				}
@@ -873,7 +873,7 @@ func (c *Client) exchangeCredentials(ctx context.Context, username, password, de
 		resp.Token = strings.TrimSpace(resp.AccessToken)
 	}
 	if resp.Token == "" {
-		return loginResponse{}, fmt.Errorf("OLX login response did not include a token")
+		return loginResponse{}, fmt.Errorf("PIK login response did not include a token")
 	}
 	return resp, nil
 }

@@ -323,7 +323,7 @@ func TestShowCmdUndeclaredAttributesAndAliases(t *testing.T) {
 
 	// Default: undeclared rows across Specifikacije, Oprema, and empty groups are hidden.
 	var defOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "101"}, gw, &defOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "101"}, gw, &defOut); code != 0 {
 		t.Fatalf("default show exit code = %d", code)
 	}
 	gotDef := defOut.String()
@@ -340,7 +340,7 @@ func TestShowCmdUndeclaredAttributesAndAliases(t *testing.T) {
 
 	// --show-undeclared restores all attributes and removes the hint.
 	var allOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--show-undeclared", "101"}, gw, &allOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--show-undeclared", "101"}, gw, &allOut); code != 0 {
 		t.Fatalf("--show-undeclared exit code = %d", code)
 	}
 	gotAll := allOut.String()
@@ -359,7 +359,7 @@ func TestShowCmdUndeclaredAttributesAndAliases(t *testing.T) {
 
 	// --all-attributes alias also restores all attributes.
 	var aliasOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--all-attributes", "101"}, gw, &aliasOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--all-attributes", "101"}, gw, &aliasOut); code != 0 {
 		t.Fatalf("--all-attributes exit code = %d", code)
 	}
 	if aliasOut.String() != gotAll {
@@ -368,7 +368,7 @@ func TestShowCmdUndeclaredAttributesAndAliases(t *testing.T) {
 
 	// --equipment-specified remains a backwards-compatible flag that hides undeclared attributes.
 	var specOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--equipment-specified", "101"}, gw, &specOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--equipment-specified", "101"}, gw, &specOut); code != 0 {
 		t.Fatalf("--equipment-specified exit code = %d", code)
 	}
 	if specOut.String() != gotDef {
@@ -431,7 +431,7 @@ func TestShowCmdSummaryMode(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--summary", "201", "202"}, gw, &out); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--summary", "201", "202"}, gw, &out); code != 0 {
 		t.Fatalf("--summary exit code = %d", code)
 	}
 	got := out.String()
@@ -462,7 +462,7 @@ func TestShowCmdSummaryMode(t *testing.T) {
 
 	// --summary --wide keeps full untruncated description, and --no-link omits URLs.
 	var wideOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--summary", "--wide", "--no-link", "201"}, gw, &wideOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--summary", "--wide", "--no-link", "201"}, gw, &wideOut); code != 0 {
 		t.Fatalf("--summary --wide --no-link exit code = %d", code)
 	}
 	gotWide := wideOut.String()
@@ -475,7 +475,7 @@ func TestShowCmdSummaryMode(t *testing.T) {
 
 	// --summary --json preserves JSON schema unchanged.
 	var jsonOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--summary", "--json", "201"}, gw, &jsonOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--summary", "--json", "201"}, gw, &jsonOut); code != 0 {
 		t.Fatalf("--summary --json exit code = %d", code)
 	}
 	var doc domain.DetailDoc
@@ -502,7 +502,7 @@ func TestShowCmdStandardLinkAndNoLink(t *testing.T) {
 	}
 
 	var defOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "77799046"}, gw, &defOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "77799046"}, gw, &defOut); code != 0 {
 		t.Fatalf("show exit code = %d", code)
 	}
 	if !strings.Contains(defOut.String(), "Link         https://olx.ba/artikal/77799046") {
@@ -510,7 +510,7 @@ func TestShowCmdStandardLinkAndNoLink(t *testing.T) {
 	}
 
 	var noLinkOut bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "show", "--no-link", "77799046"}, gw, &noLinkOut); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "show", "--no-link", "77799046"}, gw, &noLinkOut); code != 0 {
 		t.Fatalf("show --no-link exit code = %d", code)
 	}
 	if strings.Contains(noLinkOut.String(), "https://olx.ba/artikal/77799046") || strings.Contains(noLinkOut.String(), "Link         ") {

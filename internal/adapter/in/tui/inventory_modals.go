@@ -855,7 +855,7 @@ func (m accountModel) promoteSelectedImage() (accountModel, tea.Cmd) {
 	}
 }
 
-const maxTUIImageBytes = 15 * 1024 * 1024 // matches OLX.ba 15 MB per-image limit
+const maxTUIImageBytes = 15 * 1024 * 1024 // matches PIK 15 MB per-image limit
 
 var allowedTUIImageExts = map[string]bool{
 	".jpg":  true,
@@ -895,7 +895,7 @@ func validateImageSource(raw string) (string, error) {
 		return "", fmt.Errorf("image file %q is empty", trimmed)
 	}
 	if info.Size() > maxTUIImageBytes {
-		return "", fmt.Errorf("image %q is %.1f MB (exceeds 15 MB OLX limit)", filepath.Base(expanded), float64(info.Size())/(1024*1024))
+		return "", fmt.Errorf("image %q is %.1f MB (exceeds 15 MB PIK limit)", filepath.Base(expanded), float64(info.Size())/(1024*1024))
 	}
 	ext := strings.ToLower(filepath.Ext(expanded))
 	if !allowedTUIImageExts[ext] {

@@ -12,14 +12,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 func TestCLISellerAndAccountCommands(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-cli-seller")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-cli-seller")
 
 	var deleteCalls atomic.Int32
 	var sponsorBuyCalls atomic.Int32
@@ -82,10 +82,10 @@ func TestCLISellerAndAccountCommands(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -96,7 +96,7 @@ func TestCLISellerAndAccountCommands(t *testing.T) {
 
 	runCLI := func(args ...string) (int, string) {
 		var out bytes.Buffer
-		code := Run(ctx, append([]string{"olx"}, args...), gw, &out)
+		code := Run(ctx, append([]string{"pik"}, args...), gw, &out)
 		return code, out.String()
 	}
 
@@ -107,34 +107,34 @@ func TestCLISellerAndAccountCommands(t *testing.T) {
 
 	// `pik me`
 	if code, out := runCLI("me", "--json"); code != 0 || !strings.Contains(out, `"username": "mustafa"`) {
-		t.Fatalf("olx me failed: code=%d out=%s", code, out)
+		t.Fatalf("pik me failed: code=%d out=%s", code, out)
 	}
 	if code, out := runCLI("me"); code != 0 || !strings.Contains(out, "33.50 KM") {
-		t.Fatalf("olx me human failed: code=%d out=%s", code, out)
+		t.Fatalf("pik me human failed: code=%d out=%s", code, out)
 	}
 
 	// `pik my-listings`
 	if code, out := runCLI("my-listings", "--state", "expired", "--json"); code != 0 || !strings.Contains(out, "Expired Bike") {
-		t.Fatalf("olx my-listings failed: code=%d out=%s", code, out)
+		t.Fatalf("pik my-listings failed: code=%d out=%s", code, out)
 	}
 
 	// `pik limits`
 	if code, out := runCLI("limits", "--json"); code != 0 || !strings.Contains(out, `"free_limit": 5`) {
-		t.Fatalf("olx limits failed: code=%d out=%s", code, out)
+		t.Fatalf("pik limits failed: code=%d out=%s", code, out)
 	}
 
 	// `pik listings create` & `update`
 	if code, out := runCLI("listings", "create", "--title", "Golf 6", "-c", "18", "--attr", "gorivo:benzin", "--json"); code != 0 || !strings.Contains(out, `"id": 999`) {
-		t.Fatalf("olx listings create failed: code=%d out=%s", code, out)
+		t.Fatalf("pik listings create failed: code=%d out=%s", code, out)
 	}
 	if code, out := runCLI("listings", "update", "https://olx.ba/artikal/999", "--title", "Golf 6 Updated", "--json"); code != 0 || !strings.Contains(out, "DRAFT") {
-		t.Fatalf("olx listings update missing DRAFT warning: code=%d out=%s", code, out)
+		t.Fatalf("pik listings update missing DRAFT warning: code=%d out=%s", code, out)
 	}
 
 	// Lifecycle verbs
 	for _, sub := range []string{"publish", "finish", "hide", "unhide", "refresh"} {
 		if code, out := runCLI("listings", sub, "999", "--json"); code != 0 {
-			t.Fatalf("olx listings %s failed: code=%d out=%s", sub, code, out)
+			t.Fatalf("pik listings %s failed: code=%d out=%s", sub, code, out)
 		}
 	}
 
@@ -192,8 +192,8 @@ func TestCLISellerAndAccountCommands(t *testing.T) {
 }
 
 func TestCLIListingsPriceSuggestAndInteractiveWizard(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
-	t.Setenv("OLX_TOKEN", "tok-cli-wizard")
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_TOKEN", "tok-cli-wizard")
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
 	var createdPayload map[string]any
@@ -273,9 +273,9 @@ func TestCLIListingsPriceSuggestAndInteractiveWizard(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	t.Setenv("OLX_BASE_URL", srv.URL)
+	t.Setenv("PIK_BASE_URL", srv.URL)
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     srv.URL,
 		NoCache:     true,
 		RPS:         100,
@@ -286,7 +286,7 @@ func TestCLIListingsPriceSuggestAndInteractiveWizard(t *testing.T) {
 
 	runCLI := func(args ...string) (int, string) {
 		var out bytes.Buffer
-		code := Run(ctx, append([]string{"olx"}, args...), gw, &out)
+		code := Run(ctx, append([]string{"pik"}, args...), gw, &out)
 		return code, out.String()
 	}
 

@@ -42,14 +42,14 @@ type accountLogoutMsg struct {
 	err string
 }
 
-// accountModel is the Account tab: live auth status, OLX credit balance,
+// accountModel is the Account tab: live auth status, PIK credit balance,
 // masked terminal sign-in form, logout control, and seller inventory browser.
 type accountModel struct {
 	ctx       context.Context
-	gateway   port.OlxGateway
-	authGw    port.OlxAuthGateway
-	accountGw port.OlxAccountGateway
-	writeGw   port.OlxWriteGateway
+	gateway   port.PikGateway
+	authGw    port.PikAuthGateway
+	accountGw port.PikAccountGateway
+	writeGw   port.PikWriteGateway
 	hasAuth   bool
 	hasAcct   bool
 	hasWrite  bool
@@ -68,7 +68,7 @@ type accountModel struct {
 	info    string
 }
 
-func newAccountModel(ctx context.Context, gateway port.OlxGateway) accountModel {
+func newAccountModel(ctx context.Context, gateway port.PikGateway) accountModel {
 	ag, hasAuth := port.AsAuthGateway(gateway)
 	acg, hasAcct := port.AsAccountGateway(gateway)
 	wg, hasWrite := port.AsWriteGateway(gateway)
@@ -123,7 +123,7 @@ func (m accountModel) loginCmd(username, password string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		st, err := m.authGw.Login(m.ctx, username, password, "olx-ba-tui")
+		st, err := m.authGw.Login(m.ctx, username, password, "pik-tui")
 		if err != nil {
 			return accountLoginMsg{err: err.Error()}
 		}
@@ -1045,7 +1045,7 @@ func (m accountModel) hints() string {
 
 func (m accountModel) statusText() string {
 	if m.loading || m.inv.mutating {
-		return styleAccent.Render("● contacting OLX.ba…")
+		return styleAccent.Render("● contacting PIK…")
 	}
 	if m.err != "" {
 		return styleError.Render(truncateWidth(m.err, 90))
@@ -1085,7 +1085,7 @@ func (m accountModel) help() [][2]string {
 
 func (m accountModel) View(width, height int) string {
 	if !m.hasAuth {
-		return panel("Account", styleDim.Render("Configured gateway does not support OLX.ba authentication."), width, height, true)
+		return panel("Account", styleDim.Render("Configured gateway does not support PIK authentication."), width, height, true)
 	}
 
 	if m.status.Authenticated {
@@ -1171,7 +1171,7 @@ func (m accountModel) statusView(width int) string {
 		}
 		if p.Credit != nil {
 			rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Left,
-				styleLabel.Render(fmt.Sprintf("%-12s", "OLX Credit")),
+				styleLabel.Render(fmt.Sprintf("%-12s", "PIK Credit")),
 				stylePrice.Render(fmt.Sprintf("%.2f KM", *p.Credit)),
 			))
 		}

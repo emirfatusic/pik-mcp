@@ -14,7 +14,7 @@ type SpecialLabel struct {
 	Unit  *string `json:"unit"`
 }
 
-// Ad is a single OLX.ba listing. The first block mirrors the wire shape of
+// Ad is a single PIK listing. The first block mirrors the wire shape of
 // the search API; the derived fields below are filled by Enrich so the rest
 // of the program never has to parse labels again.
 type Ad struct {
@@ -36,7 +36,7 @@ type Ad struct {
 	ShowPrice           bool     `json:"show_price"`
 
 	Date        int64          `json:"date"`                 // unix timestamp the card was bumped/refreshed
-	CreatedAt   int64          `json:"created_at,omitempty"` // optional unix timestamp when OLX or fixtures supply it
+	CreatedAt   int64          `json:"created_at,omitempty"` // optional unix timestamp when PIK or fixtures supply it
 	Image       string         `json:"image"`
 	Images      []string       `json:"images"`
 	Sponsored   int            `json:"sponsored"`
@@ -128,7 +128,7 @@ func (a Ad) AvailabilityKnown() bool {
 }
 
 // IsAvailable reports whether the ad is effectively available, treating
-// status="active" as available regardless of OLX's raw Available flag and
+// status="active" as available regardless of PIK's raw Available flag and
 // returning false whenever Status is non-empty and not "active" (e.g.
 // inactive, finished, expired, hidden, sold, reserved).
 func (a Ad) IsAvailable() bool {

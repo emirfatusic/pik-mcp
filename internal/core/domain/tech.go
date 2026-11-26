@@ -45,7 +45,7 @@ func (t *TechSpecs) IsEmpty() bool {
 		!t.Touch
 }
 
-// techCategoryIDs covers OLX.ba Computers & Electronics categories where
+// techCategoryIDs covers PIK Computers & Electronics categories where
 // structured attributes are frequently omitted or misentered by sellers.
 var techCategoryIDs = map[int]bool{
 	6:   true, // Kompjuteri
@@ -166,7 +166,7 @@ var m2FormFactors = map[int]bool{
 // ExtractTechSpecs derives normalized hardware specifications from an ad's
 // optional hydrated detail attributes and title/short description.
 // Detail attributes take precedence when present and valid; title text fills
-// in missing fields and guards against common OLX seller typos.
+// in missing fields and guards against common PIK seller typos.
 func ExtractTechSpecs(ad Ad, detail *ListingDetail) *TechSpecs {
 	var out TechSpecs
 

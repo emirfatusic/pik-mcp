@@ -66,12 +66,12 @@ func withWatchServiceEnv(t *testing.T, env *watchServiceEnv) {
 func TestRenderSystemdTemplatesQuotingAndEscaping(t *testing.T) {
 	cfg := watchServiceConfig{
 		BinaryPath:    "/usr/local/bin/pik",
-		ConfigDir:     "/home/user/.config/olx-ba",
+		ConfigDir:     "/home/user/.config/pik",
 		Interval:      15 * time.Minute,
 		Webhooks:      []string{"https://ntfy.sh/my-secret-topic?token=abc%20def"},
 		WebhookFormat: "ntfy",
 		Desktop:       true,
-		Exec:          `echo "New deal: $OLX_TITLE" >> "/tmp/olx alerts.log"`,
+		Exec:          `echo "New deal: $PIK_TITLE" >> "/tmp/pik alerts.log"`,
 		Profile:       "shop",
 	}
 
@@ -79,8 +79,8 @@ func TestRenderSystemdTemplatesQuotingAndEscaping(t *testing.T) {
 	if !strings.Contains(svc, "Type=oneshot\n") {
 		t.Fatalf("missing Type=oneshot:\n%s", svc)
 	}
-	if !strings.Contains(svc, "Environment=OLX_CONFIG_DIR=/home/user/.config/olx-ba\n") {
-		t.Fatalf("missing OLX_CONFIG_DIR:\n%s", svc)
+	if !strings.Contains(svc, "Environment=PIK_CONFIG_DIR=/home/user/.config/pik\n") {
+		t.Fatalf("missing PIK_CONFIG_DIR:\n%s", svc)
 	}
 	if !strings.Contains(svc, "--profile shop watch run --all") {
 		t.Fatalf("missing --profile shop watch run --all:\n%s", svc)
@@ -88,7 +88,7 @@ func TestRenderSystemdTemplatesQuotingAndEscaping(t *testing.T) {
 	if !strings.Contains(svc, `"https://ntfy.sh/my-secret-topic?token=abc%%20def"`) {
 		t.Fatalf("webhook percent specifier should be doubled for systemd:\n%s", svc)
 	}
-	if !strings.Contains(svc, `--webhook-format ntfy --desktop --exec "echo \"New deal: $$OLX_TITLE\" >> \"/tmp/olx alerts.log\""`) {
+	if !strings.Contains(svc, `--webhook-format ntfy --desktop --exec "echo \"New deal: $$PIK_TITLE\" >> \"/tmp/pik alerts.log\""`) {
 		t.Fatalf("--exec quoting/escaping mismatch:\n%s", svc)
 	}
 
@@ -109,12 +109,12 @@ func TestRenderSystemdTemplatesQuotingAndEscaping(t *testing.T) {
 func TestRenderLaunchdPlistValidXMLAndQuoting(t *testing.T) {
 	cfg := watchServiceConfig{
 		BinaryPath: "/opt/homebrew/bin/pik",
-		ConfigDir:  "/Users/alice/Library/Application Support/olx-ba",
+		ConfigDir:  "/Users/alice/Library/Application Support/pik",
 		Interval:   15 * time.Minute,
 		Webhooks:   []string{"https://example.com/hook?a=1&b=2"},
 		Desktop:    true,
-		Exec:       `say "Deal < 500 KM: $OLX_TITLE" &`,
-		LogPath:    "/Users/alice/Library/Logs/olx-watch.log",
+		Exec:       `say "Deal < 500 KM: $PIK_TITLE" &`,
+		LogPath:    "/Users/alice/Library/Logs/pik-watch.log",
 	}
 
 	plist := renderLaunchdPlist(cfg)
@@ -130,13 +130,13 @@ func TestRenderLaunchdPlistValidXMLAndQuoting(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"<string>ba.olx.cli.watch</string>",
+		"<string>ba.pik.cli.watch</string>",
 		"<string>/opt/homebrew/bin/pik</string>",
 		"<string>https://example.com/hook?a=1&amp;b=2</string>",
-		`<string>say &#34;Deal &lt; 500 KM: $OLX_TITLE&#34; &amp;</string>`,
+		`<string>say &#34;Deal &lt; 500 KM: $PIK_TITLE&#34; &amp;</string>`,
 		"<integer>900</integer>",
 		"<true/>",
-		"<string>/Users/alice/Library/Logs/olx-watch.log</string>",
+		"<string>/Users/alice/Library/Logs/pik-watch.log</string>",
 	} {
 		if !strings.Contains(plist, want) {
 			t.Fatalf("plist missing %q:\n%s", want, plist)
@@ -178,7 +178,7 @@ func TestWatchServiceSystemdPrintDryRunMakesNoWrites(t *testing.T) {
 
 	withWatchServiceEnv(t, &watchServiceEnv{
 		homeDir:      tmp,
-		olxConfigDir: filepath.Join(tmp, "olx-cfg"),
+		pikConfigDir: filepath.Join(tmp, "pik-cfg"),
 		username:     "alice",
 		executable:   func() (string, error) { return "/usr/local/bin/pik", nil },
 		lookPath:     func(string) (string, error) { return "/usr/bin/notify-send", nil },
@@ -190,9 +190,9 @@ func TestWatchServiceSystemdPrintDryRunMakesNoWrites(t *testing.T) {
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "watch", "service", "install",
+		"pik", "watch", "service", "install",
 		"--interval", "15m",
-		"--webhook", "https://ntfy.sh/olx-alerts",
+		"--webhook", "https://ntfy.sh/pik-alerts",
 		"--print",
 	}, &fakeGateway{}, &out)
 	if code != 0 {
@@ -201,10 +201,10 @@ func TestWatchServiceSystemdPrintDryRunMakesNoWrites(t *testing.T) {
 	if len(runner.calls) != 0 {
 		t.Fatalf("--print must not run any commands, got %+v", runner.calls)
 	}
-	if _, err := os.Stat(filepath.Join(tmp, ".config", "systemd", "user", "olx-watch.service")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(tmp, ".config", "systemd", "user", "pik-watch.service")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("--print must not create unit files on disk")
 	}
-	if !strings.Contains(out.String(), "ExecStart=/usr/local/bin/pik watch run --all --webhook https://ntfy.sh/olx-alerts") {
+	if !strings.Contains(out.String(), "ExecStart=/usr/local/bin/pik watch run --all --webhook https://ntfy.sh/pik-alerts") {
 		t.Fatalf("unexpected --print output:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "OnUnitActiveSec=15m") {
@@ -220,23 +220,23 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 	xdg := filepath.Join(tmp, "xdg")
 	runner := &fakeWatchServiceRunner{
 		outputs: map[string][]byte{
-			"systemctl --user show olx-watch.timer --property=LoadState,UnitFileState,ActiveState,SubState,NextElapseUSecRealtime,LastTriggerUSec --no-pager": []byte(
+			"systemctl --user show pik-watch.timer --property=LoadState,UnitFileState,ActiveState,SubState,NextElapseUSecRealtime,LastTriggerUSec --no-pager": []byte(
 				"LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nSubState=waiting\nNextElapseUSecRealtime=Sat 2026-11-21 15:00:00 CET\nLastTriggerUSec=Sat 2026-11-21 14:45:00 CET\n",
 			),
-			"systemctl --user show olx-watch.service --property=MainPID,ExecMainStatus,ExecMainExitTimestamp --no-pager": []byte(
+			"systemctl --user show pik-watch.service --property=MainPID,ExecMainStatus,ExecMainExitTimestamp --no-pager": []byte(
 				"MainPID=0\nExecMainStatus=0\nExecMainExitTimestamp=Sat 2026-11-21 14:45:02 CET\n",
 			),
 		},
-		streamOut: "Nov 21 14:45:01 host olx[1234]: cars: no changes\n",
+		streamOut: "Nov 21 14:45:01 host pik[1234]: cars: no changes\n",
 	}
 	var errBuf bytes.Buffer
 
 	withWatchServiceEnv(t, &watchServiceEnv{
 		homeDir:       tmp,
 		xdgConfigHome: xdg,
-		olxConfigDir:  filepath.Join(tmp, "olx-cfg"),
+		pikConfigDir:  filepath.Join(tmp, "pik-cfg"),
 		username:      "alice",
-		executable:    func() (string, error) { return "/tmp/olx-dev", nil },
+		executable:    func() (string, error) { return "/tmp/pik-dev", nil },
 		lookPath:      func(string) (string, error) { return "", errors.New("not found") },
 		runner:        runner,
 		driver:        &systemdWatchServiceDriver{},
@@ -247,7 +247,7 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 	// 1. Install
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "--profile", "work", "watch", "service", "install",
+		"pik", "--profile", "work", "watch", "service", "install",
 		"--interval", "10m",
 		"--webhook", "https://ntfy.sh/secret-token",
 		"--desktop",
@@ -256,8 +256,8 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("install failed (%d): out=%s err=%s", code, out.String(), errBuf.String())
 	}
 
-	svcPath := filepath.Join(xdg, "systemd", "user", "olx-watch.service")
-	tmrPath := filepath.Join(xdg, "systemd", "user", "olx-watch.timer")
+	svcPath := filepath.Join(xdg, "systemd", "user", "pik-watch.service")
+	tmrPath := filepath.Join(xdg, "systemd", "user", "pik-watch.timer")
 	for _, p := range []string{svcPath, tmrPath} {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -276,14 +276,14 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 	}
 	if len(runner.calls) != 2 ||
 		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "systemctl --user daemon-reload" ||
-		runner.key(runner.calls[1].Name, runner.calls[1].Args) != "systemctl --user enable --now olx-watch.timer" {
+		runner.key(runner.calls[1].Name, runner.calls[1].Args) != "systemctl --user enable --now pik-watch.timer" {
 		t.Fatalf("unexpected systemctl install calls: %+v", runner.calls)
 	}
 
 	// 2. Status (--json)
 	runner.calls = nil
 	out.Reset()
-	code = Run(context.Background(), []string{"olx", "watch", "service", "status", "--json"}, &fakeGateway{}, &out)
+	code = Run(context.Background(), []string{"pik", "watch", "service", "status", "--json"}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("status failed (%d): %s", code, out.String())
 	}
@@ -298,12 +298,12 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 	// 3. Logs (--follow --lines 25)
 	runner.calls = nil
 	out.Reset()
-	code = Run(context.Background(), []string{"olx", "watch", "service", "logs", "--follow", "--lines", "25"}, &fakeGateway{}, &out)
+	code = Run(context.Background(), []string{"pik", "watch", "service", "logs", "--follow", "--lines", "25"}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("logs failed (%d): %s", code, out.String())
 	}
 	if len(runner.calls) != 1 || !runner.calls[0].Stream ||
-		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "journalctl --user -u olx-watch.service -n 25 --no-pager -f" {
+		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "journalctl --user -u pik-watch.service -n 25 --no-pager -f" {
 		t.Fatalf("unexpected journalctl call: %+v", runner.calls)
 	}
 	if !strings.Contains(out.String(), "cars: no changes") {
@@ -313,7 +313,7 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 	// 4. Remove (using `uninstall` alias)
 	runner.calls = nil
 	out.Reset()
-	code = Run(context.Background(), []string{"olx", "watch", "service", "uninstall"}, &fakeGateway{}, &out)
+	code = Run(context.Background(), []string{"pik", "watch", "service", "uninstall"}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("uninstall failed (%d): %s", code, out.String())
 	}
@@ -324,8 +324,8 @@ func TestWatchServiceSystemdLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("expected %s to be deleted", tmrPath)
 	}
 	if len(runner.calls) != 3 ||
-		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "systemctl --user disable --now olx-watch.timer" ||
-		runner.key(runner.calls[1].Name, runner.calls[1].Args) != "systemctl --user stop olx-watch.service" ||
+		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "systemctl --user disable --now pik-watch.timer" ||
+		runner.key(runner.calls[1].Name, runner.calls[1].Args) != "systemctl --user stop pik-watch.service" ||
 		runner.key(runner.calls[2].Name, runner.calls[2].Args) != "systemctl --user daemon-reload" {
 		t.Fatalf("unexpected systemctl remove calls: %+v", runner.calls)
 	}
@@ -335,14 +335,14 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 	tmp := t.TempDir()
 	runner := &fakeWatchServiceRunner{
 		outputs: map[string][]byte{
-			"launchctl print gui/501/ba.olx.cli.watch": []byte("gui/501/ba.olx.cli.watch = {\n\tstate = waiting\n\tpid = 4242\n\tlast exit code = 0\n}\n"),
+			"launchctl print gui/501/ba.pik.cli.watch": []byte("gui/501/ba.pik.cli.watch = {\n\tstate = waiting\n\tpid = 4242\n\tlast exit code = 0\n}\n"),
 		},
 	}
 	var errBuf bytes.Buffer
 
 	withWatchServiceEnv(t, &watchServiceEnv{
 		homeDir:      tmp,
-		olxConfigDir: filepath.Join(tmp, "olx-cfg"),
+		pikConfigDir: filepath.Join(tmp, "pik-cfg"),
 		uid:          501,
 		executable:   func() (string, error) { return "/opt/homebrew/bin/pik", nil },
 		runner:       runner,
@@ -353,7 +353,7 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 	// 1. Install
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "watch", "service", "install",
+		"pik", "watch", "service", "install",
 		"--interval", "15m",
 		"--webhook", "https://ntfy.sh/mac-alerts",
 	}, &fakeGateway{}, &out)
@@ -361,7 +361,7 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("launchd install failed (%d): %s", code, out.String())
 	}
 
-	plistPath := filepath.Join(tmp, "Library", "LaunchAgents", "ba.olx.cli.watch.plist")
+	plistPath := filepath.Join(tmp, "Library", "LaunchAgents", "ba.pik.cli.watch.plist")
 	info, err := os.Stat(plistPath)
 	if err != nil {
 		t.Fatalf("expected plist to exist: %v", err)
@@ -370,7 +370,7 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("expected plist mode 0600, got %#o", got)
 	}
 	if len(runner.calls) != 2 ||
-		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "launchctl bootout gui/501/ba.olx.cli.watch" ||
+		runner.key(runner.calls[0].Name, runner.calls[0].Args) != "launchctl bootout gui/501/ba.pik.cli.watch" ||
 		runner.key(runner.calls[1].Name, runner.calls[1].Args) != "launchctl bootstrap gui/501 "+plistPath {
 		t.Fatalf("unexpected launchctl install calls: %+v", runner.calls)
 	}
@@ -378,7 +378,7 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 	// 2. Status
 	runner.calls = nil
 	out.Reset()
-	code = Run(context.Background(), []string{"olx", "watch", "service", "status"}, &fakeGateway{}, &out)
+	code = Run(context.Background(), []string{"pik", "watch", "service", "status"}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("launchd status failed (%d): %s", code, out.String())
 	}
@@ -389,13 +389,13 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 	}
 
 	// 3. Logs (non-follow reads last N lines directly)
-	logPath := filepath.Join(tmp, "Library", "Logs", "olx-watch.log")
+	logPath := filepath.Join(tmp, "Library", "Logs", "pik-watch.log")
 	if err := os.WriteFile(logPath, []byte("line1\nline2\nline3\nline4\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runner.calls = nil
 	out.Reset()
-	code = Run(context.Background(), []string{"olx", "watch", "service", "logs", "--lines", "2"}, &fakeGateway{}, &out)
+	code = Run(context.Background(), []string{"pik", "watch", "service", "logs", "--lines", "2"}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("launchd logs failed (%d): %s", code, out.String())
 	}
@@ -406,14 +406,14 @@ func TestWatchServiceLaunchdLifecycleAndPermissions(t *testing.T) {
 	// 4. Remove
 	runner.calls = nil
 	out.Reset()
-	code = Run(context.Background(), []string{"olx", "watch", "service", "remove"}, &fakeGateway{}, &out)
+	code = Run(context.Background(), []string{"pik", "watch", "service", "remove"}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("launchd remove failed (%d): %s", code, out.String())
 	}
 	if _, err := os.Stat(plistPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected plist to be deleted")
 	}
-	if len(runner.calls) != 1 || runner.key(runner.calls[0].Name, runner.calls[0].Args) != "launchctl bootout gui/501/ba.olx.cli.watch" {
+	if len(runner.calls) != 1 || runner.key(runner.calls[0].Name, runner.calls[0].Args) != "launchctl bootout gui/501/ba.pik.cli.watch" {
 		t.Fatalf("unexpected launchctl remove calls: %+v", runner.calls)
 	}
 }
@@ -422,22 +422,22 @@ func TestWatchServiceWindowsFallback(t *testing.T) {
 	tmp := t.TempDir()
 	withWatchServiceEnv(t, &watchServiceEnv{
 		homeDir:      tmp,
-		olxConfigDir: filepath.Join(tmp, "olx-cfg"),
-		executable:   func() (string, error) { return `C:\Program Files\olx\olx.exe`, nil },
+		pikConfigDir: filepath.Join(tmp, "pik-cfg"),
+		executable:   func() (string, error) { return `C:\Program Files\pik\pik.exe`, nil },
 		driver:       &fallbackWatchServiceDriver{goos: "windows"},
 		errOut:       io.Discard,
 	})
 
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{
-		"olx", "watch", "service", "install",
+		"pik", "watch", "service", "install",
 		"--interval", "20m",
 		"--webhook", "https://ntfy.sh/win-alerts",
 	}, &fakeGateway{}, &out)
 	if code != 0 {
 		t.Fatalf("windows fallback install exited %d: %s", code, out.String())
 	}
-	if !strings.Contains(out.String(), `schtasks /Create /SC MINUTE /MO 20 /TN "OLXWatch"`) {
+	if !strings.Contains(out.String(), `schtasks /Create /SC MINUTE /MO 20 /TN "PikWatch"`) {
 		t.Fatalf("expected schtasks snippet, got:\n%s", out.String())
 	}
 }

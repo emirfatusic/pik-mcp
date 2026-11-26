@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Fixed exchange rate used by OLX.ba: 1 EUR = 1.95583 KM.
+// Fixed exchange rate used by PIK: 1 EUR = 1.95583 KM.
 const KMPerEUR = 1.95583
 
 // CurrencyKM and CurrencyEUR are the two display currencies.

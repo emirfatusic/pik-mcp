@@ -22,18 +22,18 @@ type CategoriesCmd struct {
 	MaxDepth *int   `name:"max-depth" help:"Maximum category tree depth to display (-1 or unset = full tree)."`
 }
 
-func (c *CategoriesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *CategoriesCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	t, err := openOutput(c.OutputFlags, out)
 	if err != nil {
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx"); err != nil {
+	if err := rejectTabular(t, "pik"); err != nil {
 		return err
 	}
 
 	if strings.TrimSpace(c.Suggest) != "" {
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return fmt.Errorf("gateway does not support category suggestions")
 		}
@@ -58,7 +58,7 @@ func (c *CategoriesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 	}
 
 	if strings.TrimSpace(c.Find) != "" {
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return fmt.Errorf("gateway does not support category search")
 		}
@@ -83,7 +83,7 @@ func (c *CategoriesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 	}
 
 	if c.Info > 0 {
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return fmt.Errorf("gateway does not support category metadata lookup")
 		}
@@ -106,7 +106,7 @@ func (c *CategoriesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io
 	}
 
 	if c.Parent > 0 && (c.MaxDepth == nil || *c.MaxDepth <= 1) {
-		if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+		if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 			children, err := dg.CategoryChildren(ctx, c.Parent)
 			if err == nil {
 				if !t.human {
@@ -163,17 +163,17 @@ type LocationsCmd struct {
 	Countries   bool `name:"countries" help:"List all countries with ISO codes (GET /countries)."`
 }
 
-func (c *LocationsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *LocationsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	t, err := openOutput(c.OutputFlags, out)
 	if err != nil {
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx"); err != nil {
+	if err := rejectTabular(t, "pik"); err != nil {
 		return err
 	}
 	if c.Countries {
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return fmt.Errorf("gateway does not support country listing")
 		}
@@ -224,18 +224,18 @@ type CitiesCmd struct {
 	ID          int    `name:"id" help:"Look up a single city by ID (GET /cities/:id)."`
 }
 
-func (c *CitiesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *CitiesCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	t, err := openOutput(c.OutputFlags, out)
 	if err != nil {
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx"); err != nil {
+	if err := rejectTabular(t, "pik"); err != nil {
 		return err
 	}
 
 	if c.ID > 0 {
-		dg, ok := gateway.(port.OlxDiscoveryGateway)
+		dg, ok := gateway.(port.PikDiscoveryGateway)
 		if !ok {
 			return fmt.Errorf("gateway does not support single-city lookup")
 		}
@@ -311,10 +311,10 @@ func (c *CitiesCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 // BrandsCmd lists the brands of a category.
 type BrandsCmd struct {
 	OutputFlags `embed:""`
-	Category    int `arg:"" help:"Category ID (see 'olx categories')."`
+	Category    int `arg:"" help:"Category ID (see 'pik categories')."`
 }
 
-func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *BrandsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	brands, meta, err := gateway.Brands(ctx, c.Category)
 	if err != nil {
 		return err
@@ -324,7 +324,7 @@ func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx"); err != nil {
+	if err := rejectTabular(t, "pik"); err != nil {
 		return err
 	}
 	if !t.human {
@@ -342,9 +342,9 @@ func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 	}
 	switch {
 	case meta.ModelRequired:
-		fmt.Fprintf(t.w, "\nThis category requires a model — see 'olx models %d <brand>'.\n", c.Category)
+		fmt.Fprintf(t.w, "\nThis category requires a model — see 'pik models %d <brand>'.\n", c.Category)
 	case meta.HasModels:
-		fmt.Fprintf(t.w, "\nBrands in this category have models — see 'olx models %d <brand>'.\n", c.Category)
+		fmt.Fprintf(t.w, "\nBrands in this category have models — see 'pik models %d <brand>'.\n", c.Category)
 	}
 	return nil
 }
@@ -352,11 +352,11 @@ func (c *BrandsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 // ModelsCmd lists the models of a brand within a category.
 type ModelsCmd struct {
 	OutputFlags `embed:""`
-	Category    int `arg:"" help:"Category ID (see 'olx categories')."`
-	Brand       int `arg:"" help:"Brand ID (see 'olx brands <category>')."`
+	Category    int `arg:"" help:"Category ID (see 'pik categories')."`
+	Brand       int `arg:"" help:"Brand ID (see 'pik brands <category>')."`
 }
 
-func (c *ModelsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ModelsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	models, err := gateway.Models(ctx, c.Category, c.Brand)
 	if err != nil {
 		return err
@@ -366,7 +366,7 @@ func (c *ModelsCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Wri
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx"); err != nil {
+	if err := rejectTabular(t, "pik"); err != nil {
 		return err
 	}
 	if !t.human {

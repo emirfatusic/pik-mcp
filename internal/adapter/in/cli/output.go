@@ -36,7 +36,7 @@ type HTTPFlags struct {
 	Timeout     string  `name:"timeout" default:"20s" help:"Per-request timeout (e.g. 15s)."`
 	Concurrency int     `name:"concurrency" default:"2" help:"Maximum concurrent requests (hard cap 4)."`
 	RPS         float64 `name:"rps" default:"2" help:"Requests per second (default 2)."`
-	CacheDir    string  `name:"cache" help:"Cache directory (default: XDG cache /olx-ba/http)."`
+	CacheDir    string  `name:"cache" help:"Cache directory (default: XDG cache /pik/http)."`
 	CacheTTL    string  `name:"cache-ttl" default:"15m" help:"Cache lifetime, e.g. 15m or 1h."`
 	NoCache     bool    `name:"no-cache" help:"Bypass the response cache."`
 	Offline     bool    `name:"offline" help:"Work only from cached responses."`

@@ -25,11 +25,11 @@ type CityInfo struct {
 	CantonName string
 }
 
-// LoadAllCities fetches the OLX location hierarchy and indexes cities by ID.
+// LoadAllCities fetches the PIK location hierarchy and indexes cities by ID.
 // It prefers the single-request AllCities (/cities) endpoint when supported,
 // falling back to Locations + per-canton Cities. Gateway errors are treated
 // as non-fatal so callers with limited mock gateways degrade gracefully.
-func LoadAllCities(ctx context.Context, gateway port.OlxGateway) map[int]CityInfo {
+func LoadAllCities(ctx context.Context, gateway port.PikGateway) map[int]CityInfo {
 	_, out, _ := LoadCityHierarchy(ctx, gateway)
 	return out
 }
@@ -37,8 +37,8 @@ func LoadAllCities(ctx context.Context, gateway port.OlxGateway) map[int]CityInf
 // LoadCityHierarchy returns the country -> canton -> city hierarchy and an
 // ID-indexed map, preferring the single-call AllCities endpoint when supported
 // and falling back to Locations + per-canton Cities.
-func LoadCityHierarchy(ctx context.Context, gateway port.OlxGateway) ([]domain.Country, map[int]CityInfo, error) {
-	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+func LoadCityHierarchy(ctx context.Context, gateway port.PikGateway) ([]domain.Country, map[int]CityInfo, error) {
+	if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 		if countries, err := dg.AllCities(ctx); err == nil && hierarchyHasCities(countries) {
 			return countries, indexHierarchyCities(countries), nil
 		}
@@ -106,7 +106,7 @@ func EnrichAds(ads []domain.Ad, citiesByID map[int]CityInfo) {
 }
 
 // LoadCategoryNames indexes category IDs -> names using gateway.Categories.
-func LoadCategoryNames(ctx context.Context, gateway port.OlxGateway) map[int]string {
+func LoadCategoryNames(ctx context.Context, gateway port.PikGateway) map[int]string {
 	out := map[int]string{}
 	cats, err := gateway.Categories(ctx)
 	if err != nil {
@@ -136,9 +136,9 @@ func fillCategoryNames(ads []domain.Ad, names map[int]string) {
 	}
 }
 
-// ResolveStrictCityNames splits known OLX city names into target names
+// ResolveStrictCityNames splits known PIK city names into target names
 // (matching targetCityIDs) and all other known city names for --strict-city.
-func ResolveStrictCityNames(ctx context.Context, gateway port.OlxGateway, targetCityIDs []int, citiesByID map[int]CityInfo) (targets, others []string) {
+func ResolveStrictCityNames(ctx context.Context, gateway port.PikGateway, targetCityIDs []int, citiesByID map[int]CityInfo) (targets, others []string) {
 	if len(targetCityIDs) == 0 {
 		return nil, nil
 	}
@@ -169,7 +169,7 @@ func ResolveStrictCityNames(ctx context.Context, gateway port.OlxGateway, target
 // Per-listing errors are reported via warn and skipped rather than aborting.
 func HydrateDetails(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	ads []domain.Ad,
 	concurrency int,
 	progress func(done, total int),
@@ -237,13 +237,13 @@ func HydrateDetails(
 // category's attribute descriptors so boolean ("1"/"0") and numeric attributes
 // normalize consistently. Category lookups are best-effort and deduplicated per
 // category ID.
-func NormalizeListingAttributeTypes(ctx context.Context, gateway port.OlxGateway, details ...*domain.ListingDetail) {
+func NormalizeListingAttributeTypes(ctx context.Context, gateway port.PikGateway, details ...*domain.ListingDetail) {
 	NormalizeListingAttributeTypesWithCache(ctx, gateway, make(map[int]domain.AttributeSet), details...)
 }
 
 // NormalizeListingAttributeTypesWithCache works like NormalizeListingAttributeTypes
 // while reusing a caller-supplied category-attribute cache across streaming calls.
-func NormalizeListingAttributeTypesWithCache(ctx context.Context, gateway port.OlxGateway, cache map[int]domain.AttributeSet, details ...*domain.ListingDetail) {
+func NormalizeListingAttributeTypesWithCache(ctx context.Context, gateway port.PikGateway, cache map[int]domain.AttributeSet, details ...*domain.ListingDetail) {
 	if gateway == nil || len(details) == 0 {
 		return
 	}
@@ -344,7 +344,7 @@ type DealsOutcome struct {
 // FindDeals searches candidates and benchmarks them either against peer prices
 // (year-scoped for vehicles) or, for real-estate unit pricing, against KM/m²
 // peers in the same category (and condition when >=3 peers match).
-func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) ([]domain.DealItem, error) {
+func FindDeals(ctx context.Context, gateway port.PikGateway, req DealsRequest) ([]domain.DealItem, error) {
 	out, err := FindDealsWithMeta(ctx, gateway, req)
 	if err != nil {
 		return nil, err
@@ -355,7 +355,7 @@ func FindDeals(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (
 // FindDealsWithMeta runs FindDeals and also reports partial-execution metadata
 // when a soft TimeBudget, MaxBenchmarkQueries cap, or mid-scan rate limit cuts
 // the scan short.
-func FindDealsWithMeta(ctx context.Context, gateway port.OlxGateway, req DealsRequest) (DealsOutcome, error) {
+func FindDealsWithMeta(ctx context.Context, gateway port.PikGateway, req DealsRequest) (DealsOutcome, error) {
 	if req.MinDiscount < -99 || req.MinDiscount >= 100 {
 		return DealsOutcome{}, fmt.Errorf("min_discount must be between -99 and 99")
 	}
@@ -589,7 +589,7 @@ func FindDealsWithMeta(ctx context.Context, gateway port.OlxGateway, req DealsRe
 					break
 				}
 				if errors.Is(err, port.ErrRateLimited) && outcome.PagesFetched > 0 {
-					markPartial("rate_limited", fmt.Sprintf("stopped scanning after %d page(s) due to OLX rate limit: %v", outcome.PagesFetched, err))
+					markPartial("rate_limited", fmt.Sprintf("stopped scanning after %d page(s) due to PIK rate limit: %v", outcome.PagesFetched, err))
 					stopScanning = true
 					break
 				}
@@ -695,7 +695,7 @@ func FindDealsWithMeta(ctx context.Context, gateway port.OlxGateway, req DealsRe
 		markPartial("benchmark_query_cap_reached", fmt.Sprintf("stopped market benchmarking at cap of %d unique benchmark queries", req.MaxBenchmarkQueries))
 	}
 	if benchMeta.rateLimited {
-		markPartial("rate_limited", "some benchmark queries were skipped due to OLX rate limiting")
+		markPartial("rate_limited", "some benchmark queries were skipped due to PIK rate limiting")
 	}
 
 	// Lazy detail verification for winning deals only (avoids hydrating hundreds of non-deals).
@@ -748,7 +748,7 @@ var errBenchmarkCapReached = errors.New("benchmark query cap reached")
 
 func benchmarkPriceCandidates(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	candidates []domain.Ad,
 	details map[int]*domain.ListingDetail,
 	req DealsRequest,
@@ -1127,7 +1127,7 @@ func buildDealBenchmarkSpec(ad domain.Ad, req DealsRequest) (brandID, modelID in
 func verifyMatchedDeals(
 	ctx context.Context,
 	tracker *port.FetchTracker,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	matched []dealBenchResult,
 	buckets []domain.BudgetBucket,
 	req DealsRequest,
@@ -1284,7 +1284,7 @@ func isEmptyStubDetail(d *domain.ListingDetail) bool {
 	return d == nil || (d.Status == "" && !d.Available && d.DescriptionText() == "" && len(d.Attributes) == 0)
 }
 
-func loadBrandNames(ctx context.Context, gateway port.OlxGateway, categoryID int) map[int]string {
+func loadBrandNames(ctx context.Context, gateway port.PikGateway, categoryID int) map[int]string {
 	brands, _, err := gateway.Brands(ctx, categoryID)
 	if err != nil {
 		return nil
@@ -1318,7 +1318,7 @@ func interleaveCandidates(groups [][]domain.Ad, maxCandidates int) []domain.Ad {
 
 // KeepCandidateAfterHydrate reports whether a hydrated candidate should remain
 // when includeSold is false, treating status="active" as available even when
-// OLX emits available=false.
+// PIK emits available=false.
 func KeepCandidateAfterHydrate(ad domain.Ad, detail *domain.ListingDetail, includeSold bool) bool {
 	if includeSold || detail == nil {
 		return true
@@ -1365,7 +1365,7 @@ type SimilarDocument struct {
 }
 
 // FindSimilar locates comparable listings by reference listing ID/URL or free-text query.
-func FindSimilar(ctx context.Context, gateway port.OlxGateway, req SimilarRequest) (SimilarDocument, error) {
+func FindSimilar(ctx context.Context, gateway port.PikGateway, req SimilarRequest) (SimilarDocument, error) {
 	if req.IDOrURL == "" && req.Query == "" {
 		return SimilarDocument{}, fmt.Errorf("provide either id_or_url or query")
 	}

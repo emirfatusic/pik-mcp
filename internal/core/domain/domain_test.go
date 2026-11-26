@@ -425,8 +425,8 @@ func TestDeliveryAndRegexFilters(t *testing.T) {
 	if (ListingDetail{Shipping: "none"}).HasDelivery() {
 		t.Error("shipping=none should not have delivery")
 	}
-	if !(ListingDetail{Shipping: "olx"}).HasDelivery() {
-		t.Error("shipping=olx should have delivery")
+	if !(ListingDetail{Shipping: "pik"}).HasDelivery() {
+		t.Error("shipping=pik should have delivery")
 	}
 	if !(ListingDetail{FreeDelivery: true}).HasDelivery() {
 		t.Error("free_delivery=true should have delivery")
@@ -449,8 +449,8 @@ func TestDeliveryAndRegexFilters(t *testing.T) {
 		{ID: 4, Title: "PlayStation 2 bez opreme"},
 	}
 	details := map[int]*ListingDetail{
-		1: {ID: 1, Shipping: "olx", Additional: Additional{Description: "Sve radi, saljem brzom postom"}},
-		2: {ID: 2, Shipping: "olx", Additional: Additional{Description: "Ne radi laser"}},
+		1: {ID: 1, Shipping: "pik", Additional: Additional{Description: "Sve radi, saljem brzom postom"}},
+		2: {ID: 2, Shipping: "pik", Additional: Additional{Description: "Ne radi laser"}},
 		3: {ID: 3, User: User{DeliveryEnabled: true}, Additional: Additional{Description: "Čipovan, ali PRODATO"}},
 		4: {ID: 4, Additional: Additional{Description: "Samo licno preuzimanje"}},
 	}

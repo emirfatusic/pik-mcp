@@ -11,13 +11,13 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 func TestMCPWatchToolsLifecycleAndDealBenchmark(t *testing.T) {
-	t.Setenv("OLX_CONFIG_DIR", t.TempDir())
+	t.Setenv("PIK_CONFIG_DIR", t.TempDir())
 
 	var dropPrice atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +70,7 @@ func TestMCPWatchToolsLifecycleAndDealBenchmark(t *testing.T) {
 	}))
 	defer api.Close()
 
-	gw := olx.NewClientWithOptions(port.HTTPOptions{
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
 		BaseURL:     api.URL,
 		NoCache:     true,
 		RPS:         100,

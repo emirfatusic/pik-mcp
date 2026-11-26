@@ -32,9 +32,9 @@ type PriceSuggestRequest struct {
 }
 
 // SuggestListingPrice benchmarks an existing or synthetic listing against live
-// comparable OLX.ba ads to compute market percentiles, fast-sale & competitive
+// comparable PIK ads to compute market percentiles, fast-sale & competitive
 // asking prices, and a comparison against the seller's current/target price.
-func SuggestListingPrice(ctx context.Context, gateway port.OlxGateway, req PriceSuggestRequest) (domain.PriceSuggestion, error) {
+func SuggestListingPrice(ctx context.Context, gateway port.PikGateway, req PriceSuggestRequest) (domain.PriceSuggestion, error) {
 	if strings.TrimSpace(req.IDOrURL) == "" && strings.TrimSpace(req.Title) == "" && req.CategoryID <= 0 {
 		return domain.PriceSuggestion{}, fmt.Errorf("provide either listing id/url or title/category_id")
 	}
@@ -90,7 +90,7 @@ func SuggestListingPrice(ctx context.Context, gateway port.OlxGateway, req Price
 	return suggestStandardPrice(ctx, gateway, src, req, maxPages, maxCandidates, sellerPrice, out)
 }
 
-func buildPriceTarget(ctx context.Context, gateway port.OlxGateway, req PriceSuggestRequest) (domain.ListingDetail, error) {
+func buildPriceTarget(ctx context.Context, gateway port.PikGateway, req PriceSuggestRequest) (domain.ListingDetail, error) {
 	var src domain.ListingDetail
 	if strings.TrimSpace(req.IDOrURL) != "" {
 		id, err := domain.ParseListingID(req.IDOrURL)
@@ -148,7 +148,7 @@ func buildPriceTarget(ctx context.Context, gateway port.OlxGateway, req PriceSug
 	return src, nil
 }
 
-func resolveSyntheticAttributes(ctx context.Context, gateway port.OlxGateway, catID int, specs []string) []domain.Attribute {
+func resolveSyntheticAttributes(ctx context.Context, gateway port.PikGateway, catID int, specs []string) []domain.Attribute {
 	items := domain.SplitAttributeSpecs(specs)
 	if len(items) == 0 {
 		return nil
@@ -230,7 +230,7 @@ func mergeListingAttributes(existing, extra []domain.Attribute) []domain.Attribu
 
 func suggestRealEstatePrice(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	src domain.ListingDetail,
 	req PriceSuggestRequest,
 	maxPages, maxCandidates, conc int,
@@ -394,7 +394,7 @@ func suggestRealEstatePrice(
 
 func suggestStandardPrice(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	src domain.ListingDetail,
 	req PriceSuggestRequest,
 	maxPages, maxCandidates int,

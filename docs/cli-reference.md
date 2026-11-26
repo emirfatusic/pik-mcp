@@ -30,7 +30,7 @@ HTTP pacing, retries, and disk caching (15 min default TTL):
 | `--no-cache` | `false` | Bypass disk cache. |
 | `--offline` | `false` | Serve strictly from cached responses. |
 | `-v, --verbose` | `false` | Log HTTP requests and 429 retries to `stderr`. |
-| `OLX_BASE_URL` | `https://api.olx.ba` | Override API base URL (useful for testing/proxies). |
+| `PIK_BASE_URL` | `https://api.olx.ba` | Override API base URL (useful for testing/proxies). |
 
 ---
 
@@ -70,7 +70,7 @@ Parsed from listing titles and attributes for laptops, PCs, and electronics:
 pik search -c 18 --canton 3 --all --details --out cars.jsonl
 
 # Hydrate listing IDs from stdin and resume an interrupted export
-cat ids.txt | olx show --ids-file - --jsonl --out details.jsonl --resume
+cat ids.txt | pik show --ids-file - --jsonl --out details.jsonl --resume
 ```
 
 ### Inspecting Listings (`pik show`)
@@ -91,7 +91,7 @@ pik show --show-undeclared 80511083
 
 ```bash
 pik compare 80511083 80511901 80512345 --only-diff --near Sarajevo --currency EUR
-cat ids.txt | olx compare --ids-file - --json
+cat ids.txt | pik compare --ids-file - --json
 ```
 
 ---
@@ -103,8 +103,8 @@ cat ids.txt | olx compare --ids-file - --json
 pik watch add tuzla-cars --search "-c 18 --canton 3 --price-to 9780 --fuel benzin" --min-discount 15
 pik watch list
 pik watch run tuzla-cars --json
-pik watch run --all --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
-pik watch run tuzla-cars --exec 'echo "$OLX_EVENT_KIND: $OLX_LISTING_TITLE ($OLX_LISTING_PRICE KM)"'
+pik watch run --all --interval 15m --webhook https://ntfy.sh/my-pik-alerts --desktop
+pik watch run tuzla-cars --exec 'echo "$PIK_EVENT_KIND: $PIK_LISTING_TITLE ($PIK_LISTING_PRICE KM)"'
 
 # Price history & maintenance
 pik watch history 80511083
@@ -119,10 +119,10 @@ Install a user-level background service so watches run continuously without keep
 
 ```bash
 # Preview generated unit/plist files first
-pik watch service install --interval 15m --webhook https://ntfy.sh/my-olx-alerts --dry-run
+pik watch service install --interval 15m --webhook https://ntfy.sh/my-pik-alerts --dry-run
 
 # Install and enable
-pik watch service install --interval 15m --webhook https://ntfy.sh/my-olx-alerts --desktop
+pik watch service install --interval 15m --webhook https://ntfy.sh/my-pik-alerts --desktop
 
 # Inspect status, stream logs, or uninstall
 pik watch service status
@@ -136,7 +136,7 @@ Supported webhook formats (`--webhook-format`): `auto`, `json`, `ntfy`, `discord
 
 ## Seller Automation: Bulk Ops, Catalog Sync & Auto-Refresh
 
-> **Note:** On OLX.ba, the first `PUT` (`pik listings update`) on a `DRAFT` listing automatically publishes it to `active`.
+> **Note:** On PIK, the first `PUT` (`pik listings update`) on a `DRAFT` listing automatically publishes it to `active`.
 
 ### Bulk Operations
 Listing mutation commands (`refresh`, `update`, `hide`, `unhide`, `finish`, `delete`, `discount set`) support bulk targeting via `--all`, `--ids-file <file|->`, or `--batch <file>` with `--dry-run`, `--stop-on-error`, and `--report <file.jsonl>`.
@@ -147,7 +147,7 @@ pik listings hide --ids-file inactive-ids.txt --yes --report hide-report.jsonl
 ```
 
 ### Catalog Sync (`pik listings sync`)
-Synchronize a local CSV, JSON, or JSONL inventory sheet against your OLX.ba listings by SKU:
+Synchronize a local CSV, JSON, or JSONL inventory sheet against your PIK listings by SKU:
 
 ```bash
 # Preview create/update/finish diff without mutating anything
@@ -165,7 +165,7 @@ Automatically bumps eligible active listings **strictly within your free refresh
 pik listings auto-refresh --once --min-age 24h --reserve-free 1 --dry-run
 
 # Continuous daemon with active local time window and webhook alerts
-pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --webhook https://ntfy.sh/my-olx
+pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --webhook https://ntfy.sh/my-pik
 ```
 
 ---
@@ -175,9 +175,9 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 ```bash
 pik login --profile shop
 pik --profile shop my-listings --state active
-OLX_PROFILE=shop olx limits
+PIK_PROFILE=shop pik limits
 pik auth profiles
 pik logout --profile shop
 ```
 
-Default credentials live in `~/.config/olx-ba/auth.json` (`0600`); named profiles live in `~/.config/olx-ba/profiles/<name>.json` (`0600`). Raw passwords are never written to disk.
+Default credentials live in `~/.config/pik/auth.json` (`0600`); named profiles live in `~/.config/pik/profiles/<name>.json` (`0600`). Raw passwords are never written to disk.

@@ -40,7 +40,7 @@ type WatchAddCmd struct {
 	Force       bool    `name:"force" help:"Overwrite an existing watch."`
 }
 
-func (c *WatchAddCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
+func (c *WatchAddCmd) Run(_ context.Context, _ port.PikGateway, out io.Writer) error {
 	if _, err := parseSearchFlags(c.Search); err != nil {
 		return fmt.Errorf("invalid --search: %w", err)
 	}
@@ -63,7 +63,7 @@ func (c *WatchAddCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) e
 			return err
 		}
 		defer t.close()
-		if err := rejectTabular(t, "olx watch add"); err != nil {
+		if err := rejectTabular(t, "pik watch add"); err != nil {
 			return err
 		}
 		return writeJSONDoc(t.w, entry.ToInfo(), t.format == "json")
@@ -82,14 +82,14 @@ type WatchRunCmd struct {
 	Notify        bool          `name:"notify" help:"Print one plain line per event (suitable for cron/shell hooks)."`
 	Webhook       []string      `name:"webhook" help:"POST new and price_drop events to webhook URL (supports JSON, ntfy, Discord, Telegram; repeatable)."`
 	WebhookFormat string        `name:"webhook-format" default:"auto" enum:"auto,json,ntfy,discord,telegram" help:"Webhook payload template: auto, json, ntfy, discord, or telegram."`
-	Exec          string        `name:"exec" help:"Execute shell command per new/price_drop event (receives OLX_* env vars and JSON on stdin)."`
+	Exec          string        `name:"exec" help:"Execute shell command per new/price_drop event (receives PIK_* env vars and JSON on stdin)."`
 	Desktop       bool          `name:"desktop" aliases:"notify-desktop" help:"Send desktop notification via notify-send on new/price_drop events."`
 
 	// sinkOverrides allows tests to inject mock HTTP/exec/desktop sinks.
 	sinkOverrides *service.AlertSinkConfig
 }
 
-func (c *WatchRunCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *WatchRunCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	name := strings.TrimSpace(c.Name)
 	if !c.All && name == "" {
 		return fmt.Errorf("watch name is required (or pass --all to run all saved watches)")
@@ -210,7 +210,7 @@ func (c *WatchRunCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.W
 }
 
 func (c *WatchRunCmd) cliSearchRunner() service.WatchSearchFunc {
-	return func(ctx context.Context, gateway port.OlxGateway, entry *domain.WatchEntry) ([]domain.Ad, error) {
+	return func(ctx context.Context, gateway port.PikGateway, entry *domain.WatchEntry) ([]domain.Ad, error) {
 		cmd, err := parseSearchFlags(entry.Search)
 		if err != nil {
 			return nil, fmt.Errorf("watch %q has invalid search: %w", entry.Name, err)
@@ -241,7 +241,7 @@ func (c *WatchRunCmd) renderSingle(out io.Writer, res domain.WatchRunResult) err
 			return err
 		}
 		defer target.close()
-		if err := rejectTabular(target, "olx watch run"); err != nil {
+		if err := rejectTabular(target, "pik watch run"); err != nil {
 			return err
 		}
 		if len(res.Events) == 0 && target.format == "jsonl" {
@@ -272,7 +272,7 @@ func (c *WatchRunCmd) renderAll(out io.Writer, res domain.WatchRunAllResult) err
 			return err
 		}
 		defer target.close()
-		if err := rejectTabular(target, "olx watch run"); err != nil {
+		if err := rejectTabular(target, "pik watch run"); err != nil {
 			return err
 		}
 		if target.format == "jsonl" {
@@ -340,7 +340,7 @@ type WatchListCmd struct {
 	OutputFlags `embed:""`
 }
 
-func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
+func (c *WatchListCmd) Run(_ context.Context, _ port.PikGateway, out io.Writer) error {
 	store, err := service.DefaultWatchStore()
 	if err != nil {
 		return err
@@ -354,7 +354,7 @@ func (c *WatchListCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) 
 		return err
 	}
 	defer t.close()
-	if err := rejectTabular(t, "olx watch list"); err != nil {
+	if err := rejectTabular(t, "pik watch list"); err != nil {
 		return err
 	}
 	if len(t.fields) == 0 && !t.human {
@@ -381,7 +381,7 @@ type WatchRmCmd struct {
 	Name        string `arg:"" help:"Watch name."`
 }
 
-func (c *WatchRmCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
+func (c *WatchRmCmd) Run(_ context.Context, _ port.PikGateway, out io.Writer) error {
 	store, err := service.DefaultWatchStore()
 	if err != nil {
 		return err
@@ -395,7 +395,7 @@ func (c *WatchRmCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) er
 			return err
 		}
 		defer t.close()
-		if err := rejectTabular(t, "olx watch rm"); err != nil {
+		if err := rejectTabular(t, "pik watch rm"); err != nil {
 			return err
 		}
 		return writeJSONDoc(t.w, map[string]any{
@@ -413,7 +413,7 @@ func parseSearchFlags(s string) (*SearchCmd, error) {
 		return nil, err
 	}
 	var cmd SearchCmd
-	parser, err := kong.New(&cmd, kong.Name("olx search"))
+	parser, err := kong.New(&cmd, kong.Name("pik search"))
 	if err != nil {
 		return nil, err
 	}
@@ -433,14 +433,14 @@ func orNever(s string) string {
 // WatchHistoryCmd displays persisted listing price trajectories or watch market trends.
 type WatchHistoryCmd struct {
 	OutputFlags `embed:""`
-	Target      string `arg:"" help:"Watch name, listing ID, or OLX.ba listing URL."`
+	Target      string `arg:"" help:"Watch name, listing ID, or PIK listing URL."`
 	Since       string `name:"since" help:"Only include records from the last duration (e.g. 7d, 30d, 24h)."`
 
 	// nowFn allows tests to inject a deterministic clock.
 	nowFn func() time.Time
 }
 
-func (c *WatchHistoryCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
+func (c *WatchHistoryCmd) Run(_ context.Context, _ port.PikGateway, out io.Writer) error {
 	targetStr := strings.TrimSpace(c.Target)
 	if targetStr == "" {
 		return fmt.Errorf("watch name, listing ID, or URL is required")
@@ -669,7 +669,7 @@ type WatchPruneCmd struct {
 	nowFn func() time.Time
 }
 
-func (c *WatchPruneCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer) error {
+func (c *WatchPruneCmd) Run(_ context.Context, _ port.PikGateway, out io.Writer) error {
 	dur, err := domain.ParseAgeDuration(strings.TrimSpace(c.OlderThan))
 	if err != nil || dur <= 0 {
 		return fmt.Errorf("invalid --older-than %q: expected a positive duration like 90d, 180d, or 720h", c.OlderThan)
@@ -693,7 +693,7 @@ func (c *WatchPruneCmd) Run(_ context.Context, _ port.OlxGateway, out io.Writer)
 			return err
 		}
 		defer t.close()
-		if err := rejectTabular(t, "olx watch prune"); err != nil {
+		if err := rejectTabular(t, "pik watch prune"); err != nil {
 			return err
 		}
 		return writeJSONDoc(t.w, res, t.format == "json")

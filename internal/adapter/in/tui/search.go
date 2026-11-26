@@ -34,7 +34,7 @@ const (
 // list and the ad detail view.
 type searchModel struct {
 	ctx     context.Context
-	gateway port.OlxGateway
+	gateway port.PikGateway
 	width   int
 	height  int
 
@@ -55,7 +55,7 @@ type searchModel struct {
 	info          string
 }
 
-func newSearchModel(ctx context.Context, gateway port.OlxGateway) searchModel {
+func newSearchModel(ctx context.Context, gateway port.PikGateway) searchModel {
 	return searchModel{
 		ctx:          ctx,
 		gateway:      gateway,

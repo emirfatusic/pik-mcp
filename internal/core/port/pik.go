@@ -13,31 +13,31 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
-// DefaultOLXBaseURL is the production OLX.ba JSON API base URL.
-const DefaultOLXBaseURL = "https://api.olx.ba"
+// DefaultPikBaseURL is the production PIK JSON API base URL.
+const DefaultPikBaseURL = "https://api.olx.ba"
 
-// Sentinel errors returned by OlxGateway implementations.
+// Sentinel errors returned by PikGateway implementations.
 var (
 	// ErrUnauthorized is returned when authentication is missing or rejected (401).
-	ErrUnauthorized = errors.New("OLX API authentication required or rejected")
+	ErrUnauthorized = errors.New("PIK API authentication required or rejected")
 
-	// ErrRateLimited is returned when the OLX API returns 429 (Too Many Requests).
-	ErrRateLimited = errors.New("rate limited by OLX API")
+	// ErrRateLimited is returned when the PIK API returns 429 (Too Many Requests).
+	ErrRateLimited = errors.New("rate limited by PIK API")
 
-	// ErrBlocked is returned when the OLX API returns 403 (Forbidden/Banned).
-	ErrBlocked = errors.New("blocked by OLX API")
+	// ErrBlocked is returned when the PIK API returns 403 (Forbidden/Banned).
+	ErrBlocked = errors.New("blocked by PIK API")
 
-	// ErrNotFound is returned when the OLX API returns 404.
-	ErrNotFound = errors.New("resource not found on OLX API")
+	// ErrNotFound is returned when the PIK API returns 404.
+	ErrNotFound = errors.New("resource not found on PIK API")
 
-	// ErrValidation is returned when the OLX API returns 422 (Unprocessable Entity).
-	ErrValidation = errors.New("OLX API validation error")
+	// ErrValidation is returned when the PIK API returns 422 (Unprocessable Entity).
+	ErrValidation = errors.New("PIK API validation error")
 
-	// ErrServerError is returned when the OLX API returns 5xx.
-	ErrServerError = errors.New("OLX API server error")
+	// ErrServerError is returned when the PIK API returns 5xx.
+	ErrServerError = errors.New("PIK API server error")
 
-	// ErrTimeout is returned when an OLX API request exceeds the configured timeout.
-	ErrTimeout = errors.New("OLX API request timed out")
+	// ErrTimeout is returned when a PIK API request exceeds the configured timeout.
+	ErrTimeout = errors.New("PIK API request timed out")
 
 	// ErrCacheMiss is returned in --offline mode when the URL is not cached.
 	ErrCacheMiss = errors.New("no cached response")
@@ -49,7 +49,7 @@ var (
 	ErrElicitationUnavailable = errors.New("interactive MCP sign-in is unavailable")
 )
 
-// APIError is a structured error returned by OLX API HTTP calls, preserving
+// APIError is a structured error returned by PIK API HTTP calls, preserving
 // the status code, method, endpoint, and a bounded error snippet alongside a
 // sentinel error for errors.Is matching.
 type APIError struct {
@@ -72,9 +72,9 @@ func (e *APIError) Error() string {
 	if e.Err != nil {
 		base = e.Err.Error()
 	} else if e.Status > 0 {
-		base = fmt.Sprintf("OLX API HTTP %d", e.Status)
+		base = fmt.Sprintf("PIK API HTTP %d", e.Status)
 	} else {
-		base = "OLX API request failed"
+		base = "PIK API request failed"
 	}
 	if e.Status > 0 && e.Endpoint != "" {
 		base = fmt.Sprintf("%s (HTTP %d %s %s)", base, e.Status, e.Method, e.Endpoint)
@@ -90,8 +90,8 @@ func (e *APIError) Error() string {
 // Unwrap allows errors.Is/As against the underlying sentinel error.
 func (e *APIError) Unwrap() error { return e.Err }
 
-// OlxGateway is an outbound (driven) port: how the core queries OLX.ba.
-type OlxGateway interface {
+// PikGateway is an outbound (driven) port: how the core queries PIK.
+type PikGateway interface {
 	// SearchAds runs an article search and returns one page plus pagination metadata.
 	SearchAds(ctx context.Context, q domain.SearchQuery) (domain.SearchResult, error)
 	// Listing returns the full detail of one listing.
@@ -110,11 +110,11 @@ type OlxGateway interface {
 	Models(ctx context.Context, categoryID, brandID int) ([]domain.Model, error)
 }
 
-// OlxDiscoveryGateway is an optional outbound port covering additional
-// discovery and seller-browse endpoints on OLX.ba. Separating it from
-// OlxGateway keeps read-only test doubles simple while allowing adapters to
+// PikDiscoveryGateway is an optional outbound port covering additional
+// discovery and seller-browse endpoints on PIK. Separating it from
+// PikGateway keeps read-only test doubles simple while allowing adapters to
 // detect and use faster bulk/lookup endpoints with graceful fallback.
-type OlxDiscoveryGateway interface {
+type PikDiscoveryGateway interface {
 	// SuggestCategories returns suggested categories for a keyword.
 	SuggestCategories(ctx context.Context, keyword string) ([]domain.CategorySuggestion, error)
 	// FindCategories returns categories matching a name with full tree paths.
@@ -133,10 +133,10 @@ type OlxDiscoveryGateway interface {
 	UserListings(ctx context.Context, username string, page int) (domain.SearchResult, error)
 }
 
-// OlxAuthGateway is an optional outbound port covering OLX.ba authentication,
+// PikAuthGateway is an optional outbound port covering PIK authentication,
 // session management, and authenticated user profile lookup.
-type OlxAuthGateway interface {
-	// Login authenticates with OLX using username/email and password, storing the
+type PikAuthGateway interface {
+	// Login authenticates with PIK using username/email and password, storing the
 	// resulting bearer token in auth.json (0600) and in memory.
 	Login(ctx context.Context, username, password, deviceName string) (domain.AuthStatus, error)
 	// Logout clears the in-memory token and removes auth.json from disk.
@@ -148,67 +148,67 @@ type OlxAuthGateway interface {
 	Me(ctx context.Context) (domain.UserProfile, error)
 }
 
-// AsAuthGateway returns gateway as OlxAuthGateway when supported.
-func AsAuthGateway(gateway OlxGateway) (OlxAuthGateway, bool) {
-	ag, ok := gateway.(OlxAuthGateway)
+// AsAuthGateway returns gateway as PikAuthGateway when supported.
+func AsAuthGateway(gateway PikGateway) (PikAuthGateway, bool) {
+	ag, ok := gateway.(PikAuthGateway)
 	return ag, ok
 }
 
-// OlxCredentialExchanger is an optional outbound port that exchanges OLX.ba
+// PikCredentialExchanger is an optional outbound port that exchanges PIK
 // username/password credentials for a bearer token and profile without mutating
 // the client's global/default authentication state or disk files.
-type OlxCredentialExchanger interface {
+type PikCredentialExchanger interface {
 	ExchangeCredentials(ctx context.Context, username, password, deviceName string) (token string, profile domain.UserProfile, err error)
 }
 
-// AsCredentialExchanger returns gateway as OlxCredentialExchanger when supported.
-func AsCredentialExchanger(gateway OlxGateway) (OlxCredentialExchanger, bool) {
-	ce, ok := gateway.(OlxCredentialExchanger)
+// AsCredentialExchanger returns gateway as PikCredentialExchanger when supported.
+func AsCredentialExchanger(gateway PikGateway) (PikCredentialExchanger, bool) {
+	ce, ok := gateway.(PikCredentialExchanger)
 	return ce, ok
 }
 
-// OlxTokenVerifier is an optional outbound port that validates an OLX.ba
+// PikTokenVerifier is an optional outbound port that validates a PIK
 // bearer token against GET /me and returns the associated user profile without
 // mutating the client's global/default authentication state or disk files.
-type OlxTokenVerifier interface {
+type PikTokenVerifier interface {
 	VerifyToken(ctx context.Context, token string) (domain.UserProfile, error)
 }
 
-// AsTokenVerifier returns gateway as OlxTokenVerifier when supported.
-func AsTokenVerifier(gateway OlxGateway) (OlxTokenVerifier, bool) {
-	tv, ok := gateway.(OlxTokenVerifier)
+// AsTokenVerifier returns gateway as PikTokenVerifier when supported.
+func AsTokenVerifier(gateway PikGateway) (PikTokenVerifier, bool) {
+	tv, ok := gateway.(PikTokenVerifier)
 	return tv, ok
 }
 
 // ProfileConfigurable is implemented by gateways that support switching the
-// active authentication profile (e.g. via --profile or OLX_PROFILE).
+// active authentication profile (e.g. via --profile or PIK_PROFILE).
 type ProfileConfigurable interface {
 	SetProfile(profile string) error
 }
 
 // ConfigureProfile selects profile on gateway when supported.
-func ConfigureProfile(gateway OlxGateway, profile string) error {
+func ConfigureProfile(gateway PikGateway, profile string) error {
 	if pc, ok := gateway.(ProfileConfigurable); ok {
 		return pc.SetProfile(profile)
 	}
 	return nil
 }
 
-// OlxProfileGateway is an optional outbound port for listing configured
+// PikProfileGateway is an optional outbound port for listing configured
 // authentication profiles on disk.
-type OlxProfileGateway interface {
+type PikProfileGateway interface {
 	ListProfiles() ([]domain.AuthProfileInfo, error)
 }
 
-// AsProfileGateway returns gateway as OlxProfileGateway when supported.
-func AsProfileGateway(gateway OlxGateway) (OlxProfileGateway, bool) {
-	pg, ok := gateway.(OlxProfileGateway)
+// AsProfileGateway returns gateway as PikProfileGateway when supported.
+func AsProfileGateway(gateway PikGateway) (PikProfileGateway, bool) {
+	pg, ok := gateway.(PikProfileGateway)
 	return pg, ok
 }
 
-// OlxAccountGateway is an optional outbound port covering authenticated account
+// PikAccountGateway is an optional outbound port covering authenticated account
 // inventory, posting/refresh quotas, and sponsorship dry-run pricing.
-type OlxAccountGateway interface {
+type PikAccountGateway interface {
 	// MyListings returns one page of the signed-in user's listings in the given state.
 	MyListings(ctx context.Context, state domain.ListingState, page int) (domain.SearchResult, error)
 	// ListingLimits returns per-segment posting quotas via GET /listing-limits.
@@ -219,15 +219,15 @@ type OlxAccountGateway interface {
 	SponsorPrice(ctx context.Context, listingID int, req domain.SponsorPriceRequest) (domain.SponsorPriceBreakdown, error)
 }
 
-// AsAccountGateway returns gateway as OlxAccountGateway when supported.
-func AsAccountGateway(gateway OlxGateway) (OlxAccountGateway, bool) {
-	ag, ok := gateway.(OlxAccountGateway)
+// AsAccountGateway returns gateway as PikAccountGateway when supported.
+func AsAccountGateway(gateway PikGateway) (PikAccountGateway, bool) {
+	ag, ok := gateway.(PikAccountGateway)
 	return ag, ok
 }
 
-// OlxWriteGateway is an optional outbound port covering authenticated listing
+// PikWriteGateway is an optional outbound port covering authenticated listing
 // CRUD, lifecycle transitions, image management, discounts, and paid sponsorships.
-type OlxWriteGateway interface {
+type PikWriteGateway interface {
 	// CreateListing creates a new listing (starts in DRAFT status) via POST /listings.
 	CreateListing(ctx context.Context, input domain.ListingWriteInput) (domain.ListingMutationResult, error)
 	// UpdateListing updates a listing via PUT /listings/:id (first PUT on DRAFT auto-publishes).
@@ -250,7 +250,7 @@ type OlxWriteGateway interface {
 	DeleteListingImage(ctx context.Context, listingID int, imageID string) (domain.ListingMutationResult, error)
 	// SetMainListingImage promotes an image to cover photo via POST /listings/:id/image-main.
 	SetMainListingImage(ctx context.Context, listingID int, imageID string) (domain.ListingMutationResult, error)
-	// SponsorListing purchases sponsorship (spends real OLX credits) via POST /listings/:id/sponsore.
+	// SponsorListing purchases sponsorship (spends real PIK credits) via POST /listings/:id/sponsore.
 	SponsorListing(ctx context.Context, id int, req domain.SponsorPriceRequest) (domain.ListingMutationResult, error)
 	// SetDiscount sets a discounted price in KM via POST /listings/:id/discount.
 	SetDiscount(ctx context.Context, id int, req domain.DiscountRequest) (domain.ListingMutationResult, error)
@@ -258,19 +258,19 @@ type OlxWriteGateway interface {
 	FinishDiscount(ctx context.Context, id int) (domain.ListingMutationResult, error)
 }
 
-// AsWriteGateway returns gateway as OlxWriteGateway when supported.
-func AsWriteGateway(gateway OlxGateway) (OlxWriteGateway, bool) {
-	wg, ok := gateway.(OlxWriteGateway)
+// AsWriteGateway returns gateway as PikWriteGateway when supported.
+func AsWriteGateway(gateway PikGateway) (PikWriteGateway, bool) {
+	wg, ok := gateway.(PikWriteGateway)
 	return wg, ok
 }
 
-// Credentials holds user-supplied OLX.ba sign-in credentials from interactive prompts.
+// Credentials holds user-supplied PIK sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string
 	Password string
 }
 
-// ElicitorFunc requests OLX.ba credentials interactively (e.g. via MCP elicitation/create).
+// ElicitorFunc requests PIK credentials interactively (e.g. via MCP elicitation/create).
 type ElicitorFunc func(ctx context.Context, message string) (Credentials, error)
 
 type elicitorContextKey struct{}
@@ -292,9 +292,9 @@ func ElicitorFromContext(ctx context.Context) (ElicitorFunc, bool) {
 	return fn, ok && fn != nil
 }
 
-// RequestAuth carries per-request OLX.ba authentication context (used by
+// RequestAuth carries per-request PIK authentication context (used by
 // multi-user MCP OAuth so each user's requests run strictly under their own
-// OLX.ba token without falling back to the host's configured credentials).
+// PIK token without falling back to the host's configured credentials).
 type RequestAuth struct {
 	UserID      string
 	BearerToken string
@@ -306,7 +306,7 @@ type RequestAuth struct {
 
 type requestAuthContextKey struct{}
 
-// WithRequestAuth attaches per-request OLX.ba credentials to ctx.
+// WithRequestAuth attaches per-request PIK credentials to ctx.
 func WithRequestAuth(ctx context.Context, auth RequestAuth) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -314,7 +314,7 @@ func WithRequestAuth(ctx context.Context, auth RequestAuth) context.Context {
 	return context.WithValue(ctx, requestAuthContextKey{}, auth)
 }
 
-// RequestAuthFromContext returns the per-request OLX.ba credentials attached to ctx, if any.
+// RequestAuthFromContext returns the per-request PIK credentials attached to ctx, if any.
 func RequestAuthFromContext(ctx context.Context) (RequestAuth, bool) {
 	if ctx == nil {
 		return RequestAuth{}, false
@@ -326,7 +326,7 @@ func RequestAuthFromContext(ctx context.Context) (RequestAuth, bool) {
 type noCacheContextKey struct{}
 
 // WithNoCache marks ctx so cache-capable gateways bypass disk cache reads and
-// fetch live responses from OLX (while still honoring explicit Offline mode).
+// fetch live responses from PIK (while still honoring explicit Offline mode).
 func WithNoCache(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -430,12 +430,12 @@ type HTTPOptions struct {
 	Profile     string
 }
 
-// DefaultBaseURL returns OLX_BASE_URL when set, otherwise DefaultOLXBaseURL.
+// DefaultBaseURL returns PIK_BASE_URL when set, otherwise DefaultPikBaseURL.
 func DefaultBaseURL() string {
-	if v := strings.TrimSpace(os.Getenv("OLX_BASE_URL")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("PIK_BASE_URL")); v != "" {
 		return strings.TrimRight(v, "/")
 	}
-	return DefaultOLXBaseURL
+	return DefaultPikBaseURL
 }
 
 // DefaultHTTPOptions returns the default transport pacing:
@@ -461,7 +461,7 @@ type LatencyLogConfigurable interface {
 }
 
 // ConfigureLatencyLog enables HTTP latency logging on gateway when supported.
-func ConfigureLatencyLog(gateway OlxGateway, w io.Writer) {
+func ConfigureLatencyLog(gateway PikGateway, w io.Writer) {
 	if c, ok := gateway.(LatencyLogConfigurable); ok {
 		c.SetLatencyLog(w)
 	}
@@ -475,7 +475,7 @@ type Configurable interface {
 
 // Configure applies opts to gateway when supported; it is a no-op otherwise,
 // so test doubles and alternative adapters stay simple.
-func Configure(gateway OlxGateway, opts HTTPOptions) {
+func Configure(gateway PikGateway, opts HTTPOptions) {
 	if c, ok := gateway.(Configurable); ok {
 		c.Configure(opts)
 	}
@@ -488,7 +488,7 @@ type URLExplainer interface {
 }
 
 // ExplainSearch returns the resolved URL when the gateway can explain it.
-func ExplainSearch(gateway OlxGateway, q domain.SearchQuery) (string, bool) {
+func ExplainSearch(gateway PikGateway, q domain.SearchQuery) (string, bool) {
 	if e, ok := gateway.(URLExplainer); ok {
 		return e.SearchURL(q), true
 	}

@@ -280,7 +280,7 @@ func TestImagePreviewKittyAndSixelEncodersAndProtocolDetection(t *testing.T) {
 }
 
 func TestConfigPersistsImagePreviewPreference(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "olx-ba", "tui.json")
+	path := filepath.Join(t.TempDir(), "pik", "tui.json")
 	cfg := defaultConfig()
 	cfg.ImagePreview = ProtoKitty
 	if err := saveConfigTo(path, cfg); err != nil {

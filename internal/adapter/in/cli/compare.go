@@ -17,12 +17,12 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/service"
 )
 
-// CompareCmd compares 2 to 10 OLX.ba listings side by side.
+// CompareCmd compares 2 to 10 PIK listings side by side.
 type CompareCmd struct {
 	OutputFlags `embed:""`
 	HTTPFlags   `embed:""`
 
-	IDs          []string `arg:"" optional:"" name:"ids" help:"2 to 10 listing IDs or OLX.ba article URLs."`
+	IDs          []string `arg:"" optional:"" name:"ids" help:"2 to 10 listing IDs or PIK article URLs."`
 	IDsFile      string   `name:"ids-file" help:"File with one listing ID or URL per line ('-' reads stdin)."`
 	OnlyDiff     bool     `name:"only-diff" help:"Show only rows where compared listings differ."`
 	Near         string   `name:"near" help:"Include distance in km from this city or lat,lon."`
@@ -30,7 +30,7 @@ type CompareCmd struct {
 	IncludeEmpty bool     `name:"include-empty" help:"Show attributes where all compared listings are unspecified."`
 }
 
-func (c *CompareCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *CompareCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, c.HTTPFlags.options())
 
 	rawIDs, err := c.collectRawIDs()

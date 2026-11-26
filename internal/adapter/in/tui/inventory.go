@@ -65,7 +65,7 @@ type inventoryConfirm struct {
 	action string
 	id     int
 	prompt string
-	run    func(context.Context, port.OlxWriteGateway, int) (domain.ListingMutationResult, error)
+	run    func(context.Context, port.PikWriteGateway, int) (domain.ListingMutationResult, error)
 }
 
 type inventoryActionSpec struct {
@@ -74,7 +74,7 @@ type inventoryActionSpec struct {
 	label   string
 	confirm bool
 	states  []domain.ListingState
-	run     func(context.Context, port.OlxWriteGateway, int) (domain.ListingMutationResult, error)
+	run     func(context.Context, port.PikWriteGateway, int) (domain.ListingMutationResult, error)
 }
 
 var inventoryActions = []inventoryActionSpec{
@@ -84,7 +84,7 @@ var inventoryActions = []inventoryActionSpec{
 		label:   "b bump",
 		confirm: true,
 		states:  []domain.ListingState{domain.ListingStateActive},
-		run:     func(ctx context.Context, wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.RefreshListing(ctx, id) },
+		run:     func(ctx context.Context, wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.RefreshListing(ctx, id) },
 	},
 	{
 		key:     "v",
@@ -92,7 +92,7 @@ var inventoryActions = []inventoryActionSpec{
 		label:   "v hide",
 		confirm: false,
 		states:  []domain.ListingState{domain.ListingStateActive},
-		run:     func(ctx context.Context, wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.HideListing(ctx, id) },
+		run:     func(ctx context.Context, wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.HideListing(ctx, id) },
 	},
 	{
 		key:     "v",
@@ -100,7 +100,7 @@ var inventoryActions = []inventoryActionSpec{
 		label:   "v unhide",
 		confirm: false,
 		states:  []domain.ListingState{domain.ListingStateHidden},
-		run:     func(ctx context.Context, wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.UnhideListing(ctx, id) },
+		run:     func(ctx context.Context, wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.UnhideListing(ctx, id) },
 	},
 	{
 		key:     "a",
@@ -108,7 +108,7 @@ var inventoryActions = []inventoryActionSpec{
 		label:   "a publish",
 		confirm: true,
 		states:  []domain.ListingState{domain.ListingStateInactive},
-		run:     func(ctx context.Context, wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.PublishListing(ctx, id) },
+		run:     func(ctx context.Context, wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.PublishListing(ctx, id) },
 	},
 	{
 		key:     "x",
@@ -116,7 +116,7 @@ var inventoryActions = []inventoryActionSpec{
 		label:   "x finish",
 		confirm: true,
 		states:  []domain.ListingState{domain.ListingStateActive},
-		run:     func(ctx context.Context, wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.FinishListing(ctx, id) },
+		run:     func(ctx context.Context, wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.FinishListing(ctx, id) },
 	},
 	{
 		key:     "d",
@@ -124,7 +124,7 @@ var inventoryActions = []inventoryActionSpec{
 		label:   "d delete",
 		confirm: true,
 		states:  inventoryStates,
-		run:     func(ctx context.Context, wg port.OlxWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.DeleteListing(ctx, id) },
+		run:     func(ctx context.Context, wg port.PikWriteGateway, id int) (domain.ListingMutationResult, error) { return wg.DeleteListing(ctx, id) },
 	},
 }
 

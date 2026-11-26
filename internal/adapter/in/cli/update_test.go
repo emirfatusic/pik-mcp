@@ -33,9 +33,9 @@ func TestVersionCommands(t *testing.T) {
 
 	gw := &fakeGateway{}
 
-	t.Run("olx version", func(t *testing.T) {
+	t.Run("pik version", func(t *testing.T) {
 		var out bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "version"}, gw, &out); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "version"}, gw, &out); code != 0 {
 			t.Fatalf("exited %d: %s", code, out.String())
 		}
 		got := strings.TrimSpace(out.String())
@@ -45,9 +45,9 @@ func TestVersionCommands(t *testing.T) {
 		}
 	})
 
-	t.Run("olx --version", func(t *testing.T) {
+	t.Run("pik --version", func(t *testing.T) {
 		var out bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "--version"}, gw, &out); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "--version"}, gw, &out); code != 0 {
 			t.Fatalf("exited %d: %s", code, out.String())
 		}
 		if !strings.Contains(out.String(), "v1.5.0") {
@@ -55,9 +55,9 @@ func TestVersionCommands(t *testing.T) {
 		}
 	})
 
-	t.Run("olx version --json", func(t *testing.T) {
+	t.Run("pik version --json", func(t *testing.T) {
 		var out bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "version", "--json"}, gw, &out); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "version", "--json"}, gw, &out); code != 0 {
 			t.Fatalf("exited %d: %s", code, out.String())
 		}
 		var doc versionDocument
@@ -118,11 +118,11 @@ func TestDetectPackageManager(t *testing.T) {
 		wantManager string
 		wantSubstr  string
 	}{
-		{"/opt/homebrew/Cellar/olx/1.2.0/bin/pik", "homebrew", "brew upgrade olx"},
-		{"/usr/local/Caskroom/olx/1.2.0/olx", "homebrew", "brew upgrade olx"},
-		{"/home/linuxbrew/.linuxbrew/Homebrew/bin/pik", "homebrew", "brew upgrade olx"},
+		{"/opt/homebrew/Cellar/pik/1.2.0/bin/pik", "homebrew", "brew upgrade pik"},
+		{"/usr/local/Caskroom/pik/1.2.0/pik", "homebrew", "brew upgrade pik"},
+		{"/home/linuxbrew/.linuxbrew/Homebrew/bin/pik", "homebrew", "brew upgrade pik"},
 		{"/usr/bin/pik", "system", "pacman/yay"},
-		{`C:\Users\mustafa\scoop\apps\olx\current\olx.exe`, "scoop", "scoop update olx"},
+		{`C:\Users\mustafa\scoop\apps\pik\current\pik.exe`, "scoop", "scoop update pik"},
 		{"/usr/local/bin/pik", "", ""},
 		{"/home/mustafa/go/bin/pik", "", ""},
 	}
@@ -401,7 +401,7 @@ func TestUpdateCheckOnlyAndPackageManagerSkip(t *testing.T) {
 			repo:           defaultGitHubRepo,
 			httpClient:     srv.Client(),
 			currentVersion: func() string { return "v1.2.0" },
-			executablePath: func() (string, error) { return "/opt/homebrew/Cellar/olx/1.2.0/bin/pik", nil },
+			executablePath: func() (string, error) { return "/opt/homebrew/Cellar/pik/1.2.0/bin/pik", nil },
 			goos:           "darwin",
 			goarch:         "arm64",
 			githubToken:    func() string { return "" },
@@ -410,7 +410,7 @@ func TestUpdateCheckOnlyAndPackageManagerSkip(t *testing.T) {
 		if err := runUpdate(context.Background(), UpdateCmd{}, env, &out); err != nil {
 			t.Fatalf("runUpdate failed: %v", err)
 		}
-		if !strings.Contains(out.String(), "brew upgrade olx") {
+		if !strings.Contains(out.String(), "brew upgrade pik") {
 			t.Fatalf("expected Homebrew hint, got %q", out.String())
 		}
 		if hits.Load() != 0 {
@@ -449,7 +449,7 @@ func TestUpdateReadOnlyDirFailsEarly(t *testing.T) {
 	}
 
 	roDir := t.TempDir()
-	binPath := filepath.Join(roDir, "olx")
+	binPath := filepath.Join(roDir, "pik")
 	if err := os.WriteFile(binPath, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -42,9 +42,9 @@ const (
 
 // oauthServer is an embedded OAuth 2.0 authorization server (authorization
 // code + PKCE, public clients via dynamic registration) fronting the MCP
-// endpoint. Every user signs in with their own OLX.ba account on the consent
-// page, their OAuth grant is bound to their OLX.ba user ID, and all MCP
-// requests strictly require that user's OLX.ba session (no anonymous fallback).
+// endpoint. Every user signs in with their own PIK account on the consent
+// page, their OAuth grant is bound to their PIK user ID, and all MCP
+// requests strictly require that user's PIK session (no anonymous fallback).
 type oauthServer struct {
 	srv           *oauthserver.Server
 	issuer        string
@@ -52,20 +52,20 @@ type oauthServer struct {
 	bearerToken   string
 	clients       *fileClientStore
 	enableWrites  bool
-	exchanger     port.OlxCredentialExchanger
-	tokenVerifier port.OlxTokenVerifier
+	exchanger     port.PikCredentialExchanger
+	tokenVerifier port.PikTokenVerifier
 	users         *userAuthStore
 }
 
 type oauthOptions struct {
 	EnableWrites  bool
-	Exchanger     port.OlxCredentialExchanger
-	TokenVerifier port.OlxTokenVerifier
+	Exchanger     port.PikCredentialExchanger
+	TokenVerifier port.PikTokenVerifier
 }
 
 func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptions) (*oauthServer, error) {
 	if opts.Exchanger == nil {
-		return nil, errors.New("OAuth requires an OLX credential exchanger")
+		return nil, errors.New("OAuth requires a PIK credential exchanger")
 	}
 	mgr := manage.NewDefaultManager()
 	mgr.SetAuthorizeCodeExp(oauthCodeExp)
@@ -119,7 +119,7 @@ func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptio
 
 	tokenVerifier := opts.TokenVerifier
 	if tokenVerifier == nil {
-		if tv, ok := opts.Exchanger.(port.OlxTokenVerifier); ok {
+		if tv, ok := opts.Exchanger.(port.PikTokenVerifier); ok {
 			tokenVerifier = tv
 		}
 	}
@@ -172,7 +172,7 @@ func (o *oauthServer) Handler(mcpHandler http.Handler) http.Handler {
 		auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 			Resource:               o.issuer + "/",
 			AuthorizationServers:   []string{o.issuer},
-			ResourceName:           "OLX.ba MCP",
+			ResourceName:           "PIK MCP",
 			ScopesSupported:        []string{scopeRead, scopeWrite},
 			BearerMethodsSupported: []string{"header"},
 		}).ServeHTTP(w, r)
@@ -260,12 +260,12 @@ func (o *oauthServer) verifier(ctx context.Context, token string, req *http.Requ
 
 func (o *oauthServer) writeUnauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/oauth/resource_metadata"`, o.issuer))
-	http.Error(w, "OLX.ba authentication required", http.StatusUnauthorized)
+	http.Error(w, "PIK authentication required", http.StatusUnauthorized)
 }
 
-// attachUserAuth enforces strict per-user OLX.ba authentication: every request
-// must have a valid stored OLX.ba session, stale single-user "owner" OAuth
-// grants are rejected, and anonymous fallback is disabled on all OLX requests.
+// attachUserAuth enforces strict per-user PIK authentication: every request
+// must have a valid stored PIK session, stale single-user "owner" OAuth
+// grants are rejected, and anonymous fallback is disabled on all PIK requests.
 func (o *oauthServer) attachUserAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ti := auth.TokenInfoFromContext(r.Context())
@@ -321,8 +321,8 @@ func requestedAuthMode(r *http.Request) string {
 	if mode == authModeToken {
 		return authModeToken
 	}
-	if mode == "" && strings.TrimSpace(r.FormValue("olx_token")) != "" &&
-		strings.TrimSpace(r.FormValue("olx_username")) == "" && r.FormValue("olx_password") == "" {
+	if mode == "" && strings.TrimSpace(r.FormValue("pik_token")) != "" &&
+		strings.TrimSpace(r.FormValue("pik_username")) == "" && r.FormValue("pik_password") == "" {
 		return authModeToken
 	}
 	return authModePassword
@@ -330,7 +330,7 @@ func requestedAuthMode(r *http.Request) string {
 
 // consent is the UserAuthorizationHandler: the approval page.
 // GET renders the form; POST approves when the gate token and the caller's
-// OLX.ba credentials (username/password or bearer token) are valid.
+// PIK credentials (username/password or bearer token) are valid.
 func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, error) {
 	switch r.Method {
 	case http.MethodGet:
@@ -350,48 +350,48 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 		}
 
 		if requestedAuthMode(r) == authModeToken {
-			tok := normalizeBearerToken(r.FormValue("olx_token"))
+			tok := normalizeBearerToken(r.FormValue("pik_token"))
 			if tok == "" {
-				o.consentPage(w, r, "OLX.ba bearer token is required")
+				o.consentPage(w, r, "PIK bearer token is required")
 				return "", nil
 			}
 			if o.tokenVerifier == nil || o.users == nil {
-				o.consentPage(w, r, "OLX.ba token sign-in is not configured on this server")
+				o.consentPage(w, r, "PIK token sign-in is not configured on this server")
 				return "", nil
 			}
 			profile, err := o.tokenVerifier.VerifyToken(r.Context(), tok)
 			if err != nil {
-				o.consentPage(w, r, "OLX.ba token verification failed: "+err.Error())
+				o.consentPage(w, r, "PIK token verification failed: "+err.Error())
 				return "", nil
 			}
 			resolvedUser := strings.TrimSpace(profile.Username)
 			resolvedEmail := strings.ToLower(strings.TrimSpace(profile.Email))
 			if profile.ID <= 0 && resolvedUser == "" {
-				o.consentPage(w, r, "OLX.ba token did not return a valid account profile")
+				o.consentPage(w, r, "PIK token did not return a valid account profile")
 				return "", nil
 			}
 			userID := deriveMultiUserID(profile, resolvedUser)
 			if err := o.users.Save(userID, tok, resolvedUser, resolvedEmail); err != nil {
-				o.consentPage(w, r, "failed to save OLX.ba session: "+err.Error())
+				o.consentPage(w, r, "failed to save PIK session: "+err.Error())
 				return "", nil
 			}
 			return userID, nil
 		}
 
-		username := strings.TrimSpace(r.FormValue("olx_username"))
-		password := r.FormValue("olx_password")
+		username := strings.TrimSpace(r.FormValue("pik_username"))
+		password := r.FormValue("pik_password")
 		if username == "" || password == "" {
-			o.consentPage(w, r, "OLX.ba username/email and password are required")
+			o.consentPage(w, r, "PIK username/email and password are required")
 			return "", nil
 		}
 		if o.exchanger == nil || o.users == nil {
-			o.consentPage(w, r, "OLX.ba login is not configured on this server")
+			o.consentPage(w, r, "PIK login is not configured on this server")
 			return "", nil
 		}
 
-		tok, profile, err := o.exchanger.ExchangeCredentials(r.Context(), username, password, "olx-ba-mcp")
+		tok, profile, err := o.exchanger.ExchangeCredentials(r.Context(), username, password, "pik-mcp")
 		if err != nil {
-			o.consentPage(w, r, "OLX.ba sign-in failed: "+err.Error())
+			o.consentPage(w, r, "PIK sign-in failed: "+err.Error())
 			return "", nil
 		}
 		resolvedUser := strings.TrimSpace(profile.Username)
@@ -404,7 +404,7 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 		}
 		userID := deriveMultiUserID(profile, resolvedUser)
 		if err := o.users.Save(userID, tok, resolvedUser, resolvedEmail); err != nil {
-			o.consentPage(w, r, "failed to save OLX.ba session: "+err.Error())
+			o.consentPage(w, r, "failed to save PIK session: "+err.Error())
 			return "", nil
 		}
 		return userID, nil
@@ -474,7 +474,7 @@ type consentData struct {
 	RequireGateToken bool
 	AllowTokenAuth   bool
 	AuthMode         string
-	OLXUsername      string
+	PikUsername      string
 	Error            string
 	Fields           map[string]string // hidden echo of the authorize params
 }
@@ -485,7 +485,7 @@ var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Sign in — OLX.ba MCP</title>
+<title>Sign in — PIK MCP</title>
 <style>
 :root {
   --bg: #f4f6f8;
@@ -812,10 +812,10 @@ body {
 <body>
 <main class="card">
   <div class="header">
-    <div class="logo" aria-hidden="true">OLX</div>
+    <div class="logo" aria-hidden="true">PIK</div>
     <div class="title-wrap">
-      <h1>Sign in with OLX.ba</h1>
-      <p class="subtitle"><span class="client-pill">{{.ClientName}}</span> wants to connect to OLX.ba MCP</p>
+      <h1>Sign in with PIK</h1>
+      <p class="subtitle"><span class="client-pill">{{.ClientName}}</span> wants to connect to PIK MCP</p>
     </div>
   </div>
 
@@ -840,20 +840,20 @@ body {
     {{if .AllowTokenAuth}}
     <div class="mode-tabs" role="tablist" aria-label="Sign-in method">
       <button type="button" class="mode-tab" role="tab" id="tab-password" aria-controls="panel-password" aria-selected="{{if ne .AuthMode "token"}}true{{else}}false{{end}}">Password</button>
-      <button type="button" class="mode-tab" role="tab" id="tab-token" aria-controls="panel-token" aria-selected="{{if eq .AuthMode "token"}}true{{else}}false{{end}}">OLX Token</button>
+      <button type="button" class="mode-tab" role="tab" id="tab-token" aria-controls="panel-token" aria-selected="{{if eq .AuthMode "token"}}true{{else}}false{{end}}">PIK Token</button>
     </div>
     {{end}}
 
     <div id="panel-password" role="tabpanel" aria-labelledby="tab-password"{{if eq .AuthMode "token"}} hidden{{end}}>
       <div class="field">
-        <label for="olx_username">OLX.ba username or email</label>
-        <input class="input" type="text" id="olx_username" name="olx_username" value="{{.OLXUsername}}" autocomplete="username" autocapitalize="none" spellcheck="false"{{if ne .AuthMode "token"}} required autofocus{{end}}>
+        <label for="pik_username">PIK username or email</label>
+        <input class="input" type="text" id="pik_username" name="pik_username" value="{{.PikUsername}}" autocomplete="username" autocapitalize="none" spellcheck="false"{{if ne .AuthMode "token"}} required autofocus{{end}}>
       </div>
 
       <div class="field">
-        <label for="olx_password">OLX.ba password</label>
+        <label for="pik_password">PIK password</label>
         <div class="input-wrap">
-          <input class="input input-pw" type="password" id="olx_password" name="olx_password" autocomplete="current-password"{{if ne .AuthMode "token"}} required{{end}}>
+          <input class="input input-pw" type="password" id="pik_password" name="pik_password" autocomplete="current-password"{{if ne .AuthMode "token"}} required{{end}}>
           <button class="pw-toggle" type="button" id="pw-toggle" aria-label="Show password" aria-pressed="false">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
@@ -861,16 +861,16 @@ body {
       </div>
 
       <p class="social-hint">
-        <strong>Signed up with Google or Facebook?</strong> OLX.ba does not support third-party social login for API apps. Set a password via OLX.ba&rsquo;s <strong>Forgot password</strong> or <strong>Account Settings</strong>{{if .AllowTokenAuth}}, or <button type="button" class="link-btn" id="switch-to-token">sign in with an OLX token</button>{{end}}.
+        <strong>Signed up with Google or Facebook?</strong> PIK does not support third-party social login for API apps. Set a password via PIK&rsquo;s <strong>Forgot password</strong> or <strong>Account Settings</strong>{{if .AllowTokenAuth}}, or <button type="button" class="link-btn" id="switch-to-token">sign in with a PIK token</button>{{end}}.
       </p>
     </div>
 
     {{if .AllowTokenAuth}}
     <div id="panel-token" role="tabpanel" aria-labelledby="tab-token"{{if ne .AuthMode "token"}} hidden{{end}}>
       <div class="field">
-        <label for="olx_token">OLX.ba bearer token</label>
+        <label for="pik_token">PIK bearer token</label>
         <div class="input-wrap">
-          <input class="input input-pw" type="password" id="olx_token" name="olx_token" placeholder="e.g. 163|..." autocomplete="off" autocapitalize="none" spellcheck="false"{{if eq .AuthMode "token"}} required autofocus{{end}}>
+          <input class="input input-pw" type="password" id="pik_token" name="pik_token" placeholder="e.g. 163|..." autocomplete="off" autocapitalize="none" spellcheck="false"{{if eq .AuthMode "token"}} required autofocus{{end}}>
           <button class="pw-toggle" type="button" id="tok-toggle" aria-label="Show token" aria-pressed="false">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
@@ -878,7 +878,7 @@ body {
       </div>
 
       <details class="token-help">
-        <summary>How to find your OLX.ba token</summary>
+        <summary>How to find your PIK token</summary>
         <ol>
           <li>Sign in to <code>olx.ba</code> in your browser (including via Google or Facebook).</li>
           <li>Open DevTools (<code>F12</code>) &rarr; <strong>Network</strong> &rarr; click any <code>api.olx.ba</code> request and copy the <code>Authorization: Bearer &hellip;</code> header value (or copy the token from your local CLI <code>auth.json</code>).</li>
@@ -908,7 +908,7 @@ body {
 
     <p class="privacy">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span>Your password is sent directly to OLX.ba to obtain a session token and is never stored. Your OLX session token is verified with OLX.ba and stored isolated to your account.</span>
+      <span>Your password is sent directly to PIK to obtain a session token and is never stored. Your PIK session token is verified with PIK and stored isolated to your account.</span>
     </p>
 
     <button class="submit" type="submit" id="submit-btn">Sign in &amp; Allow Access</button>
@@ -934,17 +934,17 @@ body {
       });
     }
   }
-  bindReveal('pw-toggle', 'olx_password', 'Show password', 'Hide password');
-  bindReveal('tok-toggle', 'olx_token', 'Show token', 'Hide token');
+  bindReveal('pw-toggle', 'pik_password', 'Show password', 'Hide password');
+  bindReveal('tok-toggle', 'pik_token', 'Show token', 'Hide token');
 
   var modeInput = document.getElementById('auth_mode');
   var tabPw = document.getElementById('tab-password');
   var tabTok = document.getElementById('tab-token');
   var panelPw = document.getElementById('panel-password');
   var panelTok = document.getElementById('panel-token');
-  var userInp = document.getElementById('olx_username');
-  var pwInp = document.getElementById('olx_password');
-  var tokInp = document.getElementById('olx_token');
+  var userInp = document.getElementById('pik_username');
+  var pwInp = document.getElementById('pik_password');
+  var tokInp = document.getElementById('pik_token');
 
   function setMode(mode, focus) {
     if (!modeInput || !panelPw || !panelTok) return;
@@ -1019,7 +1019,7 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 		RequireGateToken: o.gateToken != "",
 		AllowTokenAuth:   allowTokenAuth,
 		AuthMode:         authMode,
-		OLXUsername:      strings.TrimSpace(r.FormValue("olx_username")),
+		PikUsername:      strings.TrimSpace(r.FormValue("pik_username")),
 		Error:            errMsg,
 		Fields:           fields,
 	}); err != nil {

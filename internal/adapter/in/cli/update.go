@@ -28,7 +28,7 @@ const (
 	maxBinaryExtractSize = 256 << 20 // 256 MiB safety bound
 )
 
-// UpdateCmd checks GitHub Releases for a newer version of olx and optionally
+// UpdateCmd checks GitHub Releases for a newer version of pik and optionally
 // downloads, SHA-256 verifies, and atomically replaces the running binary.
 type UpdateCmd struct {
 	Check bool `name:"check" help:"Check whether a newer release is available without modifying the binary."`
@@ -165,7 +165,7 @@ func runUpdate(ctx context.Context, cfg UpdateCmd, env updateEnv, out io.Writer)
 			return writeUpdateJSON(out, doc)
 		}
 		if !updateAvailable {
-			_, err := fmt.Fprintf(out, "olx %s is already up to date (latest: %s).\n", current, rel.TagName)
+			_, err := fmt.Fprintf(out, "pik %s is already up to date (latest: %s).\n", current, rel.TagName)
 			return err
 		}
 		if hint != "" {
@@ -183,7 +183,7 @@ func runUpdate(ctx context.Context, cfg UpdateCmd, env updateEnv, out io.Writer)
 	}
 
 	// 6. Download into a temp directory on the same filesystem as the target binary.
-	tmpDir, err := os.MkdirTemp(filepath.Dir(resolvedPath), ".olx-update-*")
+	tmpDir, err := os.MkdirTemp(filepath.Dir(resolvedPath), ".pik-update-*")
 	if err != nil {
 		return fmt.Errorf("permission denied writing to %s: %w", resolvedPath, err)
 	}
@@ -229,7 +229,7 @@ func runUpdate(ctx context.Context, cfg UpdateCmd, env updateEnv, out io.Writer)
 	if cfg.JSON {
 		return writeUpdateJSON(out, doc)
 	}
-	_, err = fmt.Fprintf(out, "Updated olx from %s to %s (%s).\n", current, rel.TagName, resolvedPath)
+	_, err = fmt.Fprintf(out, "Updated pik from %s to %s (%s).\n", current, rel.TagName, resolvedPath)
 	return err
 }
 
@@ -239,7 +239,7 @@ func writeUpdateJSON(out io.Writer, doc updateDocument) error {
 	return enc.Encode(doc)
 }
 
-// detectPackageManager inspects the executable path to determine whether olx
+// detectPackageManager inspects the executable path to determine whether pik
 // was installed by Homebrew, Scoop, or a system package manager (AUR/pacman).
 func detectPackageManager(execPath string) (manager, hint string) {
 	if execPath == "" {
@@ -249,10 +249,10 @@ func detectPackageManager(execPath string) (manager, hint string) {
 	lower := strings.ToLower(norm)
 
 	if strings.Contains(lower, "/cellar/") || strings.Contains(lower, "/caskroom/") || strings.Contains(lower, "/homebrew/") {
-		return "homebrew", "Installed via Homebrew; run: brew upgrade olx"
+		return "homebrew", "Installed via Homebrew; run: brew upgrade pik"
 	}
 	if strings.Contains(lower, "/scoop/apps/") {
-		return "scoop", "Installed via Scoop; run: scoop update olx"
+		return "scoop", "Installed via Scoop; run: scoop update pik"
 	}
 	if norm == "/usr/bin/pik" {
 		return "system", "Installed via system package manager; upgrade with pacman/yay"
@@ -262,7 +262,7 @@ func detectPackageManager(execPath string) (manager, hint string) {
 
 func checkWritableDir(targetPath string) error {
 	dir := filepath.Dir(targetPath)
-	f, err := os.CreateTemp(dir, ".olx-update-probe-*")
+	f, err := os.CreateTemp(dir, ".pik-update-probe-*")
 	if err != nil {
 		return fmt.Errorf("permission denied writing to %s: %w", targetPath, err)
 	}

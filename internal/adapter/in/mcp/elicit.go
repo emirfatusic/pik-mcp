@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultElicitTimeout = 5 * time.Minute
-	olxAuthInputKey      = "olx_auth"
+	pikAuthInputKey      = "pik_auth"
 )
 
 type elicitRequiredError struct {
@@ -28,12 +28,12 @@ func (e *elicitRequiredError) Error() string {
 }
 
 func elicitDisabled() bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv("OLX_NO_ELICIT")))
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("PIK_NO_ELICIT")))
 	return v == "1" || v == "true" || v == "yes"
 }
 
 func elicitTimeout() (time.Duration, bool) {
-	raw := strings.TrimSpace(os.Getenv("OLX_ELICIT_TIMEOUT_MS"))
+	raw := strings.TrimSpace(os.Getenv("PIK_ELICIT_TIMEOUT_MS"))
 	if raw == "" {
 		return defaultElicitTimeout, false
 	}
@@ -44,7 +44,7 @@ func elicitTimeout() (time.Duration, bool) {
 	return time.Duration(ms) * time.Millisecond, true
 }
 
-// elicitTimeoutMiddleware applies OLX_ELICIT_TIMEOUT_MS (or default 5m when no
+// elicitTimeoutMiddleware applies PIK_ELICIT_TIMEOUT_MS (or default 5m when no
 // deadline is already present) to tools/call requests so legacy server-side
 // elicitation round-trips cannot hang indefinitely.
 func elicitTimeoutMiddleware() mcpsdk.Middleware {
@@ -75,7 +75,7 @@ func clientSupportsElicitation(req *mcpsdk.CallToolRequest) bool {
 }
 
 // attachElicitor binds an MCP elicitation signal onto ctx when the client
-// advertised elicitation support, OLX_NO_ELICIT is not set, and this invocation
+// advertised elicitation support, PIK_NO_ELICIT is not set, and this invocation
 // is not already a retry carrying InputResponses.
 func attachElicitor(ctx context.Context, req *mcpsdk.CallToolRequest) context.Context {
 	if req != nil && req.Params != nil && len(req.Params.InputResponses) > 0 {
@@ -92,11 +92,11 @@ func attachElicitor(ctx context.Context, req *mcpsdk.CallToolRequest) context.Co
 // handleElicitInputResponse processes an incoming SEP-2322 / multi-round-trip
 // elicitation response if present on req, exchanging the credentials for a
 // session token via ag.Login.
-func handleElicitInputResponse(ctx context.Context, ag port.OlxAuthGateway, req *mcpsdk.CallToolRequest) error {
+func handleElicitInputResponse(ctx context.Context, ag port.PikAuthGateway, req *mcpsdk.CallToolRequest) error {
 	if req == nil || req.Params == nil || len(req.Params.InputResponses) == 0 {
 		return nil
 	}
-	raw, ok := req.Params.InputResponses[olxAuthInputKey]
+	raw, ok := req.Params.InputResponses[pikAuthInputKey]
 	if !ok {
 		return nil
 	}
@@ -110,7 +110,7 @@ func handleElicitInputResponse(ctx context.Context, ag port.OlxAuthGateway, req 
 	if username == "" || password == "" {
 		return fmt.Errorf("%w: username and password are required", port.ErrElicitationDeclined)
 	}
-	_, err := ag.Login(ctx, username, password, "olx-ba-mcp")
+	_, err := ag.Login(ctx, username, password, "pik-mcp")
 	return err
 }
 
@@ -124,22 +124,22 @@ func maybeElicitResult(err error) (*mcpsdk.CallToolResult, bool) {
 	}
 	return &mcpsdk.CallToolResult{
 		InputRequests: mcpsdk.InputRequestMap{
-			olxAuthInputKey: &mcpsdk.ElicitParams{
+			pikAuthInputKey: &mcpsdk.ElicitParams{
 				Mode:    "form",
-				Message: reqErr.message + " Credentials go directly to OLX.ba and only the session token is saved to auth.json.",
+				Message: reqErr.message + " Credentials go directly to PIK and only the session token is saved to auth.json.",
 				RequestedSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"username": map[string]any{
 							"type":        "string",
 							"title":       "Username or email",
-							"description": "Your OLX.ba username or email address",
+							"description": "Your PIK username or email address",
 							"minLength":   1,
 						},
 						"password": map[string]any{
 							"type":        "string",
 							"title":       "Password",
-							"description": "Your OLX.ba password (never stored on disk)",
+							"description": "Your PIK password (never stored on disk)",
 							"minLength":   1,
 						},
 					},

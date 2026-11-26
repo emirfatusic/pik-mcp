@@ -26,17 +26,17 @@ const (
 	maxStoredUnseenEvents = 200
 )
 
-// DefaultWatchPath returns the path to watches.json, honoring OLX_CONFIG_DIR
-// and falling back to <UserConfigDir>/olx-ba/watches.json.
+// DefaultWatchPath returns the path to watches.json, honoring PIK_CONFIG_DIR
+// and falling back to <UserConfigDir>/pik/watches.json.
 func DefaultWatchPath() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR")); dir != "" {
 		return filepath.Join(dir, "watches.json"), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("watch config dir: %w", err)
 	}
-	return filepath.Join(base, "olx-ba", "watches.json"), nil
+	return filepath.Join(base, "pik", "watches.json"), nil
 }
 
 // WatchStore persists named watches and their last-seen listing snapshots.
@@ -317,7 +317,7 @@ func cloneWatchEntry(e *domain.WatchEntry) *domain.WatchEntry {
 // WatchSearchFunc executes a WatchEntry's search and returns matching listings.
 // Callers such as the CLI can supply this to support adapter-specific flags
 // while falling back to ExecuteWatchQuery for structured WatchQuery watches.
-type WatchSearchFunc func(ctx context.Context, gateway port.OlxGateway, entry *domain.WatchEntry) ([]domain.Ad, error)
+type WatchSearchFunc func(ctx context.Context, gateway port.PikGateway, entry *domain.WatchEntry) ([]domain.Ad, error)
 
 // WatchRunOptions configures Watch execution and optional deal benchmarking.
 type WatchRunOptions struct {
@@ -331,7 +331,7 @@ type WatchRunOptions struct {
 // RunWatch executes one named watch, computes diffs against its last snapshot,
 // optionally benchmarks new/price-dropped ads against market medians, and
 // persists the updated snapshot and unseen events.
-func RunWatch(ctx context.Context, gateway port.OlxGateway, store *WatchStore, name string, opts WatchRunOptions) (domain.WatchRunResult, error) {
+func RunWatch(ctx context.Context, gateway port.PikGateway, store *WatchStore, name string, opts WatchRunOptions) (domain.WatchRunResult, error) {
 	if store == nil {
 		var err error
 		store, err = DefaultWatchStore()
@@ -350,7 +350,7 @@ func RunWatch(ctx context.Context, gateway port.OlxGateway, store *WatchStore, n
 // (sharing gateway rate limiter and HTTP cache across watches). Per-watch errors
 // are captured in WatchRunAllResult.Errors so one broken watch does not abort
 // the remaining watches.
-func RunAllWatches(ctx context.Context, gateway port.OlxGateway, store *WatchStore, opts WatchRunOptions) (domain.WatchRunAllResult, error) {
+func RunAllWatches(ctx context.Context, gateway port.PikGateway, store *WatchStore, opts WatchRunOptions) (domain.WatchRunAllResult, error) {
 	if store == nil {
 		var err error
 		store, err = DefaultWatchStore()
@@ -390,7 +390,7 @@ func RunAllWatches(ctx context.Context, gateway port.OlxGateway, store *WatchSto
 	return out, nil
 }
 
-func runWatchEntry(ctx context.Context, gateway port.OlxGateway, store *WatchStore, entry *domain.WatchEntry, opts WatchRunOptions) (domain.WatchRunResult, error) {
+func runWatchEntry(ctx context.Context, gateway port.PikGateway, store *WatchStore, entry *domain.WatchEntry, opts WatchRunOptions) (domain.WatchRunResult, error) {
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -494,7 +494,7 @@ func sameWatchSearch(a, b *domain.WatchEntry) bool {
 	return errA == nil && errB == nil && bytes.Equal(ja, jb)
 }
 
-func executeEntrySearch(ctx context.Context, gateway port.OlxGateway, entry *domain.WatchEntry, customRunner WatchSearchFunc) ([]domain.Ad, domain.WatchQuery, error) {
+func executeEntrySearch(ctx context.Context, gateway port.PikGateway, entry *domain.WatchEntry, customRunner WatchSearchFunc) ([]domain.Ad, domain.WatchQuery, error) {
 	if entry.Query != nil {
 		ads, err := ExecuteWatchQuery(ctx, gateway, *entry.Query)
 		return ads, *entry.Query, err
@@ -561,7 +561,7 @@ func mergeUnseenEvents(existing, incoming []domain.WatchEvent) []domain.WatchEve
 
 func annotateWatchDeals(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	query domain.WatchQuery,
 	allAds []domain.Ad,
 	events []domain.WatchEvent,
@@ -646,7 +646,7 @@ func annotateWatchDeals(
 
 // ExecuteWatchQuery runs a structured WatchQuery against gateway and returns
 // enriched, filtered, and deduplicated ads.
-func ExecuteWatchQuery(ctx context.Context, gateway port.OlxGateway, q domain.WatchQuery) ([]domain.Ad, error) {
+func ExecuteWatchQuery(ctx context.Context, gateway port.PikGateway, q domain.WatchQuery) ([]domain.Ad, error) {
 	var singleCat *int
 	if len(q.CategoryIDs) == 1 {
 		v := q.CategoryIDs[0]
@@ -902,13 +902,13 @@ type watchFlagSpec struct {
 // ParseWatchSearchString parses a CLI-style watch --search flag string into a
 // structured domain.WatchQuery, resolving category/canton/city/brand/model
 // names against gateway when non-numeric.
-func ParseWatchSearchString(ctx context.Context, gateway port.OlxGateway, raw string) (domain.WatchQuery, error) {
+func ParseWatchSearchString(ctx context.Context, gateway port.PikGateway, raw string) (domain.WatchQuery, error) {
 	args, err := SplitShellArgs(raw)
 	if err != nil {
 		return domain.WatchQuery{}, err
 	}
 	var spec watchFlagSpec
-	parser, err := kong.New(&spec, kong.Name("olx search"))
+	parser, err := kong.New(&spec, kong.Name("pik search"))
 	if err != nil {
 		return domain.WatchQuery{}, err
 	}
@@ -1109,7 +1109,7 @@ func resolveCSVIntsOrNames(values []string, byName func(string) (int, error)) ([
 	return out, nil
 }
 
-func resolveCategoryByName(ctx context.Context, gateway port.OlxGateway, name string) (int, error) {
+func resolveCategoryByName(ctx context.Context, gateway port.PikGateway, name string) (int, error) {
 	cats, err := gateway.Categories(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("loading categories: %w", err)
@@ -1145,7 +1145,7 @@ func resolveCategoryByName(ctx context.Context, gateway port.OlxGateway, name st
 	return matches[0].ID, nil
 }
 
-func resolveCantonByName(ctx context.Context, gateway port.OlxGateway, name string) (int, error) {
+func resolveCantonByName(ctx context.Context, gateway port.PikGateway, name string) (int, error) {
 	countries, err := gateway.Locations(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("loading locations: %w", err)
@@ -1168,7 +1168,7 @@ func resolveCantonByName(ctx context.Context, gateway port.OlxGateway, name stri
 	return 0, fmt.Errorf("unknown canton %q", name)
 }
 
-func resolveCityByName(ctx context.Context, gateway port.OlxGateway, name string) (int, error) {
+func resolveCityByName(ctx context.Context, gateway port.PikGateway, name string) (int, error) {
 	_, byID, err := LoadCityHierarchy(ctx, gateway)
 	if err != nil {
 		return 0, fmt.Errorf("loading cities: %w", err)
@@ -1187,7 +1187,7 @@ func resolveCityByName(ctx context.Context, gateway port.OlxGateway, name string
 	return 0, fmt.Errorf("unknown city %q", name)
 }
 
-func resolveBrandByName(ctx context.Context, gateway port.OlxGateway, catID int, name string) (int, error) {
+func resolveBrandByName(ctx context.Context, gateway port.PikGateway, catID int, name string) (int, error) {
 	brands, _, err := gateway.Brands(ctx, catID)
 	if err != nil {
 		return 0, fmt.Errorf("loading brands: %w", err)
@@ -1206,7 +1206,7 @@ func resolveBrandByName(ctx context.Context, gateway port.OlxGateway, catID int,
 	return 0, fmt.Errorf("unknown brand %q in category %d", name, catID)
 }
 
-func resolveModelByName(ctx context.Context, gateway port.OlxGateway, catID, brandID int, name string) (int, error) {
+func resolveModelByName(ctx context.Context, gateway port.PikGateway, catID, brandID int, name string) (int, error) {
 	models, err := gateway.Models(ctx, catID, brandID)
 	if err != nil {
 		return 0, fmt.Errorf("loading models: %w", err)

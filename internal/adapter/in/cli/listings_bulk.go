@@ -40,11 +40,11 @@ type ListingsSyncCmd struct {
 	BulkFlags    `embed:""`
 	File         string `name:"file" short:"f" required:"" help:"Path to catalog CSV, JSON, or JSONL file."`
 	Publish      bool   `name:"publish" help:"Publish newly created DRAFT listings (and upload listed images)."`
-	AllowPublish bool   `name:"allow-publish" help:"Allow updating existing DRAFT/inactive listings (PUT auto-publishes them on OLX.ba)."`
+	AllowPublish bool   `name:"allow-publish" help:"Allow updating existing DRAFT/inactive listings (PUT auto-publishes them on PIK)."`
 	JSON         bool   `name:"json" help:"Emit JSON summary output."`
 }
 
-func (c *ListingsSyncCmd) Run(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsSyncCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, bulkHTTPOptions(c.HTTPFlags))
 	rows, err := service.ParseCatalogFile(c.File)
 	if err != nil {
@@ -92,7 +92,7 @@ func (c *ListingsSyncCmd) Run(ctx context.Context, gateway port.OlxGateway, out 
 	return finalizeBulkOutput(out, summary, c.JSON, rw.Close())
 }
 
-func (c *ListingsRefreshCmd) runBulk(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsRefreshCmd) runBulk(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, bulkHTTPOptions(c.HTTPFlags))
 
 	var minAge time.Duration
@@ -144,7 +144,7 @@ func (c *ListingsRefreshCmd) runBulk(ctx context.Context, gateway port.OlxGatewa
 
 func runBulkLifecycleCommand(
 	ctx context.Context,
-	gateway port.OlxGateway,
+	gateway port.PikGateway,
 	out io.Writer,
 	httpFlags HTTPFlags,
 	bulkFlags BulkFlags,
@@ -196,7 +196,7 @@ func runBulkLifecycleCommand(
 	return finalizeBulkOutput(out, summary, asJSON, rw.Close())
 }
 
-func (c *ListingsDiscountSetCmd) runBulk(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsDiscountSetCmd) runBulk(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, bulkHTTPOptions(c.HTTPFlags))
 	ids, err := readIDsFromFile(c.IDsFile)
 	if err != nil {
@@ -244,7 +244,7 @@ func (c *ListingsDiscountSetCmd) runBulk(ctx context.Context, gateway port.OlxGa
 	return finalizeBulkOutput(out, summary, c.JSON, rw.Close())
 }
 
-func (c *ListingsUpdateCmd) runBatch(ctx context.Context, gateway port.OlxGateway, out io.Writer) error {
+func (c *ListingsUpdateCmd) runBatch(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
 	port.Configure(gateway, bulkHTTPOptions(c.HTTPFlags))
 	rows, err := service.ParseBulkUpdateFile(c.Batch)
 	if err != nil {

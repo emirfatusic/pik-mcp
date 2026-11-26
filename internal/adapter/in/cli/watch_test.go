@@ -202,7 +202,7 @@ func (w *cancelOnSubstringWriter) Write(p []byte) (int, error) {
 
 func TestWatchHistoryAndPruneCLI(t *testing.T) {
 	cfgDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
 
 	hs, err := service.DefaultWatchHistoryStore()
 	if err != nil {
@@ -273,7 +273,7 @@ func TestWatchHistoryAndPruneCLI(t *testing.T) {
 		}
 	}
 
-	// 2. Listing JSON output by OLX.ba URL.
+	// 2. Listing JSON output by PIK URL.
 	var jsonListing bytes.Buffer
 	if err := (&WatchHistoryCmd{
 		Target:      "https://olx.ba/artikal/79571154",

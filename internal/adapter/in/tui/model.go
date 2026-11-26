@@ -14,7 +14,7 @@ import (
 )
 
 // Run starts the interactive TUI and blocks until the user quits.
-func Run(ctx context.Context, gateway port.OlxGateway) error {
+func Run(ctx context.Context, gateway port.PikGateway) error {
 	// Resolve the terminal's light/dark background once, before Bubble Tea
 	// starts reading stdin, so adaptive colors are correct and termenv's
 	// background query can't race the input loop.
@@ -57,7 +57,7 @@ func (t tabID) name() string {
 // shared help overlay and a status bar.
 type Model struct {
 	ctx     context.Context
-	gateway port.OlxGateway
+	gateway port.PikGateway
 	width   int
 	height  int
 
@@ -70,7 +70,7 @@ type Model struct {
 	helpOpen bool
 }
 
-func newModel(ctx context.Context, gateway port.OlxGateway) Model {
+func newModel(ctx context.Context, gateway port.PikGateway) Model {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = styleAccent
@@ -238,7 +238,7 @@ func (m Model) tabView() string {
 	}
 }
 func (m Model) tabBar() string {
-	wordmark := styleAccent.Render("▚ OLX.ba")
+	wordmark := styleAccent.Render("▚ PIK")
 	left := wordmark
 	if m.account.hasAuth {
 		left = lipgloss.JoinHorizontal(lipgloss.Left, wordmark, "  ", m.account.headerBadge())

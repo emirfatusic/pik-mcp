@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
-// SponsorPrice implements port.OlxAccountGateway.
+// SponsorPrice implements port.PikAccountGateway.
 func (c *Client) SponsorPrice(ctx context.Context, listingID int, req domain.SponsorPriceRequest) (domain.SponsorPriceBreakdown, error) {
 	if listingID <= 0 {
 		return domain.SponsorPriceBreakdown{}, fmt.Errorf("listing id must be positive")
@@ -40,7 +40,7 @@ func (c *Client) SponsorPrice(ctx context.Context, listingID int, req domain.Spo
 	return decodeSponsorPrice(body)
 }
 
-// SponsorListing implements port.OlxWriteGateway.
+// SponsorListing implements port.PikWriteGateway.
 func (c *Client) SponsorListing(ctx context.Context, id int, req domain.SponsorPriceRequest) (domain.ListingMutationResult, error) {
 	if id <= 0 {
 		return domain.ListingMutationResult{}, fmt.Errorf("listing id must be positive")
@@ -55,7 +55,7 @@ func (c *Client) SponsorListing(ctx context.Context, id int, req domain.SponsorP
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/sponsore", payload)
 }
 
-// SetDiscount implements port.OlxWriteGateway.
+// SetDiscount implements port.PikWriteGateway.
 func (c *Client) SetDiscount(ctx context.Context, id int, req domain.DiscountRequest) (domain.ListingMutationResult, error) {
 	if id <= 0 {
 		return domain.ListingMutationResult{}, fmt.Errorf("listing id must be positive")
@@ -70,7 +70,7 @@ func (c *Client) SetDiscount(ctx context.Context, id int, req domain.DiscountReq
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/discount", payload)
 }
 
-// FinishDiscount implements port.OlxWriteGateway.
+// FinishDiscount implements port.PikWriteGateway.
 func (c *Client) FinishDiscount(ctx context.Context, id int) (domain.ListingMutationResult, error) {
 	return c.mutateListingEndpoint(ctx, http.MethodPost, id, "/discount/finish", nil)
 }

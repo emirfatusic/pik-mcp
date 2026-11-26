@@ -44,7 +44,7 @@ func newOAuthTestServer(t *testing.T) (*httptest.Server, *oauthServer) {
 		}{
 			"testuser": {
 				password: "test-password",
-				token:    "olx-tok-test",
+				token:    "pik-tok-test",
 				profile:  domain.UserProfile{ID: 7, Username: "testuser"},
 			},
 		},
@@ -131,11 +131,11 @@ func TestOAuthFullFlow(t *testing.T) {
 		t.Fatalf("wrong gate token: status %d, want 200 consent page", resp.StatusCode)
 	}
 
-	// 3. Authorize with the correct gate token + OLX credentials: redirect with code + state.
+	// 3. Authorize with the correct gate token + PIK credentials: redirect with code + state.
 	form = url.Values{
 		"gate_token":   {"gate-token"},
-		"olx_username": {"testuser"},
-		"olx_password": {"test-password"},
+		"pik_username": {"testuser"},
+		"pik_password": {"test-password"},
 	}
 	resp, err = noRedirectClient().PostForm(authURL, form)
 	if err != nil {
@@ -433,7 +433,7 @@ func (f *fakeCredentialExchanger) VerifyToken(_ context.Context, token string) (
 
 func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", dataDir)
+	t.Setenv("PIK_CONFIG_DIR", dataDir)
 
 	exchanger := &fakeCredentialExchanger{
 		accounts: map[string]struct {
@@ -443,12 +443,12 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 		}{
 			"alice": {
 				password: "alice-secret-password",
-				token:    "olx-tok-alice",
+				token:    "pik-tok-alice",
 				profile:  domain.UserProfile{ID: 101, Username: "alice"},
 			},
 			"bob": {
 				password: "bob-secret-password",
-				token:    "olx-tok-bob",
+				token:    "pik-tok-bob",
 				profile:  domain.UserProfile{ID: 202, Username: "bob"},
 			},
 		},
@@ -476,7 +476,7 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	clientID := registerClient(t, ts)
 	redirectURI := "http://127.0.0.1:9/cb"
 
-	// 1. GET consent page renders OLX username/password fields and privacy note.
+	// 1. GET consent page renders PIK username/password fields and privacy note.
 	verifier, challenge := pkcePair()
 	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=s1&code_challenge=%s&code_challenge_method=S256",
 		ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), challenge)
@@ -487,23 +487,23 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	pageBytes, _ := io.ReadAll(getResp.Body)
 	getResp.Body.Close()
 	page := string(pageBytes)
-	if !strings.Contains(page, `name="olx_username"`) || !strings.Contains(page, `name="olx_password"`) || !strings.Contains(page, "never stored") {
-		t.Fatalf("multi-user consent page missing expected OLX login fields")
+	if !strings.Contains(page, `name="pik_username"`) || !strings.Contains(page, `name="pik_password"`) || !strings.Contains(page, "never stored") {
+		t.Fatalf("multi-user consent page missing expected PIK login fields")
 	}
 
-	// 2. Wrong OLX password re-renders consent page (200) and issues no code.
+	// 2. Wrong PIK password re-renders consent page (200) and issues no code.
 	badResp, err := noRedirectClient().PostForm(authURL, url.Values{
 		"gate_token":   {"invite-code"},
-		"olx_username": {"alice"},
-		"olx_password": {"wrong-pass"},
+		"pik_username": {"alice"},
+		"pik_password": {"wrong-pass"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	badBody, _ := io.ReadAll(badResp.Body)
 	badResp.Body.Close()
-	if badResp.StatusCode != http.StatusOK || !strings.Contains(string(badBody), "OLX.ba sign-in failed") {
-		t.Fatalf("wrong OLX password: status=%d, body=%s", badResp.StatusCode, string(badBody))
+	if badResp.StatusCode != http.StatusOK || !strings.Contains(string(badBody), "PIK sign-in failed") {
+		t.Fatalf("wrong PIK password: status=%d, body=%s", badResp.StatusCode, string(badBody))
 	}
 
 	// Helper to complete PKCE authorization_code flow for a user.
@@ -514,8 +514,8 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 			ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), ch)
 		resp, err := noRedirectClient().PostForm(u, url.Values{
 			"gate_token":    {"invite-code"},
-			"olx_username":  {username},
-			"olx_password":  {password},
+			"pik_username":  {username},
+			"pik_password":  {password},
 			"granted_scope": {"read"},
 		})
 		if err != nil {
@@ -559,7 +559,7 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	aliceMCPToken := authorizeUser("alice", "alice-secret-password")
 	bobMCPToken := authorizeUser("bob", "bob-secret-password")
 
-	// 3. Alice's request gets Alice's strict RequireAuth OLX RequestAuth.
+	// 3. Alice's request gets Alice's strict RequireAuth PIK RequestAuth.
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer "+aliceMCPToken)
 	resp, err := http.DefaultClient.Do(req)
@@ -567,11 +567,11 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if !lastHasReqAuth || !lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != "olx-101" || lastReqAuth.BearerToken != "olx-tok-alice" || lastReqAuth.Username != "alice" {
-		t.Fatalf("alice RequestAuth = %+v (has=%v), want strict+requireAuth olx-101/olx-tok-alice", lastReqAuth, lastHasReqAuth)
+	if !lastHasReqAuth || !lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != "pik-101" || lastReqAuth.BearerToken != "pik-tok-alice" || lastReqAuth.Username != "alice" {
+		t.Fatalf("alice RequestAuth = %+v (has=%v), want strict+requireAuth pik-101/pik-tok-alice", lastReqAuth, lastHasReqAuth)
 	}
 
-	// 4. Bob's request gets Bob's strict RequireAuth OLX RequestAuth.
+	// 4. Bob's request gets Bob's strict RequireAuth PIK RequestAuth.
 	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer "+bobMCPToken)
 	resp, err = http.DefaultClient.Do(req)
@@ -579,11 +579,11 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if !lastHasReqAuth || !lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != "olx-202" || lastReqAuth.BearerToken != "olx-tok-bob" || lastReqAuth.Username != "bob" {
-		t.Fatalf("bob RequestAuth = %+v (has=%v), want strict+requireAuth olx-202/olx-tok-bob", lastReqAuth, lastHasReqAuth)
+	if !lastHasReqAuth || !lastReqAuth.Strict || !lastReqAuth.RequireAuth || lastReqAuth.UserID != "pik-202" || lastReqAuth.BearerToken != "pik-tok-bob" || lastReqAuth.Username != "bob" {
+		t.Fatalf("bob RequestAuth = %+v (has=%v), want strict+requireAuth pik-202/pik-tok-bob", lastReqAuth, lastHasReqAuth)
 	}
 
-	// 5. Owner static bearer token stays on owner mode but still requires OLX auth.
+	// 5. Owner static bearer token stays on owner mode but still requires PIK auth.
 	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer owner-static-token")
 	resp, err = http.DefaultClient.Do(req)
@@ -596,7 +596,7 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	}
 
 	// 6. Verify passwords are never persisted on disk.
-	aliceAuthPath := filepath.Join(dataDir, "users", "olx-101", "auth.json")
+	aliceAuthPath := filepath.Join(dataDir, "users", "pik-101", "auth.json")
 	aliceAuthRaw, err := os.ReadFile(aliceAuthPath)
 	if err != nil {
 		t.Fatalf("read alice auth.json: %v", err)
@@ -605,7 +605,7 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 		t.Fatalf("alice password must never be stored on disk")
 	}
 
-	// 7. Deleting Alice's stored OLX token immediately rejects her MCP requests with 401.
+	// 7. Deleting Alice's stored PIK token immediately rejects her MCP requests with 401.
 	if err := os.Remove(aliceAuthPath); err != nil {
 		t.Fatalf("remove alice auth.json: %v", err)
 	}
@@ -617,15 +617,15 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("alice with missing OLX token: status %d, want 401", resp.StatusCode)
+		t.Fatalf("alice with missing PIK token: status %d, want 401", resp.StatusCode)
 	}
 	if wa := resp.Header.Get("WWW-Authenticate"); !strings.Contains(wa, "resource_metadata=") {
-		t.Fatalf("missing OLX token WWW-Authenticate %q lacks resource_metadata", wa)
+		t.Fatalf("missing PIK token WWW-Authenticate %q lacks resource_metadata", wa)
 	}
 
 	// 8. Verify per-user watch store isolation.
-	aliceCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{UserID: "olx-101", Strict: true})
-	bobCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{UserID: "olx-202", Strict: true})
+	aliceCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{UserID: "pik-101", Strict: true})
+	bobCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{UserID: "pik-202", Strict: true})
 
 	aliceStore, err := watchStoreForRequest(aliceCtx, nil)
 	if err != nil {
@@ -654,7 +654,7 @@ func TestMultiUserOAuthFlowAndIsolation(t *testing.T) {
 
 func TestMultiUserRejectsStaleOwnerOAuthGrant(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", dataDir)
+	t.Setenv("PIK_CONFIG_DIR", dataDir)
 
 	oa, err := newOAuthServerWithConfig("", "invite-code", dataDir, oauthOptions{
 		Exchanger: &fakeCredentialExchanger{},
@@ -692,7 +692,7 @@ func TestMultiUserRejectsStaleOwnerOAuthGrant(t *testing.T) {
 
 func TestOAuthOpenLoginWithoutGateToken(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", dataDir)
+	t.Setenv("PIK_CONFIG_DIR", dataDir)
 
 	exchanger := &fakeCredentialExchanger{
 		accounts: map[string]struct {
@@ -702,13 +702,13 @@ func TestOAuthOpenLoginWithoutGateToken(t *testing.T) {
 		}{
 			"alice": {
 				password: "alice-password",
-				token:    "olx-tok-alice",
+				token:    "pik-tok-alice",
 				profile:  domain.UserProfile{ID: 101, Username: "alice"},
 			},
 		},
 	}
 
-	// Empty gateToken = open OLX.ba login without an invite token.
+	// Empty gateToken = open PIK login without an invite token.
 	oa, err := newOAuthServerWithConfig("", "", dataDir, oauthOptions{
 		Exchanger: exchanger,
 	})
@@ -736,10 +736,10 @@ func TestOAuthOpenLoginWithoutGateToken(t *testing.T) {
 		t.Fatalf("open OAuth consent page should not render gate_token input")
 	}
 
-	// POST with only OLX credentials succeeds without any gate_token.
+	// POST with only PIK credentials succeeds without any gate_token.
 	postResp, err := noRedirectClient().PostForm(authURL, url.Values{
-		"olx_username": {"alice"},
-		"olx_password": {"alice-password"},
+		"pik_username": {"alice"},
+		"pik_password": {"alice-password"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -752,7 +752,7 @@ func TestOAuthOpenLoginWithoutGateToken(t *testing.T) {
 
 func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("OLX_CONFIG_DIR", dataDir)
+	t.Setenv("PIK_CONFIG_DIR", dataDir)
 
 	exchanger := &fakeCredentialExchanger{
 		accounts: map[string]struct {
@@ -762,7 +762,7 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 		}{
 			"googleuser": {
 				password: "",
-				token:    "163|social-olx-token",
+				token:    "163|social-pik-token",
 				profile:  domain.UserProfile{ID: 303, Username: "googleuser", Email: "googleuser@example.com"},
 			},
 		},
@@ -792,7 +792,7 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=s-tok&code_challenge=%s&code_challenge_method=S256",
 		ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), challenge)
 
-	// 1. GET consent page shows Google/Facebook hint and OLX Token tab.
+	// 1. GET consent page shows Google/Facebook hint and PIK Token tab.
 	getResp, err := http.Get(authURL)
 	if err != nil {
 		t.Fatal(err)
@@ -803,14 +803,14 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 	if !strings.Contains(page, "Google or Facebook") {
 		t.Fatalf("consent page missing Google/Facebook sign-in hint")
 	}
-	if !strings.Contains(page, `name="olx_token"`) || !strings.Contains(page, `id="tab-token"`) {
-		t.Fatalf("consent page missing OLX Token tab/input")
+	if !strings.Contains(page, `name="pik_token"`) || !strings.Contains(page, `id="tab-token"`) {
+		t.Fatalf("consent page missing PIK Token tab/input")
 	}
 
 	// 2. Invalid token re-renders consent page in token mode without echoing the rejected token.
 	badResp, err := noRedirectClient().PostForm(authURL, url.Values{
 		"auth_mode": {"token"},
-		"olx_token": {"secret-invalid-tok"},
+		"pik_token": {"secret-invalid-tok"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -821,7 +821,7 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 		t.Fatalf("invalid token POST: status %d, want 200", badResp.StatusCode)
 	}
 	badBody := string(badBodyBytes)
-	if !strings.Contains(badBody, "OLX.ba token verification failed") {
+	if !strings.Contains(badBody, "PIK token verification failed") {
 		t.Fatalf("invalid token POST missing verification error message")
 	}
 	if !strings.Contains(badBody, `name="auth_mode" id="auth_mode" value="token"`) {
@@ -834,7 +834,7 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 	// 3. Valid token (including leading "Bearer " prefix) succeeds and exchanges for an MCP token.
 	okResp, err := noRedirectClient().PostForm(authURL, url.Values{
 		"auth_mode": {"token"},
-		"olx_token": {"Bearer 163|social-olx-token"},
+		"pik_token": {"Bearer 163|social-pik-token"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -873,7 +873,7 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. Subsequent MCP request carries the cleaned per-user OLX bearer token.
+	// 4. Subsequent MCP request carries the cleaned per-user PIK bearer token.
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer "+tokOut.AccessToken)
 	mcpResp, err := http.DefaultClient.Do(req)
@@ -884,7 +884,7 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 	if mcpResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("MCP request: status %d, want 204", mcpResp.StatusCode)
 	}
-	if !lastHasReqAuth || !lastReqAuth.Strict || lastReqAuth.UserID != "olx-303" || lastReqAuth.BearerToken != "163|social-olx-token" || lastReqAuth.Username != "googleuser" || lastReqAuth.Email != "googleuser@example.com" {
+	if !lastHasReqAuth || !lastReqAuth.Strict || lastReqAuth.UserID != "pik-303" || lastReqAuth.BearerToken != "163|social-pik-token" || lastReqAuth.Username != "googleuser" || lastReqAuth.Email != "googleuser@example.com" {
 		t.Fatalf("unexpected RequestAuth: %+v (has=%v)", lastReqAuth, lastHasReqAuth)
 	}
 }

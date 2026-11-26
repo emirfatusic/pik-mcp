@@ -5,7 +5,7 @@
 bin/
 dist/
 completions/
-/olx
+/pik
 *.exe
 *.exe~
 *.dll

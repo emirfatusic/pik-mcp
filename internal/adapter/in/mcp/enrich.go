@@ -12,13 +12,13 @@ import (
 // search cards. The CLI does the same before rendering, so both surfaces
 // return the same schema with the same decision fields. Enrichment is best
 // effort: a taxonomy failure must not turn a successful search into an error.
-func enrichSearchResults(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, categoryID int) []domain.Brand {
+func enrichSearchResults(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, categoryID int) []domain.Brand {
 	brands := enrichBrandNames(ctx, gateway, ads, categoryID)
 	enrichCityNames(ctx, gateway, ads)
 	return brands
 }
 
-func enrichBrandNames(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad, categoryID int) []domain.Brand {
+func enrichBrandNames(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, categoryID int) []domain.Brand {
 	if categoryID <= 0 {
 		return nil
 	}
@@ -38,7 +38,7 @@ func enrichBrandNames(ctx context.Context, gateway port.OlxGateway, ads []domain
 	return brands
 }
 
-func enrichCityNames(ctx context.Context, gateway port.OlxGateway, ads []domain.Ad) {
+func enrichCityNames(ctx context.Context, gateway port.PikGateway, ads []domain.Ad) {
 	wanted := map[int]bool{}
 	for _, ad := range ads {
 		if ad.CityID != 0 {
@@ -50,7 +50,7 @@ func enrichCityNames(ctx context.Context, gateway port.OlxGateway, ads []domain.
 	}
 	_, byID, _ := service.LoadCityHierarchy(ctx, gateway)
 	// Best-effort single-city fallback for IDs outside the BiH canton list.
-	if dg, ok := gateway.(port.OlxDiscoveryGateway); ok {
+	if dg, ok := gateway.(port.PikDiscoveryGateway); ok {
 		for id := range wanted {
 			if _, ok := byID[id]; ok {
 				continue

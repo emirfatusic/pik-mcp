@@ -34,20 +34,20 @@ type AuditEntry struct {
 
 var auditMu sync.Mutex
 
-// AuditLogPath returns the path to audit.jsonl, honoring OLX_CONFIG_DIR and
-// OLX_MCP_CONFIG_DIR before falling back to <UserConfigDir>/olx-ba/audit.jsonl.
+// AuditLogPath returns the path to audit.jsonl, honoring PIK_CONFIG_DIR and
+// PIK_MCP_CONFIG_DIR before falling back to <UserConfigDir>/pik/audit.jsonl.
 func AuditLogPath() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("OLX_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_CONFIG_DIR")); dir != "" {
 		return filepath.Join(dir, "audit.jsonl"), nil
 	}
-	if dir := strings.TrimSpace(os.Getenv("OLX_MCP_CONFIG_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("PIK_MCP_CONFIG_DIR")); dir != "" {
 		return filepath.Join(dir, "audit.jsonl"), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve audit config directory: %w", err)
 	}
-	return filepath.Join(base, "olx-ba", "audit.jsonl"), nil
+	return filepath.Join(base, "pik", "audit.jsonl"), nil
 }
 
 func appendAuditEntry(entry AuditEntry) error {

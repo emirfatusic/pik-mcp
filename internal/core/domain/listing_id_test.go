@@ -20,6 +20,8 @@ func TestParseListingIDFormats(t *testing.T) {
 		{name: "slug then id", input: "https://olx.ba/artikal/laptop-lenovo-i5-1235u-12gen-14-256ssd-79571154", want: 79571154},
 		{name: "slug then id with trailing slash and query", input: "https://www.olx.ba/artikal/laptop-lenovo-i5-1235u-12gen-14-256ssd-79571154/?utm_source=share", want: 79571154},
 		{name: "schemeless slug url", input: "olx.ba/artikal/laptop-lenovo-79571154", want: 79571154},
+		{name: "pik.ba canonical url", input: "https://pik.ba/artikal/71902835", want: 71902835},
+		{name: "pik.ba schemeless url", input: "pik.ba/artikal/laptop-lenovo-79571154", want: 79571154},
 	}
 
 	for _, tc := range cases {

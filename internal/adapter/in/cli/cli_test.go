@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/olx"
+	"github.com/mustafaGlobal/pik-mcp/internal/adapter/out/pik"
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
 )
 
-// fakeGateway implements port.OlxGateway with canned responses and
+// fakeGateway implements port.PikGateway with canned responses and
 // records the search query it was called with.
 type fakeGateway struct {
 	result   domain.SearchResult
@@ -73,33 +73,33 @@ func TestDefaultToSearch(t *testing.T) {
 	}{
 		{
 			name: "bare keyword becomes search",
-			args: []string{"olx", "audi"},
-			want: []string{"olx", "search", "audi"},
+			args: []string{"pik", "audi"},
+			want: []string{"pik", "search", "audi"},
 		},
 		{
 			name: "keyword with flags becomes search",
-			args: []string{"olx", "audi", "--price-to", "5000"},
-			want: []string{"olx", "search", "audi", "--price-to", "5000"},
+			args: []string{"pik", "audi", "--price-to", "5000"},
+			want: []string{"pik", "search", "audi", "--price-to", "5000"},
 		},
 		{
 			name: "known command untouched",
-			args: []string{"olx", "categories"},
-			want: []string{"olx", "categories"},
+			args: []string{"pik", "categories"},
+			want: []string{"pik", "categories"},
 		},
 		{
 			name: "explicit search untouched",
-			args: []string{"olx", "search", "audi"},
-			want: []string{"olx", "search", "audi"},
+			args: []string{"pik", "search", "audi"},
+			want: []string{"pik", "search", "audi"},
 		},
 		{
 			name: "flag first untouched",
-			args: []string{"olx", "--help"},
-			want: []string{"olx", "--help"},
+			args: []string{"pik", "--help"},
+			want: []string{"pik", "--help"},
 		},
 		{
 			name: "no args untouched",
-			args: []string{"olx"},
-			want: []string{"olx"},
+			args: []string{"pik"},
+			want: []string{"pik"},
 		},
 	}
 
@@ -189,8 +189,8 @@ func TestSearchCmdPrintsResults(t *testing.T) {
 		"Lenovo ThinkPad P15", "1.850 KM",
 		"https://olx.ba/artikal/76710968",
 		"page 2/5 — 200 results",
-		"next page: olx search thinkpad -c 39 -p 3",
-		"prev page: olx search thinkpad -c 39 -p 1",
+		"next page: pik search thinkpad -c 39 -p 3",
+		"prev page: pik search thinkpad -c 39 -p 1",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output missing %q:\n%s", want, got)
@@ -245,10 +245,10 @@ func TestSearchCountPrintsZeroAndIgnoresLimit(t *testing.T) {
 }
 
 func TestSearchCmdPropagatesGatewayError(t *testing.T) {
-	gw := &fakeGateway{err: olx.ErrRateLimited}
+	gw := &fakeGateway{err: pik.ErrRateLimited}
 
 	err := (&SearchCmd{Keyword: "audi"}).Run(context.Background(), gw, &bytes.Buffer{})
-	if !errors.Is(err, olx.ErrRateLimited) {
+	if !errors.Is(err, pik.ErrRateLimited) {
 		t.Errorf("expected ErrRateLimited, got %v", err)
 	}
 }
@@ -322,7 +322,7 @@ func TestSearchCmdExcludesInactiveAvailableTrueAndSurfacesWithIncludeSold(t *tes
 
 	// Default search excludes available:true + status:"inactive".
 	var defaultJSON bytes.Buffer
-	if code := Run(context.Background(), []string{"olx", "search", "mercedes", "--json"}, gw, &defaultJSON); code != 0 {
+	if code := Run(context.Background(), []string{"pik", "search", "mercedes", "--json"}, gw, &defaultJSON); code != 0 {
 		t.Fatalf("default search exit code = %d", code)
 	}
 	var defDoc domain.SearchDocument
@@ -336,7 +336,7 @@ func TestSearchCmdExcludesInactiveAvailableTrueAndSurfacesWithIncludeSold(t *tes
 	// --include-sold / --all-statuses surfaces it with available:false and STATUS=inactive.
 	for _, flag := range []string{"--include-sold", "--all-statuses"} {
 		var jsonOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "mercedes", flag, "--json"}, gw, &jsonOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "mercedes", flag, "--json"}, gw, &jsonOut); code != 0 {
 			t.Fatalf("%s JSON exit code = %d", flag, code)
 		}
 		var doc domain.SearchDocument
@@ -351,7 +351,7 @@ func TestSearchCmdExcludesInactiveAvailableTrueAndSurfacesWithIncludeSold(t *tes
 		}
 
 		var tableOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "mercedes", flag}, gw, &tableOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "mercedes", flag}, gw, &tableOut); code != 0 {
 			t.Fatalf("%s table exit code = %d", flag, code)
 		}
 		table := tableOut.String()
@@ -477,7 +477,7 @@ func TestCityPlaceholderAndCantonFallback(t *testing.T) {
 			{ID: 75005016, Title: "VW Golf", Price: domain.PriceInfo{Amount: 14000, Currency: domain.CurrencyKM}, City: &domain.CityInfo{ID: 0, Name: "", Canton: "Zeničko-dobojski kanton"}, Status: "active", Available: true},
 		}
 		var buf bytes.Buffer
-		printAds(&buf, items, domain.PageStats{CurrentPage: 1, Pages: 1, Total: 3}, "olx search", opts, []string{"id", "title", "city"}, true)
+		printAds(&buf, items, domain.PageStats{CurrentPage: 1, Pages: 1, Total: 3}, "pik search", opts, []string{"id", "title", "city"}, true)
 		out := buf.String()
 		if strings.Contains(out, "?") {
 			t.Fatalf("unexpected '?' placeholder in table output:\n%s", out)
@@ -506,7 +506,7 @@ func TestCityPlaceholderAndCantonFallback(t *testing.T) {
 		}}
 
 		var jsonOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "peugeot", "--json"}, gw, &jsonOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "peugeot", "--json"}, gw, &jsonOut); code != 0 {
 			t.Fatalf("search --json exited %d", code)
 		}
 		var rawDoc map[string]any
@@ -520,7 +520,7 @@ func TestCityPlaceholderAndCantonFallback(t *testing.T) {
 		}
 
 		var slimOut bytes.Buffer
-		if code := Run(context.Background(), []string{"olx", "search", "peugeot", "--json", "--slim"}, gw, &slimOut); code != 0 {
+		if code := Run(context.Background(), []string{"pik", "search", "peugeot", "--json", "--slim"}, gw, &slimOut); code != 0 {
 			t.Fatalf("search --json --slim exited %d", code)
 		}
 		var slimDoc map[string]any

@@ -1,6 +1,6 @@
 # MCP Server Guide
 
-`pik mcp` exposes OLX.ba search, analytics, saved watches, and (optionally) seller management over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/).
+`pik mcp` exposes PIK search, analytics, saved watches, and (optionally) seller management over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/).
 
 ---
 
@@ -17,7 +17,7 @@ Example Claude Desktop / Cursor MCP config:
 ```json
 {
   "mcpServers": {
-    "olx": {
+    "pik": {
       "command": "pik",
       "args": ["mcp"]
     }
@@ -30,7 +30,7 @@ To allow seller write/mutation tools (disabled by default):
 ```json
 {
   "mcpServers": {
-    "olx": {
+    "pik": {
       "command": "pik",
       "args": ["mcp", "--enable-writes"]
     }
@@ -38,7 +38,7 @@ To allow seller write/mutation tools (disabled by default):
 }
 ```
 
-You can also enable writes via `OLX_MCP_ENABLE_WRITES=1` and select a named auth profile via `--profile <name>` or `OLX_PROFILE=<name>`.
+You can also enable writes via `PIK_MCP_ENABLE_WRITES=1` and select a named auth profile via `--profile <name>` or `PIK_PROFILE=<name>`.
 
 ### 2. Streamable HTTP + OAuth 2.0 PKCE (Recommended for Remote Clients)
 
@@ -50,8 +50,8 @@ pik mcp --http :8080 --tunnel --oauth
 
 - `--tunnel` starts an ephemeral `*.trycloudflare.com` tunnel (for a stable URL, use a named Cloudflare tunnel on your own domain).
 - `--oauth` enables OAuth 2.0 Authorization Code + PKCE with Dynamic Client Registration (discovery at `<server-url>/.well-known/oauth-authorization-server`).
-- **Open multi-user & strict OLX.ba login-only:** Every user signs in directly with their own OLX.ba username/email and password — or an OLX.ba bearer token (useful for Google/Facebook-registered accounts) — on the OAuth consent page and individually chooses `read` (default, read-only) or `read write` (enables seller write tools on their own account). Pass `--token <invite>` only if you also want an invite code on the consent page. The OLX.ba password is exchanged directly with OLX.ba for a session token and is never stored. Requests without a valid OLX.ba session (including stale single-user grants or expired OLX tokens) are rejected with `401` with no anonymous search fallback. Each user's OLX.ba token and saved watches/history are isolated under `~/.config/olx-ba/users/<user-id>/` while the public search cache remains shared.
-- Registered clients and OAuth tokens persist under `~/.config/olx-ba/`.
+- **Open multi-user & strict PIK login-only:** Every user signs in directly with their own PIK username/email and password — or a PIK bearer token (useful for Google/Facebook-registered accounts) — on the OAuth consent page and individually chooses `read` (default, read-only) or `read write` (enables seller write tools on their own account). Pass `--token <invite>` only if you also want an invite code on the consent page. The PIK password is exchanged directly with PIK for a session token and is never stored. Requests without a valid PIK session (including stale single-user grants or expired PIK tokens) are rejected with `401` with no anonymous search fallback. Each user's PIK token and saved watches/history are isolated under `~/.config/pik/users/<user-id>/` while the public search cache remains shared.
+- Registered clients and OAuth tokens persist under `~/.config/pik/`.
 
 ### 3. Streamable HTTP + Static Token
 
@@ -80,7 +80,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 
 ### Seller Write Tools (14 Tools — Opt-In Only)
 
-Requires `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1` (and `read write` scope when using OAuth):
+Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope when using OAuth):
 
 - **CRUD & Lifecycle:** `create_listing`, `update_listing`, `publish_listing`, `finish_listing`, `hide_listing`, `unhide_listing`, `refresh_listing`, `delete_listing`
 - **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
@@ -90,6 +90,6 @@ Requires `--enable-writes` or `OLX_MCP_ENABLE_WRITES=1` (and `read write` scope 
 
 ## Authentication, Elicitation & Audit Log
 
-- **Auth resolution order:** `OLX_TOKEN` → `~/.config/olx-ba/auth.json` (or active `--profile`, re-read lazily without restarting MCP) → `OLX_USERNAME` + `OLX_PASSWORD` → interactive MCP `elicitation/create` prompt (disable with `OLX_NO_ELICIT=1`, configure timeout via `OLX_ELICIT_TIMEOUT_MS`).
-- **Audit log:** Every write, destructive, or paid MCP tool call — including scope denials, unconfirmed blocks, and `sponsor_listing` dry-run price checks — is appended to `~/.config/olx-ba/audit.jsonl` (`0600`).
-- **Query log:** Every MCP tool call (searches, lookups, analytics, watches) is appended as JSONL with `user_id`, `username`, `email`, `client_id`, `tool`, `arguments`, `duration_ms`, and `outcome` to `~/.config/olx-ba/queries.jsonl` (`0600`) and organized by email folder under `~/.config/olx-ba/query-logs/<email>/queries.jsonl` (`0600`, falling back to username/user ID if email is unavailable), plus a live summary line on `stderr` for authenticated remote users.
+- **Auth resolution order:** `PIK_TOKEN` → `~/.config/pik/auth.json` (or active `--profile`, re-read lazily without restarting MCP) → `PIK_USERNAME` + `PIK_PASSWORD` → interactive MCP `elicitation/create` prompt (disable with `PIK_NO_ELICIT=1`, configure timeout via `PIK_ELICIT_TIMEOUT_MS`).
+- **Audit log:** Every write, destructive, or paid MCP tool call — including scope denials, unconfirmed blocks, and `sponsor_listing` dry-run price checks — is appended to `~/.config/pik/audit.jsonl` (`0600`).
+- **Query log:** Every MCP tool call (searches, lookups, analytics, watches) is appended as JSONL with `user_id`, `username`, `email`, `client_id`, `tool`, `arguments`, `duration_ms`, and `outcome` to `~/.config/pik/queries.jsonl` (`0600`) and organized by email folder under `~/.config/pik/query-logs/<email>/queries.jsonl` (`0600`, falling back to username/user ID if email is unavailable), plus a live summary line on `stderr` for authenticated remote users.

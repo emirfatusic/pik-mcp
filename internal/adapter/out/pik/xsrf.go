@@ -1,4 +1,4 @@
-package olx
+package pik
 
 import (
 	"crypto/rand"
@@ -6,7 +6,7 @@ import (
 )
 
 // generateXSRFToken generates a random token for the x-xsrf-token header.
-// The OLX API expects the header to be present; its value is not validated
+// The PIK API expects the header to be present; its value is not validated
 // against a cookie for read-only endpoints.
 func generateXSRFToken() string {
 	b := make([]byte, 40)
