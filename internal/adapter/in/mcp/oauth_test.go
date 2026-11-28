@@ -888,3 +888,232 @@ func TestOAuthTokenSignInAndSocialHint(t *testing.T) {
 		t.Fatalf("unexpected RequestAuth: %+v (has=%v)", lastReqAuth, lastHasReqAuth)
 	}
 }
+
+type rotatingCredentialExchanger struct {
+	calls    int
+	password string
+	nextTok  string
+	profile  domain.UserProfile
+	failErr  error
+}
+
+func (e *rotatingCredentialExchanger) ExchangeCredentials(_ context.Context, username, password, _ string) (string, domain.UserProfile, error) {
+	e.calls++
+	if e.failErr != nil {
+		return "", domain.UserProfile{}, e.failErr
+	}
+	if username == "" || password != e.password {
+		return "", domain.UserProfile{}, &port.APIError{
+			Status:  http.StatusUnauthorized,
+			Message: "invalid credentials",
+			Err:     port.ErrUnauthorized,
+		}
+	}
+	return e.nextTok, e.profile, nil
+}
+
+func TestOAuthRememberCredentialsAutoRenew(t *testing.T) {
+	dataDir := t.TempDir()
+	exchanger := &rotatingCredentialExchanger{
+		password: "super-secret-password",
+		nextTok:  "pik-tok-v1",
+		profile:  domain.UserProfile{ID: 404, Username: "alice", Email: "alice@example.com"},
+	}
+	oa, err := newOAuthServerWithConfig("", "", dataDir, oauthOptions{
+		EnableWrites: true,
+		Exchanger:    exchanger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Auto-generated credential key must exist with 0600 permissions and be reused on restart.
+	keyPath := filepath.Join(dataDir, credentialKeyFileName)
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("expected auto-generated credential.key: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("credential.key mode = %o, want 0600", mode)
+	}
+	keyBefore, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oaReloaded, err := newOAuthServerWithConfig("", "", dataDir, oauthOptions{
+		EnableWrites: true,
+		Exchanger:    exchanger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyAfter, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(keyBefore) != string(keyAfter) {
+		t.Fatalf("credential.key changed across restart")
+	}
+	_ = oaReloaded
+
+	var lastReqAuth port.RequestAuth
+	ts := httptest.NewServer(oa.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastReqAuth, _ = port.RequestAuthFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	t.Cleanup(ts.Close)
+	oa.issuer = ts.URL
+
+	clientID := registerClient(t, ts)
+	verifier, challenge := pkcePair()
+	redirectURI := "http://127.0.0.1:9/cb"
+	authURL := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&response_type=code&state=s-rem&code_challenge=%s&code_challenge_method=S256",
+		ts.URL, url.QueryEscape(clientID), url.QueryEscape(redirectURI), challenge)
+
+	// 1. Consent page renders remember_credentials checkbox unchecked by default.
+	getResp, err := http.Get(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBytes, _ := io.ReadAll(getResp.Body)
+	getResp.Body.Close()
+	page := string(pageBytes)
+	if !strings.Contains(page, `name="remember_credentials"`) {
+		t.Fatalf("consent page missing remember_credentials checkbox")
+	}
+	if strings.Contains(page, `id="remember_credentials" name="remember_credentials" value="1" checked`) {
+		t.Fatalf("remember_credentials checkbox must be unchecked by default")
+	}
+
+	// 2. Authorize with remember_credentials=1.
+	postResp, err := noRedirectClient().PostForm(authURL, url.Values{
+		"pik_username":         {"alice@example.com"},
+		"pik_password":         {"super-secret-password"},
+		"remember_credentials": {"1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	postResp.Body.Close()
+	if postResp.StatusCode != http.StatusFound {
+		t.Fatalf("authorize POST: status %d, want 302", postResp.StatusCode)
+	}
+	loc, _ := url.Parse(postResp.Header.Get("Location"))
+	code := loc.Query().Get("code")
+
+	tokResp, err := http.PostForm(ts.URL+"/oauth/token", url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {clientID},
+		"redirect_uri":  {redirectURI},
+		"code":          {code},
+		"code_verifier": {verifier},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokOut struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.NewDecoder(tokResp.Body).Decode(&tokOut)
+	tokResp.Body.Close()
+
+	// 3. auth.json on disk must NOT contain plaintext password, MUST contain encrypted_creds,
+	//    and AAD binding prevents decrypting under a different user ID.
+	authPath := filepath.Join(dataDir, "users", "pik-404", "auth.json")
+	rawAuth, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawAuth), "super-secret-password") {
+		t.Fatalf("auth.json contains plaintext password!")
+	}
+	stored, ok, err := oa.users.Load("pik-404")
+	if err != nil || !ok || stored.EncryptedCreds == "" {
+		t.Fatalf("expected encrypted_creds in stored user auth, got %+v (ok=%v, err=%v)", stored, ok, err)
+	}
+	if _, err := oa.users.decryptCreds("pik-999", stored.EncryptedCreds); err == nil {
+		t.Fatalf("expected AAD mismatch when decrypting under another userID")
+	}
+
+	// 4. Request attaches Strict RequestAuth with Renew callback.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+tokOut.AccessToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("MCP request: status %d, want 204", resp.StatusCode)
+	}
+	if lastReqAuth.Renew == nil {
+		t.Fatalf("expected non-nil Renew callback for user with saved credentials")
+	}
+
+	// 5. Simulate token expiry: Renew exchanges credentials, rotates token on disk, preserves encrypted_creds.
+	exchanger.nextTok = "pik-tok-v2"
+	renewedTok, err := lastReqAuth.Renew(context.Background(), "pik-tok-v1")
+	if err != nil {
+		t.Fatalf("Renew failed: %v", err)
+	}
+	if renewedTok != "pik-tok-v2" {
+		t.Fatalf("renewedTok = %q, want pik-tok-v2", renewedTok)
+	}
+	callsAfterFirstRenew := exchanger.calls
+
+	// Parallel/stale caller passing old failed token gets the already-rotated token without re-calling PIK.
+	reusedTok, err := lastReqAuth.Renew(context.Background(), "pik-tok-v1")
+	if err != nil {
+		t.Fatalf("second Renew with stale token failed: %v", err)
+	}
+	if reusedTok != "pik-tok-v2" {
+		t.Fatalf("reusedTok = %q, want pik-tok-v2", reusedTok)
+	}
+	if exchanger.calls != callsAfterFirstRenew {
+		t.Fatalf("expected cached rotated token without extra ExchangeCredentials call, calls=%d want %d", exchanger.calls, callsAfterFirstRenew)
+	}
+
+	stored2, ok, err := oa.users.Load("pik-404")
+	if err != nil || !ok || stored2.Token != "pik-tok-v2" || stored2.EncryptedCreds == "" {
+		t.Fatalf("expected updated token with preserved encrypted_creds, got %+v", stored2)
+	}
+
+	// 6. Simulate password change on PIK: 401 clears saved encrypted_creds to prevent lockout loops.
+	exchanger.password = "changed-password"
+	if _, err := lastReqAuth.Renew(context.Background(), "pik-tok-v2"); !errors.Is(err, port.ErrUnauthorized) {
+		t.Fatalf("Renew after password change: err=%v, want ErrUnauthorized", err)
+	}
+	stored3, ok, err := oa.users.Load("pik-404")
+	if err != nil || !ok || stored3.EncryptedCreds != "" {
+		t.Fatalf("expected encrypted_creds to be cleared after 401 rejection, got %+v", stored3)
+	}
+
+	// 7. Re-authorize with remember_credentials=1, then re-authorize without it -> clears saved creds.
+	exchanger.password = "changed-password"
+	exchanger.nextTok = "pik-tok-v3"
+	r1, err := noRedirectClient().PostForm(authURL, url.Values{
+		"pik_username":         {"alice@example.com"},
+		"pik_password":         {"changed-password"},
+		"remember_credentials": {"1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.Body.Close()
+	if s, _, _ := oa.users.Load("pik-404"); s.EncryptedCreds == "" {
+		t.Fatalf("expected encrypted_creds saved again")
+	}
+
+	exchanger.nextTok = "pik-tok-v4"
+	r2, err := noRedirectClient().PostForm(authURL, url.Values{
+		"pik_username": {"alice@example.com"},
+		"pik_password": {"changed-password"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if s, _, _ := oa.users.Load("pik-404"); s.EncryptedCreds != "" || s.Token != "pik-tok-v4" {
+		t.Fatalf("expected unchecked re-auth to clear encrypted_creds and save v4 token, got %+v", s)
+	}
+}

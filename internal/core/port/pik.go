@@ -315,6 +315,9 @@ type RequestAuth struct {
 	Email       string
 	Strict      bool
 	RequireAuth bool
+	// Renew, when set on a Strict per-user session, is invoked at most once
+	// after an HTTP 401 to obtain a fresh PIK bearer token for this user.
+	Renew func(ctx context.Context, failedToken string) (string, error)
 }
 
 type requestAuthContextKey struct{}

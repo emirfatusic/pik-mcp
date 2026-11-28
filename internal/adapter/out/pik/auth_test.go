@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -934,5 +935,98 @@ func TestVerifyToken(t *testing.T) {
 	// Rejected token surfaces ErrUnauthorized.
 	if _, err := c.VerifyToken(ctx, "bad-token"); !errors.Is(err, port.ErrUnauthorized) {
 		t.Fatalf("VerifyToken(invalid): err=%v, want ErrUnauthorized", err)
+	}
+}
+
+func TestStrictRequestAuthRenewal(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("PIK_TOKEN", "host-secret-token")
+	t.Setenv("PIK_USERNAME", "host-user")
+	t.Setenv("PIK_PASSWORD", "host-pass")
+
+	var sawAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		sawAuth = append(sawAuth, r.URL.Path+":"+auth)
+		if auth != "Bearer fresh-user-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"id": 99, "username": "alice"},
+			})
+		case "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []any{},
+				"meta": map[string]any{"total": 0, "last_page": 1, "current_page": 1, "per_page": 40},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv.URL)
+
+	var renewCalls atomic.Int32
+	ctx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID:      "pik-99",
+		BearerToken: "expired-user-token",
+		Username:    "alice",
+		Strict:      true,
+		RequireAuth: true,
+		Renew: func(_ context.Context, failedToken string) (string, error) {
+			renewCalls.Add(1)
+			if failedToken != "expired-user-token" {
+				return "", fmt.Errorf("unexpected failedToken %q", failedToken)
+			}
+			return "fresh-user-token", nil
+		},
+	})
+
+	me, err := c.Me(ctx)
+	if err != nil {
+		t.Fatalf("Me with strict renewal: %v", err)
+	}
+	if me.Username != "alice" {
+		t.Fatalf("me.Username = %q, want alice", me.Username)
+	}
+	if renewCalls.Load() != 1 {
+		t.Fatalf("renewCalls = %d, want 1", renewCalls.Load())
+	}
+
+	if _, err := c.SearchAds(ctx, domain.SearchQuery{Keyword: "golf"}); err != nil {
+		t.Fatalf("SearchAds with strict renewal: %v", err)
+	}
+	if renewCalls.Load() != 2 {
+		t.Fatalf("renewCalls after SearchAds = %d, want 2", renewCalls.Load())
+	}
+
+	// Renew error is propagated directly without falling back to host credentials.
+	errCtx := port.WithRequestAuth(context.Background(), port.RequestAuth{
+		UserID:      "pik-99",
+		BearerToken: "expired-user-token",
+		Username:    "alice",
+		Strict:      true,
+		RequireAuth: true,
+		Renew: func(_ context.Context, _ string) (string, error) {
+			return "", &port.APIError{
+				Status:  http.StatusUnauthorized,
+				Message: "saved credentials rejected",
+				Err:     port.ErrUnauthorized,
+			}
+		},
+	})
+	if _, err := c.Me(errCtx); !errors.Is(err, port.ErrUnauthorized) || !strings.Contains(err.Error(), "saved credentials rejected") {
+		t.Fatalf("Me with failing Renew: err=%v, want saved credentials rejected", err)
+	}
+
+	for _, entry := range sawAuth {
+		if strings.Contains(entry, "host-secret-token") || strings.HasPrefix(entry, "/auth/login") {
+			t.Fatalf("strict renewal leaked host credentials: %v", sawAuth)
+		}
 	}
 }

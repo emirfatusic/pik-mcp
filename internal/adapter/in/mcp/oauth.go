@@ -25,6 +25,7 @@ import (
 	"github.com/go-oauth2/oauth2/v4/store"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
@@ -55,12 +56,14 @@ type oauthServer struct {
 	exchanger     port.PikCredentialExchanger
 	tokenVerifier port.PikTokenVerifier
 	users         *userAuthStore
+	renewSF       singleflight.Group
 }
 
 type oauthOptions struct {
 	EnableWrites  bool
 	Exchanger     port.PikCredentialExchanger
 	TokenVerifier port.PikTokenVerifier
+	CredentialKey string
 }
 
 func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptions) (*oauthServer, error) {
@@ -124,6 +127,11 @@ func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptio
 		}
 	}
 
+	credKey, err := loadOrGenerateCredentialKey(dataDir, opts.CredentialKey)
+	if err != nil {
+		return nil, fmt.Errorf("credential key: %w", err)
+	}
+
 	o := &oauthServer{
 		srv:           srv,
 		issuer:        strings.TrimSuffix(issuer, "/"),
@@ -132,7 +140,7 @@ func newOAuthServerWithConfig(issuer, gateToken, dataDir string, opts oauthOptio
 		enableWrites:  opts.EnableWrites,
 		exchanger:     opts.Exchanger,
 		tokenVerifier: tokenVerifier,
-		users:         newUserAuthStore(dataDir),
+		users:         newUserAuthStoreWithKey(dataDir, credKey),
 	}
 	srv.SetUserAuthorizationHandler(func(w http.ResponseWriter, r *http.Request) (string, error) {
 		return o.consent(w, r)
@@ -290,23 +298,104 @@ func (o *oauthServer) attachUserAuth(next http.Handler) http.Handler {
 				o.writeUnauthorized(w)
 				return
 			}
-			r = r.WithContext(port.WithRequestAuth(r.Context(), port.RequestAuth{
+			reqAuth := port.RequestAuth{
 				UserID:      uid,
 				BearerToken: stored.Token,
 				Username:    stored.Username,
 				Email:       stored.Email,
 				Strict:      true,
 				RequireAuth: true,
-			}))
+			}
+			if stored.EncryptedCreds != "" && o.exchanger != nil && o.users.HasCredentialKey() {
+				reqAuth.Renew = o.makeUserRenewer(uid)
+			}
+			r = r.WithContext(port.WithRequestAuth(r.Context(), reqAuth))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func isPermanentAuthRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, port.ErrUnauthorized) || errors.Is(err, port.ErrBlocked) || errors.Is(err, port.ErrValidation) {
+		return true
+	}
+	var apiErr *port.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusUnprocessableEntity
+	}
+	return false
+}
+
+func (o *oauthServer) makeUserRenewer(userID string) func(ctx context.Context, failedToken string) (string, error) {
+	return func(ctx context.Context, failedToken string) (string, error) {
+		v, err, _ := o.renewSF.Do("renew:"+userID, func() (any, error) {
+			stored, ok, err := o.users.Load(userID)
+			if err != nil {
+				return "", err
+			}
+			if ok && stored.Token != "" && stored.Token != failedToken {
+				return stored.Token, nil
+			}
+			if !ok || stored.EncryptedCreds == "" {
+				return "", &port.APIError{
+					Status:  http.StatusUnauthorized,
+					Message: "PIK session expired for this user; re-authorize via OAuth to sign in again",
+					Err:     port.ErrUnauthorized,
+				}
+			}
+			creds, err := o.users.decryptCreds(userID, stored.EncryptedCreds)
+			if err != nil {
+				_ = o.users.ClearCredentials(userID)
+				return "", &port.APIError{
+					Status:  http.StatusUnauthorized,
+					Message: "saved PIK credentials could not be decrypted; re-authorize via OAuth to sign in again",
+					Err:     port.ErrUnauthorized,
+				}
+			}
+			newTok, profile, err := o.exchanger.ExchangeCredentials(ctx, creds.Login, creds.Password, "pik-mcp")
+			if err != nil {
+				if isPermanentAuthRejection(err) {
+					_ = o.users.ClearCredentials(userID)
+					return "", &port.APIError{
+						Status:  http.StatusUnauthorized,
+						Message: "saved PIK credentials were rejected and have been cleared; re-authorize via OAuth to sign in again",
+						Err:     port.ErrUnauthorized,
+					}
+				}
+				return "", err
+			}
+			resolvedUser := strings.TrimSpace(profile.Username)
+			if resolvedUser == "" {
+				resolvedUser = stored.Username
+			}
+			resolvedEmail := strings.ToLower(strings.TrimSpace(profile.Email))
+			if resolvedEmail == "" {
+				resolvedEmail = stored.Email
+			}
+			if err := o.users.UpdateToken(userID, newTok, resolvedUser, resolvedEmail); err != nil {
+				return "", err
+			}
+			return newTok, nil
+		})
+		if err != nil {
+			return "", err
+		}
+		return v.(string), nil
+	}
 }
 
 const (
 	authModePassword = "password"
 	authModeToken    = "token"
 )
+
+func wantsRememberCredentials(r *http.Request) bool {
+	v := strings.ToLower(strings.TrimSpace(r.FormValue("remember_credentials")))
+	return v == "1" || v == "true" || v == "yes" || v == "on"
+}
 
 func normalizeBearerToken(raw string) string {
 	tok := strings.TrimSpace(raw)
@@ -403,8 +492,14 @@ func (o *oauthServer) consent(w http.ResponseWriter, r *http.Request) (string, e
 			resolvedEmail = strings.ToLower(strings.TrimSpace(username))
 		}
 		userID := deriveMultiUserID(profile, resolvedUser)
-		if err := o.users.Save(userID, tok, resolvedUser, resolvedEmail); err != nil {
-			o.consentPage(w, r, "failed to save PIK session: "+err.Error())
+		var saveErr error
+		if wantsRememberCredentials(r) && o.users.HasCredentialKey() {
+			saveErr = o.users.SaveWithCredentials(userID, tok, resolvedUser, resolvedEmail, username, password)
+		} else {
+			saveErr = o.users.Save(userID, tok, resolvedUser, resolvedEmail)
+		}
+		if saveErr != nil {
+			o.consentPage(w, r, "failed to save PIK session: "+saveErr.Error())
 			return "", nil
 		}
 		return userID, nil
@@ -466,17 +561,19 @@ func isScopeSubset(requested, granted string) bool {
 }
 
 type consentData struct {
-	ClientName       string
-	RedirectURI      string
-	RequestedScope   string
-	DefaultGrant     string
-	EnableWrites     bool
-	RequireGateToken bool
-	AllowTokenAuth   bool
-	AuthMode         string
-	PikUsername      string
-	Error            string
-	Fields           map[string]string // hidden echo of the authorize params
+	ClientName               string
+	RedirectURI              string
+	RequestedScope           string
+	DefaultGrant             string
+	EnableWrites             bool
+	RequireGateToken         bool
+	AllowTokenAuth           bool
+	AllowRememberCredentials bool
+	RememberCredentials      bool
+	AuthMode                 string
+	PikUsername              string
+	Error                    string
+	Fields                   map[string]string // hidden echo of the authorize params
 }
 
 var consentTmpl = template.Must(template.New("consent").Parse(`<!doctype html>
@@ -771,6 +868,27 @@ body {
   color: var(--muted);
   margin-top: 0.12rem;
 }
+.remember-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.65rem 0.8rem;
+  margin-bottom: 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.remember-card:hover { border-color: var(--border-strong); }
+.remember-card:has(input:checked) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.remember-card input {
+  margin: 0.2rem 0 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
 .privacy {
   display: flex;
   align-items: flex-start;
@@ -860,6 +978,16 @@ body {
         </div>
       </div>
 
+      {{if .AllowRememberCredentials}}
+      <label class="remember-card">
+        <input type="checkbox" id="remember_credentials" name="remember_credentials" value="1"{{if .RememberCredentials}} checked{{end}}>
+        <span>
+          <span class="scope-title">Keep me signed in automatically</span>
+          <span class="scope-desc">Store your email/username &amp; password encrypted (AES-256-GCM) on this server so expired PIK tokens renew automatically without re-authorizing.</span>
+        </span>
+      </label>
+      {{end}}
+
       <p class="social-hint">
         <strong>Signed up with Google or Facebook?</strong> PIK does not support third-party social login for API apps. Set a password via PIK&rsquo;s <strong>Forgot password</strong> or <strong>Account Settings</strong>{{if .AllowTokenAuth}}, or <button type="button" class="link-btn" id="switch-to-token">sign in with a PIK token</button>{{end}}.
       </p>
@@ -908,7 +1036,7 @@ body {
 
     <p class="privacy">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span>Your password is sent directly to PIK to obtain a session token and is never stored. Your PIK session token is verified with PIK and stored isolated to your account.</span>
+      <span id="privacy-text">{{if and .AllowRememberCredentials .RememberCredentials (ne .AuthMode "token")}}Your login and password will be encrypted (AES-256-GCM) on this server to renew your PIK session automatically. Re-authorize with this option unchecked to remove them.{{else}}Your password is sent directly to PIK to obtain a session token and is never stored. Your PIK session token is verified with PIK and stored isolated to your account.{{end}}</span>
     </p>
 
     <button class="submit" type="submit" id="submit-btn">Sign in &amp; Allow Access</button>
@@ -945,6 +1073,19 @@ body {
   var userInp = document.getElementById('pik_username');
   var pwInp = document.getElementById('pik_password');
   var tokInp = document.getElementById('pik_token');
+  var remInp = document.getElementById('remember_credentials');
+  var privacyText = document.getElementById('privacy-text');
+
+  function updatePrivacyNotice() {
+    if (!privacyText) return;
+    var isTok = modeInput && modeInput.value === 'token';
+    if (!isTok && remInp && remInp.checked) {
+      privacyText.textContent = 'Your login and password will be encrypted (AES-256-GCM) on this server to renew your PIK session automatically. Re-authorize with this option unchecked to remove them.';
+    } else {
+      privacyText.textContent = 'Your password is sent directly to PIK to obtain a session token and is never stored. Your PIK session token is verified with PIK and stored isolated to your account.';
+    }
+  }
+  if (remInp) remInp.addEventListener('change', updatePrivacyNotice);
 
   function setMode(mode, focus) {
     if (!modeInput || !panelPw || !panelTok) return;
@@ -957,6 +1098,7 @@ body {
     if (userInp) userInp.required = !isTok;
     if (pwInp) pwInp.required = !isTok;
     if (tokInp) tokInp.required = isTok;
+    updatePrivacyNotice();
     if (focus) {
       var target = isTok ? tokInp : userInp;
       if (target) target.focus();
@@ -1004,6 +1146,7 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 		"code_challenge_method": r.FormValue("code_challenge_method"),
 	}
 	allowTokenAuth := o.tokenVerifier != nil
+	allowRemember := o.users != nil && o.users.HasCredentialKey()
 	authMode := authModePassword
 	if allowTokenAuth && requestedAuthMode(r) == authModeToken {
 		authMode = authModeToken
@@ -1011,17 +1154,19 @@ func (o *oauthServer) consentPage(w http.ResponseWriter, r *http.Request, errMsg
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if err := consentTmpl.Execute(w, consentData{
-		ClientName:       name,
-		RedirectURI:      r.FormValue("redirect_uri"),
-		RequestedScope:   reqScope,
-		DefaultGrant:     defaultGrant,
-		EnableWrites:     o.enableWrites,
-		RequireGateToken: o.gateToken != "",
-		AllowTokenAuth:   allowTokenAuth,
-		AuthMode:         authMode,
-		PikUsername:      strings.TrimSpace(r.FormValue("pik_username")),
-		Error:            errMsg,
-		Fields:           fields,
+		ClientName:               name,
+		RedirectURI:              r.FormValue("redirect_uri"),
+		RequestedScope:           reqScope,
+		DefaultGrant:             defaultGrant,
+		EnableWrites:             o.enableWrites,
+		RequireGateToken:         o.gateToken != "",
+		AllowTokenAuth:           allowTokenAuth,
+		AllowRememberCredentials: allowRemember,
+		RememberCredentials:      allowRemember && wantsRememberCredentials(r),
+		AuthMode:                 authMode,
+		PikUsername:              strings.TrimSpace(r.FormValue("pik_username")),
+		Error:                    errMsg,
+		Fields:                   fields,
 	}); err != nil {
 		// Body already started; nothing useful to do.
 		return

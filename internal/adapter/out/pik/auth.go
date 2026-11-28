@@ -760,7 +760,22 @@ func (c *Client) singleFlightElicitLogin(ctx context.Context, elicit port.Elicit
 func (c *Client) renewOn401(ctx context.Context, sent resolvedCreds, allowElicit bool) (resolvedCreds, bool, error) {
 	if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
 		// Per-user OAuth sessions must never renew from or leak host credentials.
-		return resolvedCreds{}, false, nil
+		if reqAuth.Renew == nil {
+			return resolvedCreds{}, false, nil
+		}
+		newTok, err := reqAuth.Renew(ctx, sent.bearer)
+		if err != nil {
+			return resolvedCreds{}, false, err
+		}
+		newTok = strings.TrimSpace(newTok)
+		if newTok == "" {
+			return resolvedCreds{}, false, nil
+		}
+		return resolvedCreds{
+			source:   domain.AuthSourceMemory,
+			bearer:   newTok,
+			username: strings.TrimSpace(reqAuth.Username),
+		}, true, nil
 	}
 
 	// 1. Parallel request already rotated the in-memory token.

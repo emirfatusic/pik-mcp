@@ -31,8 +31,9 @@ type McpCmd struct {
 	Tunnel       bool   `name:"tunnel" help:"Expose --http via a cloudflared quick tunnel (requires cloudflared in PATH)."`
 	PublicURL    string `name:"public-url" env:"PIK_MCP_PUBLIC_URL" help:"External base URL (e.g. https://mcp.example.com) used as the OAuth issuer when running behind a named tunnel or reverse proxy."`
 	Token        string `name:"token" help:"Require this token on HTTP requests via Authorization: Bearer <token> or X-MCP-Token. With --oauth it gates the consent page instead."`
-	BearerToken  string `name:"bearer-token" env:"PIK_MCP_BEARER_TOKEN" help:"Optional static bearer token accepted alongside --oauth (via Authorization: Bearer <token> or X-MCP-Token) for clients without interactive OAuth."`
-	OAuth        bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; each user signs in with their own PIK account in the browser."`
+	BearerToken   string `name:"bearer-token" env:"PIK_MCP_BEARER_TOKEN" help:"Optional static bearer token accepted alongside --oauth (via Authorization: Bearer <token> or X-MCP-Token) for clients without interactive OAuth."`
+	CredentialKey string `name:"credential-key" env:"PIK_MCP_CREDENTIAL_KEY" help:"Optional encryption key for saved OAuth user credentials (auto-generated in data dir if unset)."`
+	OAuth         bool   `name:"oauth" help:"Enable OAuth 2.0 (authorization code + PKCE) for --http; each user signs in with their own PIK account in the browser."`
 	EnableWrites bool   `name:"enable-writes" help:"Expose seller write/mutation tools (listing CRUD, images, discounts, sponsorship). Also enabled by PIK_MCP_ENABLE_WRITES=1."`
 }
 
@@ -140,6 +141,7 @@ func (c *McpCmd) Run(ctx context.Context, gateway port.PikGateway) error {
 			EnableWrites:  enableWrites,
 			Exchanger:     exchanger,
 			TokenVerifier: tokenVerifier,
+			CredentialKey: c.CredentialKey,
 		})
 		if err != nil {
 			return fmt.Errorf("oauth: %w", err)
