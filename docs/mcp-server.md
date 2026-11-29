@@ -109,16 +109,25 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 
 ## Tool Catalog
 
-### Enabled by Default (32 Tools)
+### Enabled by Default (33 Tools)
 
 | Category | Tools |
 | :--- | :--- |
-| **Search & Analytics (7)** | `search_listings`, `get_listing`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price` |
+| **Search & Analytics (8)** | `search_listings`, `get_listing`, `get_listing_images`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price` |
 | **Discovery & Taxonomy (14)** | `list_categories`, `suggest_category`, `find_category`, `get_category`, `list_attributes`, `list_locations`, `list_countries`, `list_cities`, `get_city`, `list_brands`, `list_models`, `list_user_listings`, `get_user_profile`, `validate_listing_draft` |
 | **Saved Watches & History (5)** | `watch_list`, `watch_add`, `watch_run`, `watch_remove`, `watch_history` |
 | **Account Reads (6, authenticated)** | `get_me`, `get_account_overview`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
 
-`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `location` (city/canton name resolution), `seller_type` (`all`/`shop`/`private`), `strict_city`, `exclude_noise`, `exclude_brand`, `exclude_model`, `desc_contains`/`desc_excludes`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, freshness filters (`created_since`, `refreshed_since`, `updated_since`, `max_age_days`, `max_refresh_age_days`), `include_snippets` (attaches compact plain-text `description_snippet` without embedding full `detail` objects), `verify_details` (hydrate live details before ranking), `fresh` (bypass stale HTTP cache, default `true`), bounded `all_pages`, `meta.has_more`, `dedupe`, `fields` projection, compact/full shaping, and `relevance`/`price_asc`/`price_desc`/`date_desc`/year/km/`price_per_m2` sorting. `get_listing` accepts either numeric `id` or `id_or_url` (including slugged URLs like `https://olx.ba/artikal/laptop-lenovo-...-79571154`) plus `include_images`, and is the authoritative source of truth for price, active status, `created_at`, `price_changes`, and provenance-tagged `field_facts`. `get_listings_batch` fetches up to 10 listing IDs or URLs in parallel with bounded concurrency and partial error reporting (`errors[]`). `find_deals` also accepts `exclude_brand`, `exclude_model`, and freshness filters alongside its benchmark and unit-pricing filters.
+`search_listings` returns the same schema-v1 `SearchDocument` as `pik search --json`, supporting `available_only` (default `true`), `has_price`, `location` (city/canton name resolution), `seller_type` (`all`/`shop`/`private`), `strict_city`, `exclude_noise`, `exclude_brand`, `exclude_model`, `desc_contains`/`desc_excludes`, `dedupe_cross_seller`, validated `attributes` (`gorivo:benzin;godiste:2008-2013`), derived tech filters, freshness filters (`created_since`, `refreshed_since`, `updated_since`, `max_age_days`, `max_refresh_age_days`), `include_snippets` (attaches compact plain-text `description_snippet` without embedding full `detail` objects), `verify_details` (hydrate live details before ranking), `fresh` (bypass stale HTTP cache, default `true`), bounded `all_pages`, `meta.has_more`, `dedupe`, `fields` projection, compact/full shaping, and `relevance`/`price_asc`/`price_desc`/`date_desc`/year/km/`price_per_m2` sorting. `get_listing` accepts either numeric `id` or `id_or_url` (including slugged URLs like `https://olx.ba/artikal/laptop-lenovo-...-79571154`) plus `include_images`, and is the authoritative source of truth for price, active status, `created_at`, `price_changes`, and provenance-tagged `field_facts`. `get_listing_images` fetches listing photos in parallel, downscales them to compact JPEG thumbnails (default `max_images=4`, `max_width=800`, with `offset` pagination and optional `user_only=true` audience hint), and returns native MCP `ImageContent` blocks for inline rendering and visual inspection. `get_listings_batch` fetches up to 10 listing IDs or URLs in parallel with bounded concurrency and partial error reporting (`errors[]`). `find_deals` also accepts `exclude_brand`, `exclude_model`, and freshness filters alongside its benchmark and unit-pricing filters.
+
+### Interactive Photo Galleries (MCP Apps)
+
+`get_listing` and `search_listings` attach MCP App UI metadata (`_meta.ui.resourceUri`) backed by two self-contained `ui://` HTML resources (`text/html;profile=mcp-app`):
+
+- `ui://pik/listing-gallery` — interactive photo carousel, thumbnails, keyboard navigation, price/status badges, key attributes, and "Open on OLX.ba" action.
+- `ui://pik/search-gallery` — responsive photo card grid with client-side filtering and cover thumbnails passed via `_meta.pik_thumbnails` (so compact mode still omits image arrays from LLM context).
+
+MCP Apps-capable hosts (e.g. Claude Desktop/Web, ChatGPT, VS Code) render these views inline; CLI clients (Claude Code, Codex) ignore `_meta.ui` and continue using the structured JSON output.
 
 ### Seller Write Tools (16 Tools — Opt-In Only)
 

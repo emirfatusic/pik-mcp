@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PIK Search Results</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f6f7f9;
+    --surface-2: #eceff4;
+    --border: #dde2ea;
+    --text: #111827;
+    --muted: #5b6472;
+    --accent: #0f62fe;
+    --discount: #dc2626;
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111318;
+      --surface: #1a1e26;
+      --surface-2: #242a35;
+      --border: #2e3645;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #3b82f6;
+      --discount: #f87171;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111318;
+    --surface: #1a1e26;
+    --surface-2: #242a35;
+    --border: #2e3645;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #3b82f6;
+    --discount: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .wrap { padding: 12px; }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .summary { font-weight: 700; font-size: 14px; }
+  .filter {
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    width: 210px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 10px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+    transition: transform 0.12s, border-color 0.12s;
+  }
+  .card:hover { transform: translateY(-1px); border-color: var(--accent); }
+  .media {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    background: var(--surface-2);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .media-empty { color: var(--muted); font-size: 12px; }
+  .pill {
+    position: absolute;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(17, 24, 39, 0.76);
+    color: #fff;
+  }
+  .pill-photos { right: 6px; bottom: 6px; }
+  .pill-discount { left: 6px; top: 6px; background: var(--discount); }
+  .info { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+  .title {
+    font-weight: 600;
+    font-size: 13px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .price { font-weight: 800; font-size: 15px; color: var(--accent); }
+  .price-eur { font-weight: 500; font-size: 11px; color: var(--muted); margin-left: 5px; }
+  .meta { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: auto; }
+  .empty {
+    padding: 24px;
+    text-align: center;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="root">
+  <div class="empty">Waiting for search results…</div>
+</div>
+<script>
+(function () {
+  var rpcId = 1;
+  var state = { items: [], total: 0, thumbs: {}, query: "" };
+
+  function post(msg) {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(msg, "*");
+    }
+  }
+
+  function safeHTTPURL(u) {
+    if (typeof u !== "string") return "";
+    try {
+      var parsed = new URL(u);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href;
+    } catch (_) {}
+    return "";
+  }
+
+  function openExternal(u) {
+    var href = safeHTTPURL(u);
+    if (!href) return;
+    post({ jsonrpc: "2.0", id: rpcId++, method: "ui/open-link", params: { url: href } });
+  }
+
+  function applyTheme(theme) {
+    if (theme === "dark" || theme === "light") {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+  }
+
+  function notifySize() {
+    var h = Math.ceil(document.documentElement.scrollHeight);
+    var w = Math.ceil(document.documentElement.scrollWidth);
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: h, width: w } });
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function extractResult(params) {
+    if (!params) return null;
+    var doc = null;
+    if (params.structuredContent && typeof params.structuredContent === "object") {
+      doc = params.structuredContent;
+    } else if (Array.isArray(params.content)) {
+      for (var i = 0; i < params.content.length; i++) {
+        var c = params.content[i];
+        if (c && c.type === "text" && typeof c.text === "string") {
+          try { doc = JSON.parse(c.text); break; } catch (_) {}
+        }
+      }
+    }
+    var thumbs = (params._meta && params._meta.pik_thumbnails && typeof params._meta.pik_thumbnails === "object")
+      ? params._meta.pik_thumbnails
+      : {};
+    return { doc: doc, thumbs: thumbs };
+  }
+
+  function itemThumb(item) {
+    if (Array.isArray(item.images) && item.images.length > 0) {
+      var u = safeHTTPURL(item.images[0]);
+      if (u) return u;
+    }
+    if (item.id !== undefined && state.thumbs[String(item.id)]) {
+      return safeHTTPURL(state.thumbs[String(item.id)]);
+    }
+    return "";
+  }
+
+  function formatPrice(p) {
+    if (!p || typeof p !== "object") return { main: "Na upit", eur: "" };
+    if (p.by_agreement) return { main: p.display || "Po dogovoru", eur: "" };
+    var main = p.display || (p.amount ? Math.round(p.amount).toLocaleString("bs-BA") + " " + (p.currency || "KM") : "Na upit");
+    var eur = p.amount_eur && p.amount_eur > 0 ? "~" + Math.round(p.amount_eur).toLocaleString("en-US") + " €" : "";
+    return { main: main, eur: eur, hasDiscount: !!p.has_discount };
+  }
+
+  function render() {
+    var root = document.getElementById("root");
+    root.textContent = "";
+
+    var q = state.query.trim().toLowerCase();
+    var filtered = state.items.filter(function (it) {
+      if (!q) return true;
+      var hay = ((it.title || "") + " " + ((it.city && it.city.name) || "")).toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+
+    var header = el("div", "header");
+    var label = filtered.length + " listing" + (filtered.length === 1 ? "" : "s");
+    if (state.total && state.total > state.items.length) {
+      label += " (of " + state.total.toLocaleString("en-US") + ")";
+    }
+    header.appendChild(el("div", "summary", label));
+
+    if (state.items.length > 4) {
+      var input = document.createElement("input");
+      input.type = "search";
+      input.className = "filter";
+      input.placeholder = "Filter cards…";
+      input.value = state.query;
+      input.addEventListener("input", function (e) {
+        state.query = e.target.value;
+        render();
+      });
+      header.appendChild(input);
+    }
+    root.appendChild(header);
+
+    if (filtered.length === 0) {
+      root.appendChild(el("div", "empty", "No matching listings."));
+      notifySize();
+      return;
+    }
+
+    var grid = el("div", "grid");
+    filtered.forEach(function (it) {
+      var card = el("div", "card");
+      var url = safeHTTPURL(it.url || (it.id ? "https://olx.ba/artikal/" + it.id : ""));
+      if (url) {
+        card.addEventListener("click", function () { openExternal(url); });
+      }
+
+      var media = el("div", "media");
+      var thumb = itemThumb(it);
+      if (thumb) {
+        var img = document.createElement("img");
+        img.src = thumb;
+        img.alt = it.title || "";
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        media.appendChild(img);
+      } else {
+        media.appendChild(el("span", "media-empty", "No photo"));
+      }
+      var p = formatPrice(it.price);
+      if (p.hasDiscount) media.appendChild(el("span", "pill pill-discount", "Discount"));
+      if (it.photo_count && it.photo_count > 1) {
+        media.appendChild(el("span", "pill pill-photos", it.photo_count + " photos"));
+      }
+      card.appendChild(media);
+
+      var info = el("div", "info");
+      info.appendChild(el("div", "title", it.title || ("Listing #" + (it.id || ""))));
+      var priceEl = el("div", "price", p.main);
+      if (p.eur) priceEl.appendChild(el("span", "price-eur", p.eur));
+      info.appendChild(priceEl);
+
+      var meta = el("div", "meta");
+      if (it.city && it.city.name) meta.appendChild(el("span", "", it.city.name));
+      if (it.year) meta.appendChild(el("span", "", String(it.year)));
+      if (it.km) meta.appendChild(el("span", "", Math.round(it.km).toLocaleString("en-US") + " km"));
+      if (it.fuel) meta.appendChild(el("span", "", it.fuel));
+      if (it.area_m2) meta.appendChild(el("span", "", it.area_m2 + " m²"));
+      if (meta.childNodes.length > 0) info.appendChild(meta);
+
+      card.appendChild(info);
+      grid.appendChild(card);
+    });
+    root.appendChild(grid);
+    notifySize();
+  }
+
+  window.addEventListener("message", function (event) {
+    var msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+
+    if (msg.id === 1 && msg.result) {
+      if (msg.result.hostContext && msg.result.hostContext.theme) {
+        applyTheme(msg.result.hostContext.theme);
+      }
+      post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+      notifySize();
+      return;
+    }
+
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.theme) {
+      applyTheme(msg.params.theme);
+      return;
+    }
+
+    if (msg.method === "ui/notifications/tool-result" && msg.params) {
+      var res = extractResult(msg.params);
+      if (res && res.doc && Array.isArray(res.doc.items)) {
+        state.items = res.doc.items;
+        state.total = (res.doc.meta && res.doc.meta.total) || res.doc.items.length;
+        state.thumbs = res.thumbs || {};
+        state.query = "";
+        render();
+      }
+    }
+  });
+
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(notifySize).observe(document.documentElement);
+  }
+
+  post({
+    jsonrpc: "2.0",
+    id: rpcId++,
+    method: "ui/initialize",
+    params: {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "pik-mcp-search-gallery", version: "1.0.0" },
+      appCapabilities: {}
+    }
+  });
+})();
+</script>
+</body>
+</html>

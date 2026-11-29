@@ -116,8 +116,8 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 48 {
-		t.Fatalf("expected 48 tools with EnableWrites=true, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 49 {
+		t.Fatalf("expected 49 tools with EnableWrites=true, got %d", len(toolsRes.Tools))
 	}
 
 	annByName := make(map[string]*mcpsdk.ToolAnnotations, len(toolsRes.Tools))
@@ -263,8 +263,8 @@ func TestMCPStdioEnableWritesFlagAndEnv(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListTools: %v", err)
 			}
-			if len(toolsRes.Tools) != 48 {
-				t.Fatalf("expected 48 tools with %s, got %d", tc.name, len(toolsRes.Tools))
+			if len(toolsRes.Tools) != 49 {
+				t.Fatalf("expected 49 tools with %s, got %d", tc.name, len(toolsRes.Tools))
 			}
 		})
 	}

@@ -1274,7 +1274,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		"Typical flows:\n" +
 		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
 		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
-		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; get_listing (accepts numeric ID or full PIK URL) for one listing; get_listings_batch to inspect up to 10 listings in parallel.\n" +
+		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; get_listing (accepts numeric ID or full PIK URL) for one listing; get_listing_images to display or visually inspect actual listing photos as native MCP image blocks; get_listings_batch to inspect up to 10 listings in parallel.\n" +
 		"- Market analysis: compare_listings compares 2-10 listings side by side with diff flags and best-value callouts; find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings; suggest_listing_price recommends competitive and fast-sale asking prices for a draft/active listing ID or title+category+attrs.\n" +
 		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking), watch_run (by name or all=true), watch_history (recorded listing price trajectory or watch market trend), and watch_remove.\n" +
 		"- Authenticated account inspection: get_me (profile + PIK credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
@@ -1320,6 +1320,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
 			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,
 		Annotations: readOnlyAnnotations("Search PIK listings"),
+		Meta:        uiToolMeta(searchGalleryUIURI),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPSearch(ctx, gateway, in)
 		if err != nil {
@@ -1329,6 +1330,11 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
+		if thumbs := extractSearchThumbnails(doc); len(thumbs) > 0 {
+			return &mcpsdk.CallToolResult{
+				Meta: mcpsdk.Meta{"pik_thumbnails": thumbs},
+			}, shaped, nil
+		}
 		return nil, shaped, nil
 	})
 
@@ -1337,6 +1343,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		Title:       "Get listing detail",
 		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, cleaned plain-text description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Accepts either numeric id or id_or_url (numeric ID or full PIK artikal URL including slugged URLs). Compact by default (omits seller medals and null fields); pass include_images=false to omit image URLs, full=true, or fields for specific shaping.",
 		Annotations: readOnlyAnnotations("Get listing detail"),
+		Meta:        uiToolMeta(listingGalleryUIURI),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPGetListing(ctx, gateway, in)
 		if err != nil {
@@ -1707,6 +1714,8 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		return nil, doc, nil
 	})
 
+	registerImageTools(server, gateway)
+	registerUIResources(server)
 	registerBatchTools(server, gateway)
 	registerCompareTools(server, gateway)
 	registerWatchTools(server, gateway)
