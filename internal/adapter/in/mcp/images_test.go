@@ -120,14 +120,13 @@ func TestGetListingImagesTool(t *testing.T) {
 		t.Fatalf("get_listing_images not found in ListTools")
 	}
 
-	// 1. Fetch first 2 images with max_width=400 and user_only=true.
+	// 1. Fetch first 2 images with max_width=400 (always user-only audience).
 	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
 		Name: "get_listing_images",
 		Arguments: map[string]any{
 			"id":         4242,
 			"max_images": 2,
 			"max_width":  400,
-			"user_only":  true,
 		},
 	})
 	if err != nil {

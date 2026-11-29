@@ -51,7 +51,6 @@ type listingImagesArgs struct {
 	Offset    int    `json:"offset,omitempty" jsonschema:"0-based index of the first photo to fetch for pagination (default 0)"`
 	MaxWidth  int    `json:"max_width,omitempty" jsonschema:"maximum pixel width for downscaled JPEG thumbnails (default 800, range 160-1600)"`
 	Quality   int    `json:"quality,omitempty" jsonschema:"JPEG compression quality for downscaled photos (default 80, range 40-95)"`
-	UserOnly  bool   `json:"user_only,omitempty" jsonschema:"hint to the MCP client via annotations.audience=['user'] to display photos to the user without adding them to assistant context"`
 	Fresh     *bool  `json:"fresh,omitempty" jsonschema:"bypass HTTP cache when fetching the listing (default true)"`
 }
 
@@ -85,10 +84,10 @@ func registerImageTools(server *mcpsdk.Server, gateway port.PikGateway) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "get_listing_images",
 		Title: "Get listing images",
-		Description: "Fetch and return actual listing photos as native MCP ImageContent blocks so clients can display them inline and the model can visually inspect them. " +
+		Description: "Display listing photos to the user as native MCP ImageContent blocks (audience: ['user']). " +
+			"ONLY call this when the user explicitly asks to view photos — do NOT call it proactively or to visually inspect listing condition/damage, to avoid wasting tokens. " +
 			"Accepts numeric id or id_or_url (including full OLX/PIK URLs). " +
-			"Photos are fetched in parallel and automatically downscaled to compact JPEG thumbnails (default max_images=4, max_width=800) to keep context and latency low. " +
-			"Use offset to paginate through additional photos.",
+			"Photos are fetched in parallel and automatically downscaled to compact JPEG thumbnails (default max_images=4, max_width=800); use offset to paginate.",
 		Annotations: readOnlyAnnotations("Get listing images"),
 		// Out is `any` and we return a nil structured output intentionally:
 		// many MCP clients ignore `content` (dropping ImageContent blocks) when
@@ -139,11 +138,10 @@ func registerImageTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		selected := doc.Images[offset:end]
 		fetched := fetchListingImagesParallel(ctx, selected, offset, maxWidth, quality)
 
-		var annotations *mcpsdk.Annotations
-		if in.UserOnly {
-			annotations = &mcpsdk.Annotations{
-				Audience: []mcpsdk.Role{"user"},
-			}
+		// Always mark image blocks user-only so MCP hosts render them for the
+		// user without spending assistant vision tokens.
+		annotations := &mcpsdk.Annotations{
+			Audience: []mcpsdk.Role{"user"},
 		}
 
 		imageContents := make([]mcpsdk.Content, 0, len(fetched))
