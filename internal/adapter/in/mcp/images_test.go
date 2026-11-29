@@ -101,6 +101,25 @@ func TestGetListingImagesTool(t *testing.T) {
 	}
 	defer cs.Close()
 
+	// 0. Ensure get_listing_images omits outputSchema so MCP clients do not
+	// drop ImageContent blocks in favor of structuredContent.
+	toolsRes, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	foundTool := false
+	for _, tool := range toolsRes.Tools {
+		if tool.Name == "get_listing_images" {
+			foundTool = true
+			if tool.OutputSchema != nil {
+				t.Errorf("get_listing_images must omit OutputSchema so clients preserve ImageContent, got %+v", tool.OutputSchema)
+			}
+		}
+	}
+	if !foundTool {
+		t.Fatalf("get_listing_images not found in ListTools")
+	}
+
 	// 1. Fetch first 2 images with max_width=400 and user_only=true.
 	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
 		Name: "get_listing_images",
@@ -116,6 +135,9 @@ func TestGetListingImagesTool(t *testing.T) {
 	}
 	if res.IsError {
 		t.Fatalf("get_listing_images returned error: %+v", res.Content)
+	}
+	if res.StructuredContent != nil {
+		t.Errorf("get_listing_images must not set StructuredContent, got %+v", res.StructuredContent)
 	}
 
 	// Expect 1 TextContent summary + 2 ImageContent blocks.

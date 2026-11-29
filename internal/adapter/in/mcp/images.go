@@ -90,14 +90,17 @@ func registerImageTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			"Photos are fetched in parallel and automatically downscaled to compact JPEG thumbnails (default max_images=4, max_width=800) to keep context and latency low. " +
 			"Use offset to paginate through additional photos.",
 		Annotations: readOnlyAnnotations("Get listing images"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingImagesArgs) (*mcpsdk.CallToolResult, listingImagesOutput, error) {
+		// Out is `any` and we return a nil structured output intentionally:
+		// many MCP clients ignore `content` (dropping ImageContent blocks) when
+		// `outputSchema` / `structuredContent` is present.
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingImagesArgs) (*mcpsdk.CallToolResult, any, error) {
 		doc, err := runMCPGetListing(ctx, gateway, listingArgs{
 			ID:      in.ID,
 			IDOrURL: in.IDOrURL,
 			Fresh:   in.Fresh,
 		})
 		if err != nil {
-			return nil, listingImagesOutput{}, formatToolError(err)
+			return nil, nil, formatToolError(err)
 		}
 
 		maxImages := clampInt(in.MaxImages, defaultListingImagesMax, 1, maxListingImagesAllowed)
@@ -124,7 +127,7 @@ func registerImageTools(server *mcpsdk.Server, gateway port.PikGateway) {
 				Content: []mcpsdk.Content{
 					&mcpsdk.TextContent{Text: string(summary)},
 				},
-			}, out, nil
+			}, nil, nil
 		}
 
 		end := offset + maxImages
@@ -161,7 +164,7 @@ func registerImageTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		content = append(content, &mcpsdk.TextContent{Text: string(summary)})
 		content = append(content, imageContents...)
 
-		return &mcpsdk.CallToolResult{Content: content}, out, nil
+		return &mcpsdk.CallToolResult{Content: content}, nil, nil
 	})
 }
 
