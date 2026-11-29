@@ -38,6 +38,8 @@ func uiToolMeta(resourceURI string) mcpsdk.Meta {
 		"ui": map[string]any{
 			"resourceUri": resourceURI,
 		},
+		// ChatGPT Apps SDK compatibility alias alongside standard MCP Apps.
+		"openai/outputTemplate": resourceURI,
 	}
 }
 
@@ -48,6 +50,10 @@ func uiResourceMeta() mcpsdk.Meta {
 			"csp": map[string]any{
 				"resourceDomains": domains,
 			},
+		},
+		// ChatGPT Apps SDK CSP declaration alongside standard MCP Apps.
+		"openai/widgetCSP": map[string]any{
+			"resource_domains": domains,
 		},
 	}
 }
@@ -100,10 +106,17 @@ func registerUIResources(server *mcpsdk.Server) {
 func extractSearchThumbnails(doc domain.SearchDocument) map[string]string {
 	thumbs := make(map[string]string, len(doc.Items))
 	for _, it := range doc.Items {
-		if it.ID <= 0 || len(it.Images) == 0 || it.Images[0] == "" {
+		if it.ID <= 0 {
 			continue
 		}
-		thumbs[strconv.Itoa(it.ID)] = it.Images[0]
+		imgURL := it.MainImageURL
+		if imgURL == "" && len(it.Images) > 0 {
+			imgURL = it.Images[0]
+		}
+		if imgURL == "" {
+			continue
+		}
+		thumbs[strconv.Itoa(it.ID)] = imgURL
 	}
 	return thumbs
 }

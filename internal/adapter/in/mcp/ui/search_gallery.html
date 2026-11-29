@@ -154,6 +154,10 @@
   function openExternal(u) {
     var href = safeHTTPURL(u);
     if (!href) return;
+    if (window.openai && typeof window.openai.openExternal === "function") {
+      window.openai.openExternal({ href: href });
+      return;
+    }
     post({ jsonrpc: "2.0", id: rpcId++, method: "ui/open-link", params: { url: href } });
   }
 
@@ -196,6 +200,10 @@
   }
 
   function itemThumb(item) {
+    if (item && item.main_image_url) {
+      var m = safeHTTPURL(item.main_image_url);
+      if (m) return m;
+    }
     if (Array.isArray(item.images) && item.images.length > 0) {
       var u = safeHTTPURL(item.images[0]);
       if (u) return u;
@@ -320,15 +328,36 @@
 
     if (msg.method === "ui/notifications/tool-result" && msg.params) {
       var res = extractResult(msg.params);
-      if (res && res.doc && Array.isArray(res.doc.items)) {
-        state.items = res.doc.items;
-        state.total = (res.doc.meta && res.doc.meta.total) || res.doc.items.length;
-        state.thumbs = res.thumbs || {};
+      if (res && res.doc) {
+        var list = Array.isArray(res.doc.items) ? res.doc.items : (Array.isArray(res.doc.listings) ? res.doc.listings : null);
+        if (list) {
+          state.items = list;
+          state.total = (res.doc.meta && res.doc.meta.total) || list.length;
+          state.thumbs = res.thumbs || {};
+          state.query = "";
+          render();
+        }
+      }
+    }
+  });
+
+  function loadFromOpenAI() {
+    if (!window.openai) return;
+    if (window.openai.theme) applyTheme(window.openai.theme);
+    var doc = window.openai.toolOutput;
+    if (doc && typeof doc === "object") {
+      var list = Array.isArray(doc.items) ? doc.items : (Array.isArray(doc.listings) ? doc.listings : null);
+      if (list) {
+        state.items = list;
+        state.total = (doc.meta && doc.meta.total) || list.length;
+        state.thumbs = (window.openai.toolResponseMetadata && window.openai.toolResponseMetadata.pik_thumbnails) || {};
         state.query = "";
         render();
       }
     }
-  });
+  }
+  window.addEventListener("openai:set_globals", loadFromOpenAI);
+  loadFromOpenAI();
 
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(notifySize).observe(document.documentElement);

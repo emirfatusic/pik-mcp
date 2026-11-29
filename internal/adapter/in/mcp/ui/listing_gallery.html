@@ -278,6 +278,10 @@
   function openExternal(u) {
     var href = safeHTTPURL(u);
     if (!href) return;
+    if (window.openai && typeof window.openai.openExternal === "function") {
+      window.openai.openExternal({ href: href });
+      return;
+    }
     post({ jsonrpc: "2.0", id: rpcId++, method: "ui/open-link", params: { url: href } });
   }
 
@@ -336,6 +340,10 @@
     }
 
     var images = Array.isArray(doc.images) ? doc.images.map(safeHTTPURL).filter(Boolean) : [];
+    if (images.length === 0 && doc.main_image_url) {
+      var fallbackImg = safeHTTPURL(doc.main_image_url);
+      if (fallbackImg) images.push(fallbackImg);
+    }
     if (state.idx >= images.length) state.idx = 0;
     if (state.idx < 0) state.idx = Math.max(0, images.length - 1);
 
@@ -528,6 +536,20 @@
       }
     }
   });
+
+  function loadFromOpenAI() {
+    if (!window.openai) return;
+    if (window.openai.theme) applyTheme(window.openai.theme);
+    if (window.openai.toolOutput && typeof window.openai.toolOutput === "object") {
+      state.doc = window.openai.toolOutput;
+      state.idx = 0;
+      state.coverMode = false;
+      state.descExpanded = false;
+      render();
+    }
+  }
+  window.addEventListener("openai:set_globals", loadFromOpenAI);
+  loadFromOpenAI();
 
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(notifySize).observe(document.documentElement);

@@ -206,6 +206,7 @@ func registerBatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			"Use this instead of calling get_listing repeatedly when inspecting multiple shortlisted candidates. " +
 			"Partial failures (removed/not-found listings or invalid URLs) are reported in errors[] without failing the batch.",
 		Annotations: readOnlyAnnotations("Get multiple listing details in parallel"),
+		Meta:        uiToolMeta(searchGalleryUIURI),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingsBatchArgs) (*mcpsdk.CallToolResult, ListingsBatchDocument, error) {
 		doc, err := runMCPGetListingsBatch(ctx, gateway, in)
 		if err != nil {

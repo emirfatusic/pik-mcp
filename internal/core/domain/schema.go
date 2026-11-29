@@ -86,6 +86,7 @@ type SearchItem struct {
 	ListingType     string     `json:"listing_type"`
 	State           string     `json:"state"`
 	Seller          SellerInfo `json:"seller"`
+	MainImageURL    string     `json:"main_image_url,omitempty"`
 	Images          []string   `json:"images"`
 	PhotoCount      int        `json:"photo_count"`
 	CreatedAt          *string              `json:"created_at"`
@@ -159,6 +160,7 @@ type DetailDoc struct {
 	Seller           SellerInfo           `json:"seller"`
 	City             *CityInfo            `json:"city"`
 	Cities           []CityInfo           `json:"cities,omitempty"`
+	MainImageURL     string               `json:"main_image_url,omitempty"`
 	Images           []string             `json:"images"`
 	PhotoCount       int                  `json:"photo_count"`
 	CreatedAt        *string              `json:"created_at"`
@@ -188,6 +190,15 @@ type DetailDoc struct {
 // Detail flags in the API carry no availability signal when they are absent;
 // helper keeps JSON honest about that.
 func boolPtr(v bool) *bool { return &v }
+
+func firstImageURL(images []string, fallback string) string {
+	for _, u := range images {
+		if trimmed := strings.TrimSpace(u); trimmed != "" {
+			return trimmed
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
 
 func timeString(unix int64) *string {
 	if unix <= 0 {
@@ -398,6 +409,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		Status:             a.Status,
 		ListingType:        a.ListingKind(),
 		State:              a.State,
+		MainImageURL:       firstImageURL(a.Images, a.Image),
 		Images:             a.Images,
 		PhotoCount:         len(a.Images),
 		CreatedAt:          timeString(a.CreatedAt),
@@ -596,6 +608,7 @@ func NewSearchItem(a Ad, d *ListingDetail) SearchItem {
 		if len(d.Images) > 0 {
 			item.Images = d.Images
 			item.PhotoCount = len(d.Images)
+			item.MainImageURL = firstImageURL(d.Images, item.MainImageURL)
 		}
 		item.CreatedAt = timeString(d.CreatedAt)
 		if item.CreatedAt == nil {
@@ -664,6 +677,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 			DeliveryEnabled: boolPtr(d.User.DeliveryEnabled),
 			Medals:          d.User.Medals,
 		},
+		MainImageURL:   firstImageURL(d.Images, ""),
 		Images:         d.Images,
 		PhotoCount:     len(d.Images),
 		CreatedAt:      timeString(d.CreatedAt),

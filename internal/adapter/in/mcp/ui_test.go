@@ -58,8 +58,9 @@ func TestMCPAppUIResourcesAndToolMetadata(t *testing.T) {
 		t.Fatalf("ListTools: %v", err)
 	}
 	wantToolUI := map[string]string{
-		"get_listing":     listingGalleryUIURI,
-		"search_listings": searchGalleryUIURI,
+		"get_listing":        listingGalleryUIURI,
+		"search_listings":    searchGalleryUIURI,
+		"get_listings_batch": searchGalleryUIURI,
 	}
 	for _, tool := range toolsRes.Tools {
 		wantURI, ok := wantToolUI[tool.Name]
@@ -69,6 +70,9 @@ func TestMCPAppUIResourcesAndToolMetadata(t *testing.T) {
 		uiMeta, _ := tool.Meta["ui"].(map[string]any)
 		if gotURI, _ := uiMeta["resourceUri"].(string); gotURI != wantURI {
 			t.Errorf("tool %s _meta.ui.resourceUri = %q, want %q", tool.Name, gotURI, wantURI)
+		}
+		if gotOAI, _ := tool.Meta["openai/outputTemplate"].(string); gotOAI != wantURI {
+			t.Errorf("tool %s _meta[openai/outputTemplate] = %q, want %q", tool.Name, gotOAI, wantURI)
 		}
 		delete(wantToolUI, tool.Name)
 	}
@@ -138,6 +142,9 @@ func TestMCPAppUIResourcesAndToolMetadata(t *testing.T) {
 	}
 	if _, hasImages := rawDoc.Items[0]["images"]; hasImages {
 		t.Errorf("compact search_listings should still omit images from LLM JSON")
+	}
+	if gotMain, _ := rawDoc.Items[0]["main_image_url"].(string); gotMain != "https://cdn.olx.ba/555-cover.jpg" {
+		t.Errorf("compact search_listings main_image_url = %q, want cover URL", gotMain)
 	}
 	thumbs, _ := searchRes.Meta["pik_thumbnails"].(map[string]any)
 	if got, _ := thumbs["555"].(string); got != "https://cdn.olx.ba/555-cover.jpg" {
