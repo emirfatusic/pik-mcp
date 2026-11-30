@@ -16,15 +16,30 @@ type DataFlag struct {
 }
 
 // kmMentionRe finds mileage figures in description text: "315.000 km",
-// "315 000 km", "315000km", "315k km". Only lowercase "km"/"Km" counts, so the
-// currency "KM" never matches.
-var kmMentionRe = regexp.MustCompile(`(?:^|[^\d.,])(\d{1,3}(?:[.,\s]\d{3})+|\d{4,7}|\d{2,3}\s?k)\s?(?:km|Km|kilometara|kilometra)\b`)
+// "315 000 km", "315000km", "315k km". Only lowercase "km" counts, so the
+// currency ("KM", "Km") never matches.
+var kmMentionRe = regexp.MustCompile(`(?:^|[^\d.,])(\d{1,3}(?:[.,\s]\d{3})+|\d{4,7}|\d{2,3}\s?k)\s?(?:km|kilometara|kilometra)\b`)
+
+// kmFutureCues mark figures that are limits, not driven mileage (warranty,
+// next service, service intervals).
+var kmFutureCues = []string{"garanc", "sljede", "slijede", "svakih", "do "}
 
 // kmMentions returns the mileage figures written in a description.
 func kmMentions(text string) []int {
 	var out []int
-	for _, m := range kmMentionRe.FindAllStringSubmatch(text, -1) {
-		raw := strings.TrimSpace(m[1])
+	for _, idx := range kmMentionRe.FindAllStringSubmatchIndex(text, -1) {
+		window := strings.ToLower(text[max(0, idx[0]-30):min(len(text), idx[1]+15)])
+		skip := false
+		for _, cue := range kmFutureCues {
+			if strings.Contains(window, cue) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		raw := strings.TrimSpace(text[idx[2]:idx[3]])
 		mult := 1
 		if strings.HasSuffix(raw, "k") {
 			raw = strings.TrimSpace(strings.TrimSuffix(raw, "k"))

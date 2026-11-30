@@ -93,3 +93,22 @@ func TestFieldsNeedDetailsCardOnlyFields(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectBareAttributesFromDetail(t *testing.T) {
+	item := SearchItem{ID: 1, Detail: &DetailDoc{Attributes: map[string]any{"gorivo": "Dizel"}}}
+	m, err := Project(item, []string{"id", "attributes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs, ok := m["attributes"].(map[string]any)
+	if !ok || attrs["gorivo"] != "Dizel" {
+		t.Fatalf("attributes = %#v", m["attributes"])
+	}
+}
+
+func TestResolveFieldsOnlyUnknownKeepsProjection(t *testing.T) {
+	got, warns := ResolveFields([]string{"views"}, FieldKindSearch)
+	if len(got) != 1 || got[0] != "id" || len(warns) != 1 {
+		t.Fatalf("only-unknown fields must still project (id), got %v warns %v", got, warns)
+	}
+}

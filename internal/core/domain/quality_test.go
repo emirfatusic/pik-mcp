@@ -40,6 +40,8 @@ func TestKMMismatchNoFalsePositive(t *testing.T) {
 		"Auto ima 177.500 km, 50 km od Tuzle, motor 2.0 TDI 110 kW.",
 		"Prešao 175000km, servis na 170.000 km.",
 		"Cijena 25.500 KM, zamjena moguća.",
+		"sljedeća zamjena na 240.000 km",
+		"Garancija na motor do 200.000 km",
 		"",
 	} {
 		if codes := flagCodes(NewDetailDoc(carDetailWithKM(177500, desc))); len(codes) != 0 {
@@ -73,5 +75,13 @@ func TestBodyTypeInconsistentScout(t *testing.T) {
 	}
 	if codes := flagCodes(NewDetailDoc(scoutDetail("A4", "Audi A4 allroad quattro", "Limuzina"))); len(codes) != 1 {
 		t.Errorf("A4 allroad as Limuzina must be flagged via the title: %v", codes)
+	}
+}
+
+func TestKMMismatchIgnoresPriceAndWarranty(t *testing.T) {
+	for _, desc := range []string{"Cijena 45.000 Km", "150 000 km garancija"} {
+		if codes := flagCodes(NewDetailDoc(carDetailWithKM(25000, desc))); len(codes) != 0 {
+			t.Errorf("%q: unexpected flags %v", desc, codes)
+		}
 	}
 }

@@ -944,8 +944,7 @@ func benchmarkPriceCandidates(
 			kwFrom, kwTo := 0, 0
 			if ad.CategoryID == carCategoryID && ad.PowerKW != nil && *ad.PowerKW > 0 {
 				if set, ok := getAttrSet(ad.CategoryID); ok {
-					lo := int(math.Round(float64(*ad.PowerKW) * 0.8))
-					hi := int(math.Round(float64(*ad.PowerKW) * 1.2))
+					lo, hi := dealsKWBand(*ad.PowerKW)
 					if f, err := domain.ResolveAttributeSpec(set, fmt.Sprintf("kilovata-kw:%d-%d", lo, hi)); err == nil {
 						benchServerAttrs = append(benchServerAttrs, f)
 						kwFrom, kwTo = lo, hi
@@ -1613,4 +1612,11 @@ func FindSimilar(ctx context.Context, gateway port.PikGateway, req SimilarReques
 		doc.Source.StampFetch(fetchedAt, fromCache)
 	}
 	return doc, nil
+}
+
+// dealsKWBand is the kW ±20% band of a deal benchmark, centred on kW rounded to
+// 10 so nearby engines share one cached benchmark query.
+func dealsKWBand(kw int) (int, int) {
+	c := math.Round(float64(kw)/10) * 10
+	return int(math.Round(c * 0.8)), int(math.Round(c * 1.2))
 }

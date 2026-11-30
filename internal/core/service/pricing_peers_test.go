@@ -207,3 +207,39 @@ func TestLegacyCarBenchmarkIsLowConfidence(t *testing.T) {
 		t.Fatalf("comparison summary must carry the caveat: %+v", out.Comparison)
 	}
 }
+
+func TestNonCarConfidenceUnchanged(t *testing.T) {
+	gw := &pricingStubGateway{
+		listingFn: func(id int) (domain.ListingDetail, error) {
+			return domain.ListingDetail{ID: id, Title: "Samsung Galaxy S24", CategoryID: 31, Price: 900, State: "used", Status: "active", Available: true}, nil
+		},
+		searchFn: func(q domain.SearchQuery) (domain.SearchResult, error) {
+			var ads []domain.Ad
+			for i := 0; i < 6; i++ {
+				ads = append(ads, domain.Ad{ID: 100 + i, CategoryID: 31, Title: "Samsung Galaxy S24", Price: 700 + float64(i*20), State: "used", Available: true, Status: "active"})
+			}
+			return domain.SearchResult{Ads: ads, Meta: domain.SearchMeta{LastPage: 1, CurrentPage: 1}}, nil
+		},
+	}
+	out, err := SuggestListingPrice(context.Background(), gw, PriceSuggestRequest{IDOrURL: "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.SampleSize != 6 || out.Confidence != priceConfidence(6) {
+		t.Fatalf("non-car confidence changed: sample=%d confidence=%q", out.SampleSize, out.Confidence)
+	}
+	if out.Comparison != nil && strings.HasPrefix(out.Comparison.Summary, "low confidence: ") {
+		t.Fatalf("non-car summary must be unchanged: %q", out.Comparison.Summary)
+	}
+}
+
+func TestDealsKWBandBuckets(t *testing.T) {
+	if lo, hi := dealsKWBand(110); lo != 88 || hi != 132 {
+		t.Fatalf("band(110) = %d-%d", lo, hi)
+	}
+	a1, b1 := dealsKWBand(105)
+	a2, b2 := dealsKWBand(110)
+	if a1 != a2 || b1 != b2 {
+		t.Fatalf("105 kW and 110 kW must share one benchmark band: %d-%d vs %d-%d", a1, b1, a2, b2)
+	}
+}

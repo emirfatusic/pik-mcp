@@ -87,7 +87,24 @@ type outputTarget struct {
 	slim   bool
 }
 
-func fieldsNeedDetails(fields []string) bool { return domain.FieldsNeedDetails(fields) }
+// fieldsNeedDetails keeps the CLI's original list: the CLI hydrates every
+// result without a cap, so new card-missing fields (power_kw, created_at…)
+// trigger hydration only in the MCP search, which caps it.
+func fieldsNeedDetails(fields []string) bool {
+	for _, f := range fields {
+		switch f {
+		case "attributes", "detail", "description", "short_description",
+			"delivery", "shipping", "free_delivery",
+			"updated_at", "views",
+			"seller.username", "seller.avg_response_time", "seller.delivery_enabled", "seller.medals":
+			return true
+		}
+		if strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
+			return true
+		}
+	}
+	return false
+}
 
 func normaliseField(f string) string { return domain.NormaliseField(f) }
 func splitFields(s string) []string  { return domain.SplitFields(s) }

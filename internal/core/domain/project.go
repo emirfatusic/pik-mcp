@@ -142,7 +142,7 @@ func LookupField(m map[string]any, parts []string) (any, bool) {
 	}
 	if len(parts) == 1 {
 		switch parts[0] {
-		case "description", "short_description", "shipping", "free_delivery":
+		case "description", "short_description", "shipping", "free_delivery", "attributes":
 			return lookupMap(m, append([]string{"detail"}, parts...))
 		case "age":
 			if raw, ok := m["created_at"]; ok {

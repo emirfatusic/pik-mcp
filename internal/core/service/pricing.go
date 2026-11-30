@@ -563,7 +563,10 @@ func suggestStandardPrice(
 	if len(ladderSteps) > 0 {
 		matchLevel = maxLadderLevel + 1
 	}
-	out.Confidence = peerConfidence(stats.Count, matchLevel, truncated)
+	out.Confidence = priceConfidence(stats.Count)
+	if src.CategoryID == carCategoryID {
+		out.Confidence = peerConfidence(stats.Count, matchLevel, truncated)
+	}
 
 	fastKM, compKM := recommendPrices(stats)
 	out.FastSalePriceKM = &fastKM
@@ -572,7 +575,9 @@ func suggestStandardPrice(
 	if sellerPrice != nil && *sellerPrice > 0 {
 		out.Comparison = compareSellerPrice(*sellerPrice, stats, compKM, fastKM)
 	}
-	markLowConfidence(&out)
+	if src.CategoryID == carCategoryID {
+		markLowConfidence(&out)
+	}
 	if stats.Count < 5 {
 		out.Notes = append(out.Notes, fmt.Sprintf("small sample (%d comparable listings); treat estimate as directional", stats.Count))
 	}

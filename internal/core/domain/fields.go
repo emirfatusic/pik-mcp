@@ -113,6 +113,10 @@ func ResolveFields(raw []string, kind FieldKind) ([]string, []string) {
 			fields = append(fields, resolved)
 		}
 	}
+	if len(fields) == 0 && len(unknown) > 0 {
+		// Never fall back to the full document when every name was unknown.
+		fields = []string{"id"}
+	}
 	for _, u := range unknown {
 		warnings = append(warnings, fmt.Sprintf("unknown field %q ignored; valid fields: %s (dotted paths allowed under objects such as price., seller., city., attributes.)",
 			u, strings.Join(cat.sortedNames(), ", ")))
