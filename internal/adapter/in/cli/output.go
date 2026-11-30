@@ -87,21 +87,7 @@ type outputTarget struct {
 	slim   bool
 }
 
-func fieldsNeedDetails(fields []string) bool {
-	for _, f := range fields {
-		switch f {
-		case "attributes", "detail", "description", "short_description",
-			"delivery", "shipping", "free_delivery",
-			"updated_at", "views",
-			"seller.username", "seller.avg_response_time", "seller.delivery_enabled", "seller.medals":
-			return true
-		}
-		if strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
-			return true
-		}
-	}
-	return false
-}
+func fieldsNeedDetails(fields []string) bool { return domain.FieldsNeedDetails(fields) }
 
 func normaliseField(f string) string { return domain.NormaliseField(f) }
 func splitFields(s string) []string  { return domain.SplitFields(s) }

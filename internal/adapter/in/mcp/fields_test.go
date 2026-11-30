@@ -78,3 +78,31 @@ func TestGetListingFieldWarnings(t *testing.T) {
 		t.Fatalf("warnings = %q", w)
 	}
 }
+
+func TestRunMCPSearchHydratesForPowerField(t *testing.T) {
+	gw := &stubGateway{
+		result: domain.SearchResult{
+			Ads:  []domain.Ad{{ID: 5, Title: "Octavia", Price: 25500, Available: true, Status: "active", CategoryID: 18}},
+			Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 20},
+		},
+		detail: domain.ListingDetail{ID: 5, Title: "Octavia", Price: 25500, Status: "active", Available: true, CategoryID: 18,
+			Attributes: []domain.Attribute{
+				{Code: "kilovata-kw", Type: "number", Value: 110},
+				{Code: "transmisija", Type: "enum", Value: "Automatik"},
+			}},
+	}
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{CategoryID: 18, Fields: []string{"id", "power_kw", "transmission"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Items) != 1 {
+		t.Fatalf("items = %+v", doc.Items)
+	}
+	it := doc.Items[0]
+	if it.PowerKW == nil || *it.PowerKW != 110 || it.Transmission == nil || *it.Transmission != "Automatik" {
+		t.Fatalf("power/transmission not hydrated: kw=%v tr=%v", it.PowerKW, it.Transmission)
+	}
+	if it.Detail != nil {
+		t.Fatal("fields-triggered hydration must not embed the detail payload")
+	}
+}

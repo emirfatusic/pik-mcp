@@ -678,7 +678,9 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	var docWarnings []string
 	var hydrated map[int]*domain.ListingDetail
 	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(descExcludes) > 0
-	needDetails := needFullDetails || in.IncludeSnippets
+	projFields, _ := domain.ResolveFields(in.Fields, domain.FieldKindSearch)
+	fieldsNeedDetail := domain.FieldsNeedDetails(projFields)
+	needDetails := needFullDetails || in.IncludeSnippets || fieldsNeedDetail
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
 		// On PIK, date >= created_at, so cards bumped before created_since cannot be created on/after created_since.
@@ -698,7 +700,7 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			ads = kept
 		}
 		maxHydrate := 50
-		if !needFullDetails && in.IncludeSnippets {
+		if !needFullDetails && !fieldsNeedDetail && in.IncludeSnippets {
 			maxHydrate = 20
 		}
 		toHydrate := ads
@@ -795,7 +797,7 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			}
 		}
 		item.StampFetch(itemFetchedAt, itemFromCache)
-		if in.IncludeSnippets && !needFullDetails && !in.Full {
+		if (in.IncludeSnippets || fieldsNeedDetail) && !needFullDetails && !in.Full && !domain.FieldsUseDetailPayload(projFields) {
 			item.Detail = nil
 		}
 		items = append(items, item)

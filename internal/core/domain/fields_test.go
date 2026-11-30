@@ -82,3 +82,14 @@ func TestCompactDetailKeepsRequestedEmptyObject(t *testing.T) {
 		t.Fatalf("updated_at must be null, got %#v", m)
 	}
 }
+
+func TestFieldsNeedDetailsCardOnlyFields(t *testing.T) {
+	if FieldsNeedDetails([]string{"id", "title", "price", "year", "km", "city"}) {
+		t.Fatal("card-only fields must not need details")
+	}
+	for _, f := range []string{"power_kw", "transmission", "body", "engine_cc", "created_at", "attributes.gorivo"} {
+		if !FieldsNeedDetails([]string{"id", f}) {
+			t.Errorf("%s must need details", f)
+		}
+	}
+}

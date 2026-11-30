@@ -119,3 +119,37 @@ func ResolveFields(raw []string, kind FieldKind) ([]string, []string) {
 	}
 	return fields, warnings
 }
+
+// FieldsNeedDetails reports whether any projected field is only available
+// after fetching the listing detail (search cards do not carry it).
+func FieldsNeedDetails(fields []string) bool {
+	for _, f := range fields {
+		switch f {
+		case "attributes", "detail", "description", "short_description",
+			"delivery", "shipping", "free_delivery",
+			"updated_at", "views",
+			"power_kw", "transmission", "body", "engine_cc", "created_at",
+			"seller.username", "seller.avg_response_time", "seller.delivery_enabled", "seller.medals":
+			return true
+		}
+		if strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
+			return true
+		}
+	}
+	return false
+}
+
+// FieldsUseDetailPayload reports whether a projection reads from the embedded
+// detail object (so hydrated rows must keep it).
+func FieldsUseDetailPayload(fields []string) bool {
+	for _, f := range fields {
+		switch f {
+		case "detail", "attributes", "description", "short_description", "shipping", "free_delivery":
+			return true
+		}
+		if strings.HasPrefix(f, "attributes.") || strings.HasPrefix(f, "detail.") {
+			return true
+		}
+	}
+	return false
+}
