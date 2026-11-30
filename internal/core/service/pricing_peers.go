@@ -314,3 +314,21 @@ func markLowConfidence(out *domain.PriceSuggestion) {
 		out.Comparison.Summary = "low confidence: " + out.Comparison.Summary
 	}
 }
+
+func hasFilterCode(filters []domain.AttributeFilter, code string) bool {
+	for _, f := range filters {
+		if f.Descriptor.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func containsLabel(labels []string, prefix string) bool {
+	for _, l := range labels {
+		if strings.HasPrefix(l, prefix) {
+			return true
+		}
+	}
+	return false
+}

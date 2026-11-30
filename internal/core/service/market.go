@@ -794,6 +794,8 @@ func benchmarkPriceCandidates(
 		yearFrom int
 		yearTo   int
 		state    string
+		kwFrom   int
+		kwTo     int
 	}
 	type benchEntry struct {
 		done chan struct{}
@@ -937,12 +939,27 @@ func benchmarkPriceCandidates(
 				}
 			}
 
+			// Search cards carry no kW, so a car with known power (exact_model
+			// hydration) is benchmarked against peers PIK filters to kW ±20%.
+			kwFrom, kwTo := 0, 0
+			if ad.CategoryID == carCategoryID && ad.PowerKW != nil && *ad.PowerKW > 0 {
+				if set, ok := getAttrSet(ad.CategoryID); ok {
+					lo := int(math.Round(float64(*ad.PowerKW) * 0.8))
+					hi := int(math.Round(float64(*ad.PowerKW) * 1.2))
+					if f, err := domain.ResolveAttributeSpec(set, fmt.Sprintf("kilovata-kw:%d-%d", lo, hi)); err == nil {
+						benchServerAttrs = append(benchServerAttrs, f)
+						kwFrom, kwTo = lo, hi
+						benchLabel = fmt.Sprintf("%s, %d-%d kW", benchLabel, lo, hi)
+					}
+				}
+			}
+
 			benchState := req.State
 			if benchState == "" {
 				benchState = ad.State
 			}
 			peers, err := fetchBenchmarkPeers(
-				benchKey{catID: ad.CategoryID, brandID: brandID, modelID: modelID, query: query, yearFrom: yFrom, yearTo: yTo, state: benchState},
+				benchKey{catID: ad.CategoryID, brandID: brandID, modelID: modelID, query: query, yearFrom: yFrom, yearTo: yTo, state: benchState, kwFrom: kwFrom, kwTo: kwTo},
 				domain.SearchQuery{
 					Keyword:          query,
 					CategoryID:       catPtr,
@@ -1423,12 +1440,37 @@ func FindSimilar(ctx context.Context, gateway port.PikGateway, req SimilarReques
 		opts.BrandIDs = []int{req.BrandID}
 	}
 	queries := domain.BuildSimilarQueries(src, opts)
+	// Search cards carry no kW or gearbox, so for cars a first query asks PIK
+	// for peers within kW ±20% and the same gearbox; those peers are known to
+	// match even before their details are fetched.
+	kwQueryFirst := false
+	var kwSpec VehicleSpec
+	if src.CategoryID == carCategoryID && len(queries) > 0 {
+		spec := VehicleSpecFromDetail(src)
+		if spec.PowerKW != nil {
+			if attrs, aErr := gateway.CategoryAttributes(ctx, src.CategoryID); aErr == nil && len(attrs) > 0 {
+				set := domain.AttributeSetFor(src.CategoryID, attrs)
+				kwSpec = VehicleSpec{Year: spec.Year, PowerKW: spec.PowerKW, Transmission: spec.Transmission, Fuel: spec.Fuel}
+				filters, labels := VehiclePeerAttrFilters(set, kwSpec, 3)
+				if hasFilterCode(filters, "kilovata-kw") {
+					q := queries[0]
+					q.ServerAttributes = append(append([]domain.AttributeFilter(nil), q.ServerAttributes...), filters...)
+					queries = append([]domain.SearchQuery{q}, queries...)
+					kwQueryFirst = true
+					if !containsLabel(labels, "transmisija:") {
+						kwSpec.Transmission = ""
+					}
+				}
+			}
+		}
+	}
+	kwMatched := map[int]bool{}
 	seen := map[int]bool{}
 	if src.ID != 0 {
 		seen[src.ID] = true
 	}
 	var candidates []domain.Ad
-	for _, q := range queries {
+	for qi, q := range queries {
 		for page := 1; page <= req.MaxPages; page++ {
 			q.Page = page
 			sr, err := gateway.SearchAds(ctx, q)
@@ -1442,6 +1484,12 @@ func FindSimilar(ctx context.Context, gateway port.PikGateway, req SimilarReques
 				seen[ad.ID] = true
 				if q.CategoryID != nil && ad.CategoryID == 0 {
 					ad.CategoryID = *q.CategoryID
+				}
+				if kwQueryFirst && qi == 0 {
+					kwMatched[ad.ID] = true
+					if ad.Transmission == "" && kwSpec.Transmission != "" {
+						ad.Transmission = kwSpec.Transmission
+					}
 				}
 				candidates = append(candidates, ad)
 			}
@@ -1463,6 +1511,17 @@ func FindSimilar(ctx context.Context, gateway port.PikGateway, req SimilarReques
 	}).Ads
 	if req.Dedupe {
 		candidates = domain.Dedupe(candidates, false).Ads
+	}
+	if len(kwMatched) > 0 {
+		var matched []domain.Ad
+		for _, ad := range candidates {
+			if kwMatched[ad.ID] {
+				matched = append(matched, ad)
+			}
+		}
+		if len(matched) >= minLadderPeers {
+			candidates = matched
+		}
 	}
 
 	type scored struct {
