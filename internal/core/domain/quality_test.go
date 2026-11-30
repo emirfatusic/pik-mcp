@@ -47,3 +47,31 @@ func TestKMMismatchNoFalsePositive(t *testing.T) {
 		}
 	}
 }
+
+func scoutDetail(model, title, body string) ListingDetail {
+	return ListingDetail{ID: 79961200, CategoryID: 18, Price: 30000, Title: title,
+		Model:      Ref{ID: 7910, Name: model},
+		Attributes: []Attribute{{Code: "tip", Type: "enum", Value: body}}}
+}
+
+func TestBodyTypeInconsistentScout(t *testing.T) {
+	doc := NewDetailDoc(scoutDetail("Octavia Scout", "Škoda Octavia Scout 2.0 TDI 4x4", "Limuzina"))
+	if codes := flagCodes(doc); len(codes) != 1 || codes[0] != "body_type_inconsistent" {
+		t.Fatalf("flags = %+v", doc.Flags)
+	}
+	if !strings.Contains(doc.Flags[0].Message, "Karavan") || !strings.Contains(doc.Flags[0].Message, "Limuzina") {
+		t.Fatalf("message = %q", doc.Flags[0].Message)
+	}
+	for _, d := range []ListingDetail{
+		scoutDetail("Octavia Scout", "Škoda Octavia Scout", "Karavan"),
+		scoutDetail("Octavia", "Škoda Octavia 2.0 TDI", "Limuzina"),
+		scoutDetail("A4", "Audi A4 allroad quattro", "Karavan"),
+	} {
+		if codes := flagCodes(NewDetailDoc(d)); len(codes) != 0 {
+			t.Errorf("%s/%s: unexpected flags %v", d.Model.Name, d.Title, codes)
+		}
+	}
+	if codes := flagCodes(NewDetailDoc(scoutDetail("A4", "Audi A4 allroad quattro", "Limuzina"))); len(codes) != 1 {
+		t.Errorf("A4 allroad as Limuzina must be flagged via the title: %v", codes)
+	}
+}

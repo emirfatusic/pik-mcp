@@ -68,5 +68,48 @@ func DataQualityFlags(d ListingDetail) []DataFlag {
 			})
 		}
 	}
+	if f := bodyTypeFlag(d, attrs); f != nil {
+		flags = append(flags, *f)
+	}
 	return flags
+}
+
+// wagonOnlyModels lists car variants built only as a wagon (PIK body type
+// "Karavan"). Names are matched against the model name, then the title.
+var wagonOnlyModels = []string{
+	"octavia scout", "superb scout",
+	"a4 allroad", "a6 allroad",
+	"passat alltrack", "golf alltrack",
+	"v60 cross country", "v90 cross country",
+}
+
+// bodyTypeFlag reports a body type that contradicts the model.
+func bodyTypeFlag(d ListingDetail, attrs map[string]any) *DataFlag {
+	body, _ := attrs["tip"].(string)
+	body = strings.TrimSpace(body)
+	if body == "" || strings.EqualFold(body, "Karavan") {
+		return nil
+	}
+	for _, src := range []string{d.Model.Name, d.Title} {
+		norm := NormaliseText(src)
+		for _, variant := range wagonOnlyModels {
+			if strings.Contains(norm, NormaliseText(variant)) {
+				return &DataFlag{
+					Code:     "body_type_inconsistent",
+					Severity: "warning",
+					Message: fmt.Sprintf("%s is only built as a wagon (Karavan) but the listing says %s; check the model or body type",
+						variantDisplay(src, variant), body),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// variantDisplay returns the variant as written in src when possible.
+func variantDisplay(src, variant string) string {
+	if i := strings.Index(strings.ToLower(src), variant); i >= 0 {
+		return src[i : i+len(variant)]
+	}
+	return variant
 }
