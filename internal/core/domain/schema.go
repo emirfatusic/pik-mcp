@@ -236,6 +236,7 @@ type DetailDoc struct {
 	Model            *Ref                 `json:"model,omitempty"`
 	FieldFacts       map[string]FieldFact `json:"field_facts,omitempty"`
 	Warnings         []string             `json:"warnings,omitempty"`
+	Flags            []DataFlag           `json:"flags,omitempty"`
 }
 
 // Detail flags in the API carry no availability signal when they are absent;
@@ -754,6 +755,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 		doc.Warnings = append(doc.Warnings, price.Warning)
 	}
 	doc.PriceChanges = BuildPriceChanges(d.PriceChanges, price)
+	doc.Flags = DataQualityFlags(d)
 	if doc.CreatedAt == nil {
 		doc.CreatedAt = timeString(d.Additional.CreatedAt)
 	}
