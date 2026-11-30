@@ -127,9 +127,24 @@ func (d ListingDetail) HasDelivery() bool {
 	return true
 }
 
-// PriceUpdatedAt returns the latest known price-change timestamp (from
-// price_history, then additional.updated_at, then date).
+// Sources reported by PriceUpdatedAtSource.
+const (
+	PriceUpdatedFromHistory   = "price_history"
+	PriceUpdatedFromCreatedAt = "created_at_fallback"
+)
+
+// PriceUpdatedAt returns the latest known price-change timestamp; see
+// PriceUpdatedAtSource.
 func (d ListingDetail) PriceUpdatedAt() int64 {
+	ts, _ := d.PriceUpdatedAtSource()
+	return ts
+}
+
+// PriceUpdatedAtSource returns when the price last changed and where that time
+// came from: the newest price_history entry, else the listing's creation time
+// (labelled as a fallback). Edit and bump times are never used — an edit to
+// photos or text says nothing about the price.
+func (d ListingDetail) PriceUpdatedAtSource() (int64, string) {
 	var best int64
 	for _, ch := range d.PriceChanges {
 		if ch.CreatedAt > best {
@@ -137,15 +152,15 @@ func (d ListingDetail) PriceUpdatedAt() int64 {
 		}
 	}
 	if best > 0 {
-		return best
+		return best, PriceUpdatedFromHistory
 	}
-	if d.Additional.UpdatedAt > 0 {
-		return d.Additional.UpdatedAt
+	if d.CreatedAt > 0 {
+		return d.CreatedAt, PriceUpdatedFromCreatedAt
 	}
-	if d.Date > 0 {
-		return d.Date
+	if d.Additional.CreatedAt > 0 {
+		return d.Additional.CreatedAt, PriceUpdatedFromCreatedAt
 	}
-	return d.CreatedAt
+	return 0, ""
 }
 
 // MainCity returns the first city attached to the listing, if any.

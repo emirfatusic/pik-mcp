@@ -28,6 +28,8 @@ type PriceInfo struct {
 	ByAgreement    bool     `json:"by_agreement,omitempty"`
 	Confirmed      *bool    `json:"confirmed,omitempty"`
 	PriceUpdatedAt *string  `json:"price_updated_at,omitempty"`
+	// PriceUpdatedAtSource is "price_history" or "created_at_fallback".
+	PriceUpdatedAtSource string `json:"price_updated_at_source,omitempty"`
 	FetchedAt      *string  `json:"fetched_at,omitempty"`
 	Warning        string   `json:"warning,omitempty"`
 }
@@ -355,7 +357,10 @@ func PriceFromDetail(d ListingDetail) PriceInfo {
 		Amount:         amount,
 		Currency:       CurrencyKM,
 		AmountEUR:      round2(KMToEUR(amount)),
-		PriceUpdatedAt: timeString(d.PriceUpdatedAt()),
+	}
+	if ts, src := d.PriceUpdatedAtSource(); ts > 0 {
+		p.PriceUpdatedAt = timeString(ts)
+		p.PriceUpdatedAtSource = src
 	}
 	if regular != nil {
 		p.Regular = regular
