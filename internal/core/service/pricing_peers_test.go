@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"math"
 	"testing"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -38,5 +40,128 @@ func TestAdFromDetailReadsMileageAndSpecs(t *testing.T) {
 	}
 	if ad.EngineCC == nil || *ad.EngineCC != 2000 {
 		t.Fatalf("engine cc = %v", ad.EngineCC)
+	}
+}
+
+func carCategoryAttrs() []domain.CategoryAttribute {
+	return []domain.CategoryAttribute{
+		{ID: 2, Name: "godiste", DisplayName: "Godište", Type: "number", InputType: "select-range"},
+		{ID: 7, Name: "gorivo", DisplayName: "Gorivo", Type: "enum", InputType: "select", Options: []string{"Dizel", "Benzin"}},
+		{ID: 52, Name: "transmisija", DisplayName: "Transmisija", Type: "enum", InputType: "select", Options: []string{"Automatik", "Manuelni"}},
+		{ID: 3, Name: "kilometra-a", DisplayName: "Kilometraža", Type: "number", InputType: "text-range"},
+		{ID: 1144, Name: "kubikaza", DisplayName: "Kubikaža", Type: "number", InputType: "select-range"},
+		{ID: 5, Name: "kilovata-kw", DisplayName: "Snaga motora (KW)", Type: "number", InputType: "text-range"},
+		{ID: 59, Name: "tip", DisplayName: "Tip", Type: "enum", InputType: "select", Options: []string{"Limuzina", "Karavan"}},
+		{ID: 2052, Name: "pogon", DisplayName: "Pogon", Type: "enum", InputType: "select", Options: []string{"Prednji", "Sva četiri"}},
+	}
+}
+
+func queryHasAttr(q domain.SearchQuery, code string) bool {
+	for _, f := range q.ServerAttributes {
+		if f.Descriptor.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func carPeers(startID, n int, price float64, km int) []domain.Ad {
+	var out []domain.Ad
+	for i := 0; i < n; i++ {
+		y, k := 2017, km
+		out = append(out, domain.Ad{ID: startID + i, Title: "Škoda Octavia", Price: price + float64(i*100), Available: true,
+			Status: "active", State: "used", CategoryID: 18, BrandID: 77, ModelID: 1450, Year: &y, KM: &k, Fuel: "dizel"})
+	}
+	return out
+}
+
+func ladderGateway(search func(domain.SearchQuery) []domain.Ad) *pricingStubGateway {
+	return &pricingStubGateway{
+		listingFn: func(int) (domain.ListingDetail, error) { return octavia81049682(), nil },
+		attrsFn:   func(int) ([]domain.CategoryAttribute, error) { return carCategoryAttrs(), nil },
+		searchFn: func(q domain.SearchQuery) (domain.SearchResult, error) {
+			ads := search(q)
+			return domain.SearchResult{Ads: ads, Meta: domain.SearchMeta{Total: len(ads), LastPage: 1, CurrentPage: 1}}, nil
+		},
+	}
+}
+
+func containsString(xs []string, want string) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSuggestPriceUsesTightPeersFirst(t *testing.T) {
+	gw := ladderGateway(func(q domain.SearchQuery) []domain.Ad {
+		if queryHasAttr(q, "kilometra-a") && queryHasAttr(q, "transmisija") && queryHasAttr(q, "kilovata-kw") {
+			return carPeers(1000, 6, 22000, 177500)
+		}
+		return carPeers(2000, 25, 15000, 250000) // the broad, mixed peer set of the bug report
+	})
+	out, err := SuggestListingPrice(context.Background(), gw, PriceSuggestRequest{IDOrURL: "81049682"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.SampleSize != 6 || out.Stats == nil || out.Stats.Median < 22000 || out.Stats.Median > 22500 {
+		t.Fatalf("sample=%d stats=%+v", out.SampleSize, out.Stats)
+	}
+	if len(out.WideningSteps) != 1 || out.WideningSteps[0].Level != 0 || out.WideningSteps[0].Peers != 6 {
+		t.Fatalf("steps = %+v", out.WideningSteps)
+	}
+	for _, f := range []string{"transmisija:Automatik", "kilovata-kw:99-121", "tip:Limuzina", "pogon:Prednji", "godiste:2016-2018", "kilometra-a:127500-227500"} {
+		if !containsString(out.AppliedFilters, f) {
+			t.Errorf("applied_filters missing %q: %v", f, out.AppliedFilters)
+		}
+	}
+	if len(out.Peers) != 6 || !out.KMAdjusted {
+		t.Fatalf("peers=%d km_adjusted=%v", len(out.Peers), out.KMAdjusted)
+	}
+}
+
+func TestSuggestPriceWidensStepByStep(t *testing.T) {
+	gw := ladderGateway(func(q domain.SearchQuery) []domain.Ad {
+		switch {
+		case queryHasAttr(q, "kilometra-a"):
+			return carPeers(1000, 2, 22000, 177500)
+		case queryHasAttr(q, "tip"):
+			return carPeers(1000, 5, 22000, 177500)
+		default:
+			return carPeers(2000, 25, 15000, 250000)
+		}
+	})
+	out, err := SuggestListingPrice(context.Background(), gw, PriceSuggestRequest{IDOrURL: "81049682"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.WideningSteps) != 2 || out.WideningSteps[0].Peers != 2 || out.WideningSteps[1].Level != 1 || out.WideningSteps[1].Peers != 5 {
+		t.Fatalf("steps = %+v", out.WideningSteps)
+	}
+	if out.SampleSize != 5 || out.PeerMatchLevel == nil || *out.PeerMatchLevel != 1 {
+		t.Fatalf("sample=%d level=%v", out.SampleSize, out.PeerMatchLevel)
+	}
+	if containsString(out.AppliedFilters, "kilometra-a:127500-227500") {
+		t.Fatalf("km filter must be dropped at level 1: %v", out.AppliedFilters)
+	}
+}
+
+func TestKMAdjustment(t *testing.T) {
+	cases := []struct {
+		price         float64
+		peerKM, srcKM int
+		want          float64
+	}{
+		{20000, 227500, 177500, 21000}, // peer drove 50,000 km more: worth +5% at the source's mileage
+		{20000, 127500, 177500, 19000},
+		{20000, 477500, 177500, 23000}, // clamped at +15%
+		{20000, 0, 177500, 17000},      // clamped at -15%
+	}
+	for _, c := range cases {
+		if got := kmAdjustedPrice(c.price, c.peerKM, c.srcKM); math.Abs(got-c.want) > 0.01 {
+			t.Errorf("kmAdjustedPrice(%v,%d,%d) = %v, want %v", c.price, c.peerKM, c.srcKM, got, c.want)
+		}
 	}
 }

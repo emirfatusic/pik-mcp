@@ -404,6 +404,21 @@ func suggestStandardPrice(
 	srcAd := adFromDetail(src)
 	srcAd.Enrich()
 
+	// Cars: match peers with server-side spec filters, loosening step by step.
+	var ladderSteps []domain.PeerStep
+	if src.CategoryID == carCategoryID {
+		spec := VehicleSpecFromDetail(src)
+		res, steps, ok, err := runVehiclePeerLadder(ctx, gateway, src, spec, req, maxPages, maxCandidates)
+		if err != nil {
+			return domain.PriceSuggestion{}, err
+		}
+		if ok {
+			out.BenchmarkQuery = strings.TrimSpace(src.Brand.Name + " " + src.Model.Name)
+			return applyLadderResult(out, res, spec, steps, sellerPrice), nil
+		}
+		ladderSteps = steps
+	}
+
 	// Build queries from both Deals benchmark heuristics (brand+model+year) and
 	// Similar query generator (with Price=0 to avoid self-anchoring bias).
 	var queries []domain.SearchQuery
@@ -471,6 +486,10 @@ func suggestStandardPrice(
 		}
 	}
 	out.BenchmarkQuery = benchLabel
+	if len(ladderSteps) > 0 {
+		out.WideningSteps = append(ladderSteps, domain.PeerStep{Level: maxLadderLevel + 1, Filters: []string{"legacy: " + benchLabel}})
+		out.Notes = append(out.Notes, "no spec-matched peer level reached the minimum sample; fell back to brand/model/year peers, which may mix engines, gearboxes and body types")
+	}
 
 	seenAd := map[int]bool{}
 	if src.ID > 0 {

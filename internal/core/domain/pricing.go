@@ -32,4 +32,30 @@ type PriceSuggestion struct {
 	CurrentPriceKM     *float64         `json:"current_price_km,omitempty"`
 	Comparison         *PriceComparison `json:"comparison,omitempty"`
 	Notes              []string         `json:"notes,omitempty"`
+	// Vehicle peer matching (cars): the server-side filters of the level that
+	// produced the sample, every level tried, the peers used, and whether
+	// prices were adjusted to the source's mileage.
+	PeerMatchLevel *int       `json:"peer_match_level,omitempty"`
+	AppliedFilters []string   `json:"applied_filters,omitempty"`
+	WideningSteps  []PeerStep `json:"widening_steps,omitempty"`
+	Peers          []PeerRef  `json:"peers,omitempty"`
+	KMAdjusted     bool       `json:"km_adjusted,omitempty"`
+}
+
+// PeerStep records one level of the peer-matching ladder.
+type PeerStep struct {
+	Level   int      `json:"level"`
+	Filters []string `json:"filters"`
+	Peers   int      `json:"peers"`
+}
+
+// PeerRef is one comparable listing used in a price benchmark.
+type PeerRef struct {
+	ID            int      `json:"id"`
+	URL           string   `json:"url"`
+	Price         float64  `json:"price"`
+	AdjustedPrice *float64 `json:"adjusted_price,omitempty"`
+	Year          *int     `json:"year,omitempty"`
+	KM            *int     `json:"km,omitempty"`
+	Fuel          string   `json:"fuel,omitempty"`
 }

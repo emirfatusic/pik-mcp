@@ -1737,7 +1737,9 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		Name:  "suggest_listing_price",
 		Title: "Suggest listing asking price",
 		Description: "Benchmark a draft/active listing ID or title+category+attributes against live PIK market peers to compute " +
-			"sample size, p25/median/p75 KM (and KM/m2 for real estate), recommended fast-sale and competitive asking prices, and seller price comparison.",
+			"sample size, p25/median/p75 KM (and KM/m2 for real estate), recommended fast-sale and competitive asking prices, and seller price comparison. " +
+			"For cars, peers are matched with server-side filters (year ±1, kW ±10%, gearbox, body, drivetrain, fuel, km ±50,000) that loosen step by step until enough peers are found; " +
+			"the result lists applied_filters, every widening_steps level tried, the peers[] used, and adjusts peer prices to the listing's mileage (km_adjusted).",
 		Annotations: readOnlyAnnotations("Suggest listing asking price"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in suggestPriceArgs) (*mcpsdk.CallToolResult, domain.PriceSuggestion, error) {
 		doc, err := runMCPSuggestPrice(ctx, gateway, in)
