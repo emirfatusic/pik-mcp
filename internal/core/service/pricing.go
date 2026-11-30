@@ -579,9 +579,23 @@ func adFromDetail(d domain.ListingDetail) domain.Ad {
 		yi := int(*y)
 		ad.Year = &yi
 	}
-	if km := floatFromAny(attrs["kilometraza"]); km != nil {
+	km := floatFromAny(attrs["kilometra-a"])
+	if km == nil {
+		km = floatFromAny(attrs["kilometraza"])
+	}
+	if km != nil {
 		kmi := int(*km)
 		ad.KM = &kmi
+	}
+	if v, ok := attrs["transmisija"]; ok && v != nil {
+		ad.Transmission = fmt.Sprint(v)
+	}
+	if v, ok := attrs["tip"]; ok && v != nil {
+		ad.Body = fmt.Sprint(v)
+	}
+	if cc := floatFromAny(attrs["kubikaza"]); cc != nil {
+		n := domain.NormalizeEngineCC(*cc)
+		ad.EngineCC = &n
 	}
 	if f, ok := attrs["gorivo"]; ok {
 		ad.Fuel = fmt.Sprint(f)
