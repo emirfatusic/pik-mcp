@@ -110,3 +110,57 @@ func TestModelToolDescriptionsDocumentGroups(t *testing.T) {
 	}
 	t.Fatal("list_models not registered")
 }
+
+func TestListBrandsNameFilter(t *testing.T) {
+	gw := &modelsGateway{brands: []domain.Brand{{ID: 77, Name: "Škoda"}, {ID: 89, Name: "Volkswagen"}, {ID: 7, Name: "Audi"}}}
+	out := callToolJSON(t, gw, "list_brands", map[string]any{"category_id": 18, "name": "skoda"})
+	brands, _ := out["brands"].([]any)
+	if len(brands) != 1 || brands[0].(map[string]any)["id"].(float64) != 77 {
+		t.Fatalf("brands = %v", brands)
+	}
+}
+
+// searchRecorder records the last search query.
+type searchRecorder struct {
+	modelsGateway
+	got domain.SearchQuery
+}
+
+func (g *searchRecorder) SearchAds(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	g.got = q
+	return domain.SearchResult{Meta: domain.SearchMeta{LastPage: 1, CurrentPage: 1}}, nil
+}
+
+func TestSearchResolvesBrandModelNames(t *testing.T) {
+	gw := &searchRecorder{modelsGateway: modelsGateway{
+		brands: []domain.Brand{{ID: 77, Name: "Škoda"}, {ID: 89, Name: "Volkswagen"}},
+		models: map[int][]domain.Model{77: {
+			{ID: 7895, Name: "Octavia (Svi)", Models: []domain.Model{{ID: 1450, Name: "Octavia"}, {ID: 7910, Name: "Octavia Scout"}}},
+			{ID: 1454, Name: "Superb"},
+		}},
+	}}
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{CategoryID: 18, Brand: "skoda", Model: "Octavia Scout"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gw.got.BrandID == nil || *gw.got.BrandID != 77 || gw.got.ModelID == nil || *gw.got.ModelID != 7910 {
+		t.Fatalf("query brand=%v model=%v", gw.got.BrandID, gw.got.ModelID)
+	}
+	var echoed bool
+	for _, f := range doc.Filters {
+		if f.Name == "model_name" && strings.Contains(f.Value, "7910") {
+			echoed = true
+		}
+	}
+	if !echoed {
+		t.Fatalf("filters must echo the resolved model: %+v", doc.Filters)
+	}
+	_, err = runMCPSearch(context.Background(), gw, searchArgs{CategoryID: 18, Brand: "skoda", Model: "octa"})
+	if err == nil || !strings.Contains(err.Error(), "Octavia Scout") {
+		t.Fatalf("ambiguous model name must list candidates, err = %v", err)
+	}
+	_, err = runMCPSearch(context.Background(), gw, searchArgs{Brand: "skoda"})
+	if err == nil {
+		t.Fatal("brand name without a category must fail")
+	}
+}

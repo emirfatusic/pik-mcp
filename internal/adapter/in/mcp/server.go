@@ -32,6 +32,8 @@ type searchArgs struct {
 	Category          string   `json:"category,omitempty" jsonschema:"category name (e.g. 'Laptopi', 'Automobili'); automatically resolved to category_id when category_id is not set"`
 	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
+	Brand             string   `json:"brand,omitempty" jsonschema:"brand name (e.g. 'Škoda', diacritics optional); resolved to brand_id within the category when brand_id is not set (requires category_id or category)"`
+	Model             string   `json:"model,omitempty" jsonschema:"model name (e.g. 'Octavia', 'Octavia Scout' or 'Octavia (Svi)' for the whole group); resolved to model_id within the brand when model_id is not set"`
 	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models; a group ID such as 'Octavia (Svi)' includes all its child models (Octavia, Octavia RS, Octavia Scout), a child ID matches only that model"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
 	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
@@ -252,6 +254,11 @@ type categoryArgs struct {
 	CategoryID int `json:"category_id" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 }
 
+type brandsArgs struct {
+	CategoryID int    `json:"category_id" jsonschema:"category ID from list_categories, suggest_category or find_category"`
+	Name       string `json:"name,omitempty" jsonschema:"optional brand name filter, case- and diacritic-insensitive (exact match wins over substring), e.g. 'skoda'"`
+}
+
 type modelArgs struct {
 	CategoryID int `json:"category_id" jsonschema:"category ID from list_categories"`
 	BrandID    int `json:"brand_id" jsonschema:"brand ID from list_brands"`
@@ -376,6 +383,10 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			q.CantonID = &cantonID
 		}
 	}
+	nameReports, err := resolveMCPBrandModelNames(ctx, gateway, &q, in.Brand, in.Model)
+	if err != nil {
+		return domain.SearchDocument{}, err
+	}
 	switch strings.ToLower(strings.TrimSpace(q.SortBy)) {
 	case "relevance":
 		q.SortBy = ""
@@ -407,7 +418,7 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	default:
 		return domain.SearchDocument{}, fmt.Errorf("unsupported seller_type %q (use 'all', 'shop', or 'private')", in.SellerType)
 	}
-	reports := []domain.FilterReport{}
+	reports := append([]domain.FilterReport{}, nameReports...)
 	if q.Keyword != "" {
 		reports = append(reports, domain.FilterReport{Name: "q", Value: q.Keyword, Kind: "text", Source: domain.FilterServer, Applied: true})
 	}
@@ -1045,6 +1056,66 @@ func resolveMCPExcludeModels(ctx context.Context, gateway port.PikGateway, categ
 	return domain.ResolveModelExclusions(models, values)
 }
 
+// resolveMCPBrandModelNames turns brand/model names into IDs on q (only when
+// the IDs are unset). Ambiguous or unknown names fail with the candidates, so
+// the caller never gets a silently broader search.
+func resolveMCPBrandModelNames(ctx context.Context, gateway port.PikGateway, q *domain.SearchQuery, brand, model string) ([]domain.FilterReport, error) {
+	brand, model = strings.TrimSpace(brand), strings.TrimSpace(model)
+	if (brand == "" || q.BrandID != nil) && (model == "" || q.ModelID != nil) {
+		return nil, nil
+	}
+	if q.CategoryID == nil {
+		return nil, fmt.Errorf("[NAME_NEEDS_CATEGORY] brand/model names are resolved within a category: pass category_id or category")
+	}
+	var reports []domain.FilterReport
+	if brand != "" && q.BrandID == nil {
+		brands, _, err := gateway.Brands(ctx, *q.CategoryID)
+		if err != nil {
+			return nil, err
+		}
+		matches := domain.MatchBrands(brands, brand)
+		switch len(matches) {
+		case 0:
+			return nil, fmt.Errorf("[UNKNOWN_BRAND] no brand named %q in category %d (see list_brands)", brand, *q.CategoryID)
+		case 1:
+			id := matches[0].ID
+			q.BrandID = &id
+			reports = append(reports, domain.FilterReport{Name: "brand_name", Value: fmt.Sprintf("%s=%d", matches[0].Name, id), Kind: "name", Source: domain.FilterServer, Applied: true, Note: "resolved to brand_id"})
+		default:
+			var names []string
+			for _, b := range matches {
+				names = append(names, fmt.Sprintf("%s (%d)", b.Name, b.ID))
+			}
+			return nil, fmt.Errorf("[AMBIGUOUS_BRAND] brand %q matches %s; pass brand_id", brand, strings.Join(names, ", "))
+		}
+	}
+	if model != "" && q.ModelID == nil {
+		if q.BrandID == nil {
+			return nil, fmt.Errorf("[NAME_NEEDS_BRAND] model names are resolved within a brand: pass brand or brand_id")
+		}
+		models, err := gateway.Models(ctx, *q.CategoryID, *q.BrandID)
+		if err != nil {
+			return nil, err
+		}
+		matches := domain.MatchModels(models, model)
+		switch len(matches) {
+		case 0:
+			return nil, fmt.Errorf("[UNKNOWN_MODEL] no model named %q for brand %d (see list_models)", model, *q.BrandID)
+		case 1:
+			id := matches[0].ID
+			q.ModelID = &id
+			reports = append(reports, domain.FilterReport{Name: "model_name", Value: fmt.Sprintf("%s=%d", matches[0].Name, id), Kind: "name", Source: domain.FilterServer, Applied: true, Note: "resolved to model_id"})
+		default:
+			var names []string
+			for _, m := range matches {
+				names = append(names, fmt.Sprintf("%s (%d)", m.Name, m.ID))
+			}
+			return nil, fmt.Errorf("[AMBIGUOUS_MODEL] model %q matches %s; pass model_id or the exact name", model, strings.Join(names, ", "))
+		}
+	}
+	return reports, nil
+}
+
 func runMCPSimilar(ctx context.Context, gateway port.PikGateway, in similarArgs) (service.SimilarDocument, error) {
 	var priceFrom, priceTo *int
 	if in.PriceFrom != 0 {
@@ -1632,17 +1703,23 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "list_brands",
 		Title: "List category brands",
-		Description: "List the brands of a category with IDs, for use as brand_id in search_listings. " +
+		Description: "List the brands of a category with IDs, for use as brand_id in search_listings (or pass brand names straight to search_listings.brand). Use name to filter instead of loading all ~140 car brands. " +
 			"Meta tells whether brand/model selection is required for the category; has_models is true when the category's brands have models " +
 			"(checked against list_models, because PIK's own flag is false for cars).",
 		Annotations: readOnlyAnnotations("List category brands"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in categoryArgs) (*mcpsdk.CallToolResult, brandsOutput, error) {
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in brandsArgs) (*mcpsdk.CallToolResult, brandsOutput, error) {
 		brands, meta, err := gateway.Brands(ctx, in.CategoryID)
 		if err != nil {
 			return nil, brandsOutput{}, formatToolError(err)
 		}
 		if !meta.HasModels {
 			meta.HasModels = service.DeriveHasModels(ctx, gateway, in.CategoryID, brands)
+		}
+		if strings.TrimSpace(in.Name) != "" {
+			brands = domain.MatchBrands(brands, in.Name)
+			if brands == nil {
+				brands = []domain.Brand{}
+			}
 		}
 		return nil, brandsOutput{Brands: brands, Meta: meta}, nil
 	})
