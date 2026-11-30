@@ -47,6 +47,7 @@ type ListingsBatchDocument struct {
 	FetchedAt     string              `json:"fetched_at"`
 	Results       []any               `json:"results"`
 	Errors        []BatchListingError `json:"errors,omitempty"`
+	Warnings      []string            `json:"warnings,omitempty"`
 }
 
 func classifyBatchError(input string, id int, err error) BatchListingError {
@@ -114,7 +115,7 @@ func runMCPGetListingsBatch(ctx context.Context, gateway port.PikGateway, in lis
 
 	compact := isCompact(in.Compact, in.Full)
 	full := !compact
-	fields := domain.SplitFieldsSlice(in.Fields)
+	fields, fieldWarnings := domain.ResolveFields(in.Fields, domain.FieldKindDetail)
 
 	type slot struct {
 		result any
@@ -186,6 +187,7 @@ func runMCPGetListingsBatch(ctx context.Context, gateway port.PikGateway, in lis
 		SchemaVersion: domain.SchemaVersion,
 		FetchedAt:     time.Now().UTC().Format(time.RFC3339),
 		Results:       make([]any, 0, len(slots)),
+		Warnings:      fieldWarnings,
 	}
 	for _, s := range slots {
 		if s.err != nil {

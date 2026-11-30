@@ -1169,6 +1169,23 @@ func runMCPUserListings(ctx context.Context, gateway port.PikGateway, in userLis
 	}, domain.FilterReport{Name: "seller", Value: uname, Kind: "username", Source: domain.FilterServer, Applied: true})
 }
 
+// withFieldWarnings appends field-resolution warnings to a shaped map output.
+func withFieldWarnings(shaped any, warnings []string) any {
+	if len(warnings) == 0 {
+		return shaped
+	}
+	m, ok := shaped.(map[string]any)
+	if !ok {
+		return shaped
+	}
+	existing, _ := m["warnings"].([]any)
+	for _, w := range warnings {
+		existing = append(existing, w)
+	}
+	m["warnings"] = existing
+	return m
+}
+
 func isCompact(compactFlag *bool, full bool) bool {
 	if full {
 		return false
@@ -1326,7 +1343,9 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
-		shaped, err := domain.ShapeSearchDocument(doc, domain.SplitFieldsSlice(in.Fields), isCompact(in.Compact, in.Full))
+		fields, fieldWarnings := domain.ResolveFields(in.Fields, domain.FieldKindSearch)
+		doc.Warnings = append(doc.Warnings, fieldWarnings...)
+		shaped, err := domain.ShapeSearchDocument(doc, fields, isCompact(in.Compact, in.Full))
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
@@ -1353,11 +1372,12 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		if in.IncludeImages != nil {
 			includeImages = *in.IncludeImages
 		}
-		shaped, err := domain.CompactDetailDocWithImages(doc, domain.SplitFieldsSlice(in.Fields), in.Full, includeImages)
+		fields, fieldWarnings := domain.ResolveFields(in.Fields, domain.FieldKindDetail)
+		shaped, err := domain.CompactDetailDocWithImages(doc, fields, in.Full, includeImages)
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
-		return nil, shaped, nil
+		return nil, withFieldWarnings(shaped, fieldWarnings), nil
 	})
 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
