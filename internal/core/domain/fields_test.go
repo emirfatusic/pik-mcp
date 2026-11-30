@@ -48,3 +48,37 @@ func TestResolveFieldsDottedPathsAccepted(t *testing.T) {
 		t.Fatalf("bogus dotted path warns = %v", warns)
 	}
 }
+
+func TestShapeSearchDocumentKeepsRequestedNullFields(t *testing.T) {
+	doc := SearchDocument{SchemaVersion: SchemaVersion, Items: []SearchItem{{ID: 1, Title: "a"}}}
+	shaped, err := ShapeSearchDocument(doc, []string{"id", "power_kw", "description_snippet"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := shaped.(map[string]any)["items"].([]any)
+	item := items[0].(map[string]any)
+	for _, k := range []string{"power_kw", "description_snippet"} {
+		v, ok := item[k]
+		if !ok || v != nil {
+			t.Fatalf("%s must be present as null in compact output, item = %v", k, item)
+		}
+	}
+	if _, ok := item["schema_version"]; ok {
+		t.Fatalf("per-item schema_version must still be stripped: %v", item)
+	}
+}
+
+func TestCompactDetailKeepsRequestedEmptyObject(t *testing.T) {
+	d := &DetailDoc{ID: 9, Attributes: map[string]any{}}
+	shaped, err := CompactDetailDoc(d, []string{"id", "attributes", "updated_at"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := shaped.(map[string]any)
+	if v, ok := m["attributes"].(map[string]any); !ok || len(v) != 0 {
+		t.Fatalf("attributes must be {} in compact output, got %#v", m)
+	}
+	if v, ok := m["updated_at"]; !ok || v != nil {
+		t.Fatalf("updated_at must be null, got %#v", m)
+	}
+}

@@ -113,6 +113,10 @@ func Project(v any, fields []string) (map[string]any, error) {
 		parts := strings.Split(f, ".")
 		if val, ok := LookupField(m, parts); ok {
 			setMap(projected, parts, val)
+		} else {
+			// A requested field is always present, as null when unknown for
+			// this listing, so callers can tell "missing value" from "dropped".
+			setMap(projected, parts, nil)
 		}
 	}
 	return projected, nil
@@ -197,6 +201,19 @@ func SlimItemData(v any, keepImages bool) (any, error) {
 	return slimAtDepth(v, 1, keepImages)
 }
 
+// roundTripJSON normalises v to plain JSON values (maps, slices, float64).
+func roundTripJSON(v any) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("encoding JSON: %w", err)
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, fmt.Errorf("encoding JSON: %w", err)
+	}
+	return decoded, nil
+}
+
 func slimAtDepth(v any, depth int, keepImages bool) (any, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -212,17 +229,42 @@ func slimAtDepth(v any, depth int, keepImages bool) (any, error) {
 // SlimValue recursively strips null values, empty containers, nested
 // schema_version keys, and image arrays (unless keepImages is true).
 func SlimValue(v any, depth int, keepImages bool) any {
+	return slimValue(v, depth, keepImages, "", nil)
+}
+
+// SlimItemKeep slims one item (a search row or a detail document) like
+// SlimValue at the given depth, but never strips keys whose dotted path from
+// the item root appears in keep — requested fields survive even when null or
+// empty.
+func SlimItemKeep(v any, depth int, keepImages bool, keep []string) any {
+	set := make(map[string]bool, len(keep))
+	for _, k := range keep {
+		set[k] = true
+	}
+	return slimValue(v, depth, keepImages, "", set)
+}
+
+func slimValue(v any, depth int, keepImages bool, path string, keep map[string]bool) any {
 	switch x := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, val := range x {
-			if depth > 0 && k == "schema_version" {
+			childPath := k
+			if path != "" {
+				childPath = path + "." + k
+			}
+			kept := keep[childPath]
+			if depth > 0 && k == "schema_version" && !kept {
 				continue
 			}
-			if k == "images" && !keepImages {
+			if k == "images" && !keepImages && !kept {
 				continue
 			}
-			sv := SlimValue(val, depth+1, keepImages)
+			sv := slimValue(val, depth+1, keepImages, childPath, keep)
+			if kept {
+				out[k] = sv
+				continue
+			}
 			if sv == nil {
 				continue
 			}
@@ -238,7 +280,7 @@ func SlimValue(v any, depth int, keepImages bool) any {
 	case []any:
 		out := make([]any, 0, len(x))
 		for _, elem := range x {
-			out = append(out, SlimValue(elem, depth+1, keepImages))
+			out = append(out, slimValue(elem, depth+1, keepImages, "", nil))
 		}
 		return out
 	default:
@@ -260,9 +302,13 @@ func ShapeSearchDocument(doc SearchDocument, fields []string, compact bool) (any
 		var itemsAny any = projected
 		if compact {
 			keepImages := HasFieldName(fields, "images")
-			slimmed, err := SlimData(projected, keepImages)
-			if err != nil {
-				return nil, err
+			slimmed := make([]any, 0, len(projected))
+			for _, item := range projected {
+				decoded, err := roundTripJSON(item)
+				if err != nil {
+					return nil, err
+				}
+				slimmed = append(slimmed, SlimItemKeep(decoded, 1, keepImages, fields))
 			}
 			itemsAny = slimmed
 		}
@@ -323,7 +369,11 @@ func CompactDetailDocWithImages(d *DetailDoc, fields []string, full bool, includ
 			if HasFieldName(fields, "images") {
 				keepImages = true
 			}
-			return SlimData(m, keepImages)
+			decoded, err := roundTripJSON(m)
+			if err != nil {
+				return nil, err
+			}
+			return SlimItemKeep(decoded, 0, keepImages, fields), nil
 		}
 		return m, nil
 	}
