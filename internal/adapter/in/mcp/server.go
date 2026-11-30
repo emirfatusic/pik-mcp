@@ -1362,7 +1362,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_listing",
 		Title:       "Get listing detail",
-		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, cleaned plain-text description, price history/changes, field provenance (field_facts), fetched_at, seller, images and city. Accepts either numeric id or id_or_url (numeric ID or full PIK artikal URL including slugged URLs). Compact by default (omits seller medals and null fields); pass include_images=false to omit image URLs, full=true, or fields for specific shaping.",
+		Description: "Return the authoritative live detail of one listing: all attributes with tri-state equipment values, cleaned plain-text description, price_changes (chronological price history: changed_at, from_price, to_price, by-agreement and possible_typo flags; [] when the price never changed — price_history is deprecated and only holds the current discount state), price.price_updated_at with price_updated_at_source, field provenance (field_facts), fetched_at, seller, images and city. Accepts either numeric id or id_or_url (numeric ID or full PIK artikal URL including slugged URLs). Compact by default (omits seller medals and null fields); pass include_images=false to omit image URLs, full=true, or fields for specific shaping.",
 		Annotations: readOnlyAnnotations("Get listing detail"),
 		Meta:        uiToolMeta(listingGalleryUIURI),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in listingArgs) (*mcpsdk.CallToolResult, any, error) {

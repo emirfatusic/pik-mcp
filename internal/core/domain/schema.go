@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -130,7 +131,12 @@ type ShowDocument struct {
 	Items         []*DetailDoc `json:"items"`
 }
 
-// PriceHistory is the discount history object of a detail.
+// PriceHistory is the discount state object of a detail.
+//
+// Deprecated: despite its name it holds only the current discount state (the
+// same values as the price block). The listing's price history is
+// price_changes. Kept unchanged for schema-v1 compatibility; to be removed in
+// a later release.
 type PriceHistory struct {
 	Regular     *float64 `json:"regular"`
 	Discounted  *float64 `json:"discounted"`
@@ -138,11 +144,54 @@ type PriceHistory struct {
 	HasDiscount bool     `json:"has_discount"`
 }
 
-// PriceChangeEntry is one historical price change recorded by PIK on a listing.
+// PriceChangeEntry is one historical price change recorded by PIK on a
+// listing. PIK records the price that was replaced at ChangedAt; Price keeps
+// that value for compatibility and FromPrice/ToPrice spell the change out.
 type PriceChangeEntry struct {
-	Price     float64 `json:"price"`
-	AmountEUR float64 `json:"amount_eur"`
-	ChangedAt *string `json:"changed_at,omitempty"`
+	Price           float64  `json:"price"`
+	AmountEUR       float64  `json:"amount_eur"`
+	ChangedAt       *string  `json:"changed_at,omitempty"`
+	FromPrice       float64  `json:"from_price"`
+	ToPrice         *float64 `json:"to_price"`
+	FromByAgreement bool     `json:"from_by_agreement,omitempty"`
+	ToByAgreement   bool     `json:"to_by_agreement,omitempty"`
+	PossibleTypo    bool     `json:"possible_typo,omitempty"`
+}
+
+// priceTypoRatio flags a change whose prices differ by this factor or more as
+// a likely typo (an extra or missing zero).
+const priceTypoRatio = 5.0
+
+// BuildPriceChanges turns PIK's price_history (newest first, each entry the
+// price before the change) into chronological from/to entries. The newest
+// change ends at the current price.
+func BuildPriceChanges(changes []PriceChange, current PriceInfo) []PriceChangeEntry {
+	sorted := append([]PriceChange(nil), changes...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].CreatedAt < sorted[j].CreatedAt })
+	out := make([]PriceChangeEntry, 0, len(sorted))
+	for i, ch := range sorted {
+		to := current.Amount
+		toAgreement := current.ByAgreement || current.Amount <= 0
+		if i+1 < len(sorted) {
+			to = sorted[i+1].Price
+			toAgreement = to <= 0
+		}
+		toV := to
+		e := PriceChangeEntry{
+			Price:           ch.Price,
+			AmountEUR:       round2(KMToEUR(ch.Price)),
+			ChangedAt:       timeString(ch.CreatedAt),
+			FromPrice:       ch.Price,
+			ToPrice:         &toV,
+			FromByAgreement: ch.Price <= 0,
+			ToByAgreement:   toAgreement,
+		}
+		if ch.Price > 0 && to > 0 && math.Max(ch.Price, to)/math.Min(ch.Price, to) >= priceTypoRatio {
+			e.PossibleTypo = true
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // DetailDoc is schema v1 for a listing detail (also embedded in search rows).
@@ -157,8 +206,8 @@ type DetailDoc struct {
 	Views            int                  `json:"views"`
 	Attributes       map[string]any       `json:"attributes"`
 	Price            PriceInfo            `json:"price"`
-	PriceHistory     PriceHistory         `json:"price_history"`
-	PriceChanges     []PriceChangeEntry   `json:"price_changes,omitempty"`
+	PriceHistory     PriceHistory         `json:"price_history"` // Deprecated: discount state only; see PriceChanges.
+	PriceChanges     []PriceChangeEntry   `json:"price_changes"`
 	Seller           SellerInfo           `json:"seller"`
 	City             *CityInfo            `json:"city"`
 	Cities           []CityInfo           `json:"cities,omitempty"`
@@ -704,13 +753,7 @@ func NewDetailDoc(d ListingDetail) *DetailDoc {
 	if price.Warning != "" {
 		doc.Warnings = append(doc.Warnings, price.Warning)
 	}
-	for _, ch := range d.PriceChanges {
-		doc.PriceChanges = append(doc.PriceChanges, PriceChangeEntry{
-			Price:     ch.Price,
-			AmountEUR: round2(KMToEUR(ch.Price)),
-			ChangedAt: timeString(ch.CreatedAt),
-		})
-	}
+	doc.PriceChanges = BuildPriceChanges(d.PriceChanges, price)
 	if doc.CreatedAt == nil {
 		doc.CreatedAt = timeString(d.Additional.CreatedAt)
 	}

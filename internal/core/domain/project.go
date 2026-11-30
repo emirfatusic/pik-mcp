@@ -386,5 +386,11 @@ func CompactDetailDocWithImages(d *DetailDoc, fields []string, full bool, includ
 	if len(cp.Cities) <= 1 {
 		cp.Cities = nil
 	}
-	return SlimData(cp, includeImages)
+	decoded, err := roundTripJSON(cp)
+	if err != nil {
+		return nil, err
+	}
+	// price_changes is always present ([] when the price never changed) so
+	// "no history" is distinguishable from "history not returned".
+	return SlimItemKeep(decoded, 0, includeImages, []string{"price_changes"}), nil
 }
