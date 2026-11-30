@@ -106,30 +106,8 @@ func (c *ListingsCreateCmd) runInteractive(ctx context.Context, gateway port.Pik
 		}
 	}
 
-	if in.BrandID != nil && *in.BrandID > 0 && in.ModelID == nil && (rules.HasModels || rules.ModelRequired) {
-		models, mErr := gateway.Models(ctx, catID, *in.BrandID)
-		if mErr == nil && len(models) > 0 {
-			modelID, modelName, err := wizardPickModel(models, rules.ModelRequired, promptLine)
-			if err != nil {
-				return err
-			}
-			if modelID > 0 {
-				in.ModelID = &modelID
-				fmt.Fprintf(authStderr, "  Selected model: %s (#%d)\n", modelName, modelID)
-			}
-		} else if rules.ModelRequired {
-			for in.ModelID == nil {
-				raw, err := promptLine("Model ID (required): ")
-				if err != nil {
-					return err
-				}
-				if id, convErr := strconv.Atoi(raw); convErr == nil && id > 0 {
-					in.ModelID = &id
-				} else {
-					fmt.Fprintln(authStderr, "  Enter a positive numeric model ID.")
-				}
-			}
-		}
+	if err := wizardPickModelStep(ctx, gateway, catID, &in, rules, promptLine); err != nil {
+		return err
 	}
 
 	// 4. Listing type & condition.
@@ -764,4 +742,40 @@ func printWizardPreview(w io.Writer, in domain.ListingWriteInput) {
 		fmt.Fprintf(w, "  Attributes:  %d set\n", len(in.Attributes))
 	}
 	fmt.Fprintln(w, "-----------------------")
+}
+
+// wizardPickModelStep offers the model picker whenever a brand is chosen and
+// PIK lists models for it. PIK's has_models/model_required flags are false for
+// cars even though every car brand has models, so the flags are not consulted
+// before asking list_models.
+func wizardPickModelStep(ctx context.Context, gateway port.PikGateway, catID int, in *domain.ListingWriteInput, rules wizardCategoryRules, promptLine func(string) (string, error)) error {
+	if in.BrandID == nil || *in.BrandID <= 0 || in.ModelID != nil {
+		return nil
+	}
+	models, mErr := gateway.Models(ctx, catID, *in.BrandID)
+	if mErr == nil && len(models) > 0 {
+		modelID, modelName, err := wizardPickModel(models, rules.ModelRequired, promptLine)
+		if err != nil {
+			return err
+		}
+		if modelID > 0 {
+			in.ModelID = &modelID
+			fmt.Fprintf(authStderr, "  Selected model: %s (#%d)\n", modelName, modelID)
+		}
+		return nil
+	}
+	if rules.ModelRequired {
+		for in.ModelID == nil {
+			raw, err := promptLine("Model ID (required): ")
+			if err != nil {
+				return err
+			}
+			if id, convErr := strconv.Atoi(raw); convErr == nil && id > 0 {
+				in.ModelID = &id
+			} else {
+				fmt.Fprintln(authStderr, "  Enter a positive numeric model ID.")
+			}
+		}
+	}
+	return nil
 }

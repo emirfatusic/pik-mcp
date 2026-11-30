@@ -1532,6 +1532,11 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		if err != nil {
 			return nil, domain.CategoryDetail{}, formatToolError(err)
 		}
+		if !cat.HasModels {
+			if brands, _, bErr := gateway.Brands(ctx, in.CategoryID); bErr == nil {
+				cat.HasModels = service.DeriveHasModels(ctx, gateway, in.CategoryID, brands)
+			}
+		}
 		return nil, cat, nil
 	})
 
@@ -1628,12 +1633,16 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		Name:  "list_brands",
 		Title: "List category brands",
 		Description: "List the brands of a category with IDs, for use as brand_id in search_listings. " +
-			"Meta tells whether brand/model selection is required for the category.",
+			"Meta tells whether brand/model selection is required for the category; has_models is true when the category's brands have models " +
+			"(checked against list_models, because PIK's own flag is false for cars).",
 		Annotations: readOnlyAnnotations("List category brands"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in categoryArgs) (*mcpsdk.CallToolResult, brandsOutput, error) {
 		brands, meta, err := gateway.Brands(ctx, in.CategoryID)
 		if err != nil {
 			return nil, brandsOutput{}, formatToolError(err)
+		}
+		if !meta.HasModels {
+			meta.HasModels = service.DeriveHasModels(ctx, gateway, in.CategoryID, brands)
 		}
 		return nil, brandsOutput{Brands: brands, Meta: meta}, nil
 	})

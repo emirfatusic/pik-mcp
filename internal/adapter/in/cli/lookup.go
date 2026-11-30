@@ -319,6 +319,9 @@ func (c *BrandsCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Wri
 	if err != nil {
 		return err
 	}
+	if !meta.HasModels {
+		meta.HasModels = service.DeriveHasModels(ctx, gateway, c.Category, brands)
+	}
 	t, err := openOutput(c.OutputFlags, out)
 	if err != nil {
 		return err
