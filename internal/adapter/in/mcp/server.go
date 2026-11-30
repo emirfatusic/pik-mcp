@@ -32,7 +32,7 @@ type searchArgs struct {
 	Category          string   `json:"category,omitempty" jsonschema:"category name (e.g. 'Laptopi', 'Automobili'); automatically resolved to category_id when category_id is not set"`
 	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories, suggest_category or find_category"`
 	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
-	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
+	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models; a group ID such as 'Octavia (Svi)' includes all its child models (Octavia, Octavia RS, Octavia Scout), a child ID matches only that model"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
 	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
 	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id"`
@@ -1650,7 +1650,9 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_models",
 		Title:       "List brand models",
-		Description: "List the models of a brand within a category with IDs, for use as model_id in search_listings.",
+		Description: "List the models of a brand within a category with IDs, for use as model_id in search_listings. " +
+			"Entries named '(Svi)' are groups with child models in models[]: searching by a group ID includes every child " +
+			"(e.g. Octavia (Svi) 7895 covers Octavia 1450, Octavia RS 1897 and Octavia Scout 7910), while a child ID matches only that model.",
 		Annotations: readOnlyAnnotations("List brand models"),
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in modelArgs) (*mcpsdk.CallToolResult, any, error) {
 		models, err := gateway.Models(ctx, in.CategoryID, in.BrandID)
