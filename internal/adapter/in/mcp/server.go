@@ -65,7 +65,7 @@ type searchArgs struct {
 	CPU               string   `json:"cpu,omitempty" jsonschema:"CPU filter: vendor, tier, or model, e.g. 'i5', 'i7', 'ryzen5', 'ryzen7', 'm1' (comma-separated for OR)"`
 	MinCPUGen         int      `json:"min_cpu_gen,omitempty" jsonschema:"minimum CPU generation (e.g. 10 for Intel >= 10th gen or Ryzen >= 4000)"`
 	RAMType           string   `json:"ram_type,omitempty" jsonschema:"RAM type filter, e.g. 'ddr4', 'ddr5', 'lpddr5' (comma-separated for OR)"`
-	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"include year/fuel/km/power fields in each ad card (they are part of the stable schema)"`
+	IncludeAttributes bool     `json:"include_attributes,omitempty" jsonschema:"deprecated and ignored: card fields (year/fuel/km) are always included; request detail-only fields such as power_kw, transmission or body via fields and they are fetched automatically"`
 	IncludeSnippets   bool     `json:"include_snippets,omitempty" jsonschema:"hydrate matched listings (capped at 20) to attach a compact plain-text description_snippet (<=280 chars) without embedding full detail payloads"`
 	CreatedSince      string   `json:"created_since,omitempty" jsonschema:"only listings published on/after YYYY-MM-DD or RFC3339 (hydrates details for exact created_at)"`
 	RefreshedSince    string   `json:"refreshed_since,omitempty" jsonschema:"only listings refreshed/bumped on/after YYYY-MM-DD or RFC3339"`

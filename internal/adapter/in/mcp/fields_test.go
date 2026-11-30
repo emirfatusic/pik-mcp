@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -105,4 +106,16 @@ func TestRunMCPSearchHydratesForPowerField(t *testing.T) {
 	if it.Detail != nil {
 		t.Fatal("fields-triggered hydration must not embed the detail payload")
 	}
+}
+
+func TestSearchArgsIncludeAttributesDeprecated(t *testing.T) {
+	f, ok := reflect.TypeOf(searchArgs{}).FieldByName("IncludeAttributes")
+	if !ok {
+		t.Fatal("include_attributes must stay accepted (removing it breaks callers)")
+	}
+	if !strings.Contains(f.Tag.Get("jsonschema"), "deprecated") {
+		t.Fatalf("include_attributes description must say deprecated: %q", f.Tag.Get("jsonschema"))
+	}
+	gw := &stubGateway{result: domain.SearchResult{Meta: domain.SearchMeta{LastPage: 1, CurrentPage: 1}}}
+	_ = callToolJSON(t, gw, "search_listings", map[string]any{"include_attributes": true})
 }
