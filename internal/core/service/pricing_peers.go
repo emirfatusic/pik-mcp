@@ -270,12 +270,16 @@ func applyLadderResult(out domain.PriceSuggestion, res ladderResult, spec Vehicl
 	}
 	out.Stats = stats
 	out.SampleSize = stats.Count
-	out.Confidence = priceConfidence(stats.Count)
+	out.Confidence = peerConfidence(stats.Count, level, res.truncated)
 	fastKM, compKM := recommendPrices(stats)
 	out.FastSalePriceKM = &fastKM
 	out.CompetitivePriceKM = &compKM
 	if sellerPrice != nil && *sellerPrice > 0 {
 		out.Comparison = compareSellerPrice(*sellerPrice, stats, compKM, fastKM)
+	}
+	markLowConfidence(&out)
+	if res.truncated {
+		out.Notes = append(out.Notes, fmt.Sprintf("sample capped at %d peers (closest mileage kept); raise max_candidates for more", len(res.peers)))
 	}
 	if out.KMAdjusted {
 		out.Notes = append(out.Notes, "peer prices adjusted to the listing's mileage (1% per 10,000 km, capped at ±15%)")
@@ -284,4 +288,29 @@ func applyLadderResult(out domain.PriceSuggestion, res ladderResult, spec Vehicl
 		out.Notes = append(out.Notes, fmt.Sprintf("peer filters widened to level %d of %d to find %d comparable listings", level, maxLadderLevel, stats.Count))
 	}
 	return out
+}
+
+// peerConfidence rates a benchmark by how tightly its peers match and whether
+// the sample was cut: high needs a tight match (level 0-1), at least 15 peers
+// and no truncation; medium needs level 0-2 and at least 8 peers.
+func peerConfidence(count, level int, truncated bool) string {
+	switch {
+	case count < 3:
+		return "insufficient"
+	case level <= 1 && count >= 15 && !truncated:
+		return "high"
+	case level <= 2 && count >= 8:
+		return "medium"
+	default:
+		return "low"
+	}
+}
+
+// markLowConfidence prefixes the price verdict when the benchmark is weak, so
+// "overpriced" is not read as a firm conclusion.
+func markLowConfidence(out *domain.PriceSuggestion) {
+	if out.Comparison != nil && (out.Confidence == "low" || out.Confidence == "insufficient") &&
+		!strings.HasPrefix(out.Comparison.Summary, "low confidence: ") {
+		out.Comparison.Summary = "low confidence: " + out.Comparison.Summary
+	}
 }

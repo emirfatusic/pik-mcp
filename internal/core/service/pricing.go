@@ -529,7 +529,8 @@ func suggestStandardPrice(
 
 	// Filter vehicle peers by year (+/-1), fuel, and power (+/-20%) when enough peers remain.
 	comparable := filterComparablePeers(srcAd, candidates)
-	if len(comparable) > maxCandidates {
+	truncated := len(comparable) > maxCandidates
+	if truncated {
 		type scored struct {
 			ad    domain.Ad
 			score float64
@@ -556,7 +557,13 @@ func suggestStandardPrice(
 
 	out.Stats = stats
 	out.SampleSize = stats.Count
-	out.Confidence = priceConfidence(stats.Count)
+	// Cars that fell through the spec ladder are benchmarked against mixed
+	// peers; rate them as the loosest level.
+	matchLevel := 0
+	if len(ladderSteps) > 0 {
+		matchLevel = maxLadderLevel + 1
+	}
+	out.Confidence = peerConfidence(stats.Count, matchLevel, truncated)
 
 	fastKM, compKM := recommendPrices(stats)
 	out.FastSalePriceKM = &fastKM
@@ -565,6 +572,7 @@ func suggestStandardPrice(
 	if sellerPrice != nil && *sellerPrice > 0 {
 		out.Comparison = compareSellerPrice(*sellerPrice, stats, compKM, fastKM)
 	}
+	markLowConfidence(&out)
 	if stats.Count < 5 {
 		out.Notes = append(out.Notes, fmt.Sprintf("small sample (%d comparable listings); treat estimate as directional", stats.Count))
 	}

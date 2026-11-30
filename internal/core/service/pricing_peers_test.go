@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
@@ -163,5 +164,46 @@ func TestKMAdjustment(t *testing.T) {
 		if got := kmAdjustedPrice(c.price, c.peerKM, c.srcKM); math.Abs(got-c.want) > 0.01 {
 			t.Errorf("kmAdjustedPrice(%v,%d,%d) = %v, want %v", c.price, c.peerKM, c.srcKM, got, c.want)
 		}
+	}
+}
+
+func TestPriceConfidenceLevels(t *testing.T) {
+	cases := []struct {
+		count, level int
+		truncated    bool
+		want         string
+	}{
+		{20, 0, false, "high"},
+		{20, 1, false, "high"},
+		{20, 0, true, "medium"}, // sample capped: more peers existed than were used
+		{10, 2, false, "medium"},
+		{20, 3, false, "low"},
+		{10, 3, false, "low"},
+		{6, 0, false, "low"},
+		{2, 0, false, "insufficient"},
+	}
+	for _, c := range cases {
+		if got := peerConfidence(c.count, c.level, c.truncated); got != c.want {
+			t.Errorf("peerConfidence(%d, level %d, truncated %v) = %q, want %q", c.count, c.level, c.truncated, got, c.want)
+		}
+	}
+}
+
+func TestLegacyCarBenchmarkIsLowConfidence(t *testing.T) {
+	gw := ladderGateway(func(q domain.SearchQuery) []domain.Ad {
+		if len(q.ServerAttributes) > 1 {
+			return nil // no spec-matched peers at any level
+		}
+		return carPeers(2000, 30, 20000, 177500) // the broad brand/model/year set
+	})
+	out, err := SuggestListingPrice(context.Background(), gw, PriceSuggestRequest{IDOrURL: "81049682"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Confidence != "low" {
+		t.Fatalf("legacy mixed-peer benchmark must be low confidence, got %q (sample %d)", out.Confidence, out.SampleSize)
+	}
+	if out.Comparison == nil || !strings.HasPrefix(out.Comparison.Summary, "low confidence: ") {
+		t.Fatalf("comparison summary must carry the caveat: %+v", out.Comparison)
 	}
 }
