@@ -19,16 +19,13 @@ The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/p
 
 ## 2. CLI vs. MCP Feature Parity
 
-Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not yet exposed through the MCP tools (`internal/adapter/in/mcp/`):
-
-### Seller Automation
-- **Bulk lifecycle operations:** MCP exposes `refresh_listings_bulk`, `auto_refresh_listings`, `update_prices_bulk`, and `sync_listings_catalog`; CLI additionally supports bulk `hide`, `unhide`, `finish`, `delete`, and `discount set`. → [Task 10](tasks/10-mcp-seller-bulk-lifecycle.md)
+All core CLI capabilities now have MCP tool parity across search, discovery, watches, account reads, and seller write automation (including `refresh_listings_bulk`, `auto_refresh_listings`, `update_prices_bulk`, `sync_listings_catalog`, `bulk_lifecycle_listings`, and `set_discounts_bulk`).
 
 ---
 
 ## 3. MCP Protocol Capabilities
 
-All core MCP protocol primitives are now implemented: 52 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
+All core MCP protocol primitives are now implemented: 54 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
 
 ---
 

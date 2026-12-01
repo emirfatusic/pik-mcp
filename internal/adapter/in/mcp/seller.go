@@ -150,6 +150,24 @@ type syncCatalogArgs struct {
 	StopOnError   bool                 `json:"stop_on_error,omitempty" jsonschema:"abort remaining items on first API error"`
 }
 
+type bulkLifecycleArgs struct {
+	Action      string `json:"action" jsonschema:"lifecycle action to apply across ids: 'hide', 'unhide', 'finish', or 'delete'"`
+	IDs         []int  `json:"ids" jsonschema:"listing IDs to mutate"`
+	DryRun      *bool  `json:"dry_run,omitempty" jsonschema:"preview planned lifecycle mutations without calling PIK API (default true; set false to execute)"`
+	Confirm     bool   `json:"confirm,omitempty" jsonschema:"must be true when action='delete' and dry_run=false to confirm irreversible bulk deletion"`
+	StopOnError bool   `json:"stop_on_error,omitempty" jsonschema:"stop immediately on the first failed mutation"`
+}
+
+type bulkDiscountArgs struct {
+	IDs         []int    `json:"ids" jsonschema:"listing IDs to apply the promotional discount to"`
+	Percent     *float64 `json:"percent,omitempty" jsonschema:"percentage off each listing's current price (0 < percent < 100, mutually exclusive with price)"`
+	Price       *float64 `json:"price,omitempty" jsonschema:"exact new final discounted price in KM for all listed IDs (mutually exclusive with percent)"`
+	Days        int      `json:"days" jsonschema:"discount duration in days: 3, 7, or 30"`
+	DryRun      *bool    `json:"dry_run,omitempty" jsonschema:"preview planned discounted prices without spending PIK credits (default true; set false with confirm=true to execute)"`
+	Confirm     bool     `json:"confirm,omitempty" jsonschema:"must be true when dry_run=false to confirm setting paid promotional discounts (spends real PIK credits)"`
+	StopOnError bool     `json:"stop_on_error,omitempty" jsonschema:"stop immediately on the first failed discount"`
+}
+
 func runWithAuth[T any](ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
 	var zero T
 	if ag, ok := port.AsAuthGateway(gateway); ok {
@@ -1075,6 +1093,118 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			})
 		})
 	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:  "bulk_lifecycle_listings",
+		Title: "Bulk listing lifecycle actions (hide/unhide/finish/delete)",
+		Description: "Apply a lifecycle action ('hide', 'unhide', 'finish', or 'delete') across multiple listing IDs (same engine as `pik listings hide|unhide|finish|delete`). " +
+			"Defaults to dry_run=true to preview the per-item plan without mutating PIK. Executing action='delete' requires both dry_run=false and confirm=true.",
+		Annotations: destructiveAnnotations("Bulk listing lifecycle actions (hide/unhide/finish/delete)"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in bulkLifecycleArgs) (*mcpsdk.CallToolResult, service.BulkSummary, error) {
+		dryRun := true
+		if in.DryRun != nil {
+			dryRun = *in.DryRun
+		}
+		action := strings.ToLower(strings.TrimSpace(in.Action))
+		return runWriteTool(ctx, gateway, req, "bulk_lifecycle_listings", 0, func(meta *writeAuditMeta) error {
+			switch action {
+			case "hide", "unhide", "finish", "delete":
+			default:
+				return fmt.Errorf("invalid action %q (expected hide, unhide, finish, or delete)", in.Action)
+			}
+			if !hasPositiveID(in.IDs) {
+				return fmt.Errorf("ids must contain at least one positive listing ID")
+			}
+			if !dryRun {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing mutations")
+				}
+				if action == "delete" && !in.Confirm {
+					meta.outcome = "confirm_required"
+					return fmt.Errorf("bulk_lifecycle_listings with action='delete' is irreversible; preview with dry_run=true first, then re-call with dry_run=false and confirm=true")
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.BulkSummary, error) {
+			if dryRun {
+				meta.outcome = "dry_run"
+			}
+			pr := newProgressReporter(req)
+			return service.BulkLifecycle(c, gateway, service.BulkLifecycleOptions{
+				Action:      action,
+				ListingIDs:  in.IDs,
+				DryRun:      dryRun,
+				StopOnError: in.StopOnError,
+				OnProgress:  bulkProgressCallback(c, pr, action),
+			})
+		})
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:  "set_discounts_bulk",
+		Title: "Bulk set listing discounts (spends credits)",
+		Description: "Apply a percentage-based (percent) or fixed-price (price in KM) promotional discount for 3, 7, or 30 days across multiple listing IDs (SPENDS REAL PIK CREDITS; same engine as `pik listings discount set`). " +
+			"Defaults to dry_run=true to preview per-item discounted prices without spending credits. Executing requires both dry_run=false and confirm=true.",
+		Annotations: destructiveAnnotations("Bulk set listing discounts (spends credits)"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in bulkDiscountArgs) (*mcpsdk.CallToolResult, service.BulkSummary, error) {
+		dryRun := true
+		if in.DryRun != nil {
+			dryRun = *in.DryRun
+		}
+		return runWriteTool(ctx, gateway, req, "set_discounts_bulk", 0, func(meta *writeAuditMeta) error {
+			if !hasPositiveID(in.IDs) {
+				return fmt.Errorf("ids must contain at least one positive listing ID")
+			}
+			if in.Days != 3 && in.Days != 7 && in.Days != 30 {
+				return fmt.Errorf("invalid discount days %d (expected 3, 7, or 30)", in.Days)
+			}
+			if in.Percent == nil && in.Price == nil {
+				return fmt.Errorf("either percent or price is required")
+			}
+			if in.Percent != nil && in.Price != nil {
+				return fmt.Errorf("pass either percent or price, not both")
+			}
+			if in.Percent != nil && (*in.Percent <= 0 || *in.Percent >= 100) {
+				return fmt.Errorf("discount percent must be between 0 and 100 (exclusive), got %.2f", *in.Percent)
+			}
+			if in.Price != nil && *in.Price <= 0 {
+				return fmt.Errorf("discount price must be greater than 0, got %.2f", *in.Price)
+			}
+			if !dryRun {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing discounts")
+				}
+				if !in.Confirm {
+					meta.outcome = "confirm_required"
+					return fmt.Errorf("set_discounts_bulk is a paid promotional option on PIK (spends real credits); preview with dry_run=true first, then re-call with dry_run=false and confirm=true")
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.BulkSummary, error) {
+			if dryRun {
+				meta.outcome = "dry_run"
+			}
+			pr := newProgressReporter(req)
+			return service.BulkDiscount(c, gateway, service.BulkDiscountOptions{
+				ListingIDs:  in.IDs,
+				Percent:     in.Percent,
+				FixedPrice:  in.Price,
+				Days:        in.Days,
+				DryRun:      dryRun,
+				StopOnError: in.StopOnError,
+				OnProgress:  bulkProgressCallback(c, pr, "discount_set"),
+			})
+		})
+	})
+}
+
+func hasPositiveID(ids []int) bool {
+	for _, id := range ids {
+		if id > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveAutoRefreshTarget(ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest) (profile, statePath string, err error) {

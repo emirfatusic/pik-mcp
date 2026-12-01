@@ -549,6 +549,7 @@ type BulkLifecycleOptions struct {
 	DryRun      bool
 	StopOnError bool
 	OnItem      func(BulkItemResult)
+	OnProgress  func(done, total int, item BulkItemResult)
 }
 
 // BulkLifecycle applies a lifecycle mutation across a list of listing IDs.
@@ -571,6 +572,7 @@ func BulkLifecycle(ctx context.Context, gateway port.PikGateway, opts BulkLifecy
 	}
 
 	ids := dedupePositiveIDs(opts.ListingIDs)
+	itemHook := combineBulkHooks(opts.OnItem, opts.OnProgress, len(ids))
 	for _, id := range ids {
 		if opts.DryRun {
 			summary.addItem(BulkItemResult{
@@ -578,7 +580,7 @@ func BulkLifecycle(ctx context.Context, gateway port.PikGateway, opts BulkLifecy
 				Action:    action,
 				Status:    "dry_run",
 				Message:   "would " + action,
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -608,7 +610,7 @@ func BulkLifecycle(ctx context.Context, gateway port.PikGateway, opts BulkLifecy
 				Action:    action,
 				Status:    "failed",
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
 				break
 			}
@@ -625,7 +627,7 @@ func BulkLifecycle(ctx context.Context, gateway port.PikGateway, opts BulkLifecy
 			Status:    "ok",
 			Warning:   res.Warning,
 			Message:   msg,
-		}, opts.OnItem)
+		}, itemHook)
 	}
 
 	return summary, nil
@@ -640,6 +642,7 @@ type BulkDiscountOptions struct {
 	DryRun      bool
 	StopOnError bool
 	OnItem      func(BulkItemResult)
+	OnProgress  func(done, total int, item BulkItemResult)
 }
 
 // BulkDiscount applies a percentage-based or fixed-price discount across listing IDs.
@@ -671,6 +674,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 	}
 
 	ids := dedupePositiveIDs(opts.ListingIDs)
+	itemHook := combineBulkHooks(opts.OnItem, opts.OnProgress, len(ids))
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			summary.Cancelled = true
@@ -689,7 +693,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 					Action:    "discount_set",
 					Status:    "failed",
 					Error:     fmt.Sprintf("fetching listing: %v", err),
-				}, opts.OnItem)
+				}, itemHook)
 				if opts.StopOnError {
 					break
 				}
@@ -707,7 +711,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 					Action:    "discount_set",
 					Status:    "failed",
 					Error:     "listing has no positive price to discount",
-				}, opts.OnItem)
+				}, itemHook)
 				if opts.StopOnError {
 					break
 				}
@@ -724,7 +728,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 					Status:    "failed",
 					OldPrice:  oldPrice,
 					Error:     fmt.Sprintf("computed discounted price %.2f KM is invalid for base price %.2f KM", newPrice, op),
-				}, opts.OnItem)
+				}, itemHook)
 				if opts.StopOnError {
 					break
 				}
@@ -743,7 +747,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 				Status:    "failed",
 				OldPrice:  oldPrice,
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
 				break
 			}
@@ -764,7 +768,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 				OldPrice:  oldPrice,
 				NewPrice:  &np,
 				Message:   msg,
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -778,7 +782,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 				OldPrice:  oldPrice,
 				NewPrice:  &np,
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
 				break
 			}
@@ -797,7 +801,7 @@ func BulkDiscount(ctx context.Context, gateway port.PikGateway, opts BulkDiscoun
 			OldPrice:  oldPrice,
 			NewPrice:  &np,
 			Message:   msg,
-		}, opts.OnItem)
+		}, itemHook)
 	}
 
 	return summary, nil

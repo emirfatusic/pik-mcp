@@ -319,3 +319,134 @@ func TestOAuthScopesEnforcementAndAuditLog(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthScopesBulkLifecycleAndDiscountsAudit(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("PIK_CONFIG_DIR", cfgDir)
+	t.Setenv("PIK_TOKEN", "tok-pik-api")
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tok-pik-api",
+				"user":  map[string]any{"id": 42, "username": "mustafa"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/listings/501/hide":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "status": "hidden"})
+		case r.Method == http.MethodDelete && r.URL.Path == "/listings/501":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "status": "deleted"})
+		case r.Method == http.MethodPost && r.URL.Path == "/listings/501/discount":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+
+	gw := pik.NewClientWithOptions(port.HTTPOptions{
+		BaseURL:     api.URL,
+		NoCache:     true,
+		RPS:         200,
+		Concurrency: 4,
+		MaxRetries:  0,
+	})
+	mcpSrv := NewServerWithOptions(gw, ServerOptions{EnableWrites: true})
+	streamHandler := mcpsdk.NewStreamableHTTPHandler(
+		func(*http.Request) *mcpsdk.Server { return mcpSrv },
+		&mcpsdk.StreamableHTTPOptions{Stateless: true},
+	)
+
+	oa, err := newOAuthServerWithConfig("", "gate-token", cfgDir, oauthOptions{
+		EnableWrites: true,
+		Exchanger:    gw,
+	})
+	if err != nil {
+		t.Fatalf("newOAuthServerWithConfig: %v", err)
+	}
+	ts := httptest.NewServer(oa.Handler(streamHandler))
+	defer ts.Close()
+	oa.issuer = ts.URL
+
+	readClientID := registerClient(t, ts)
+	writeClientID := registerClient(t, ts)
+	readAccess, _ := authorizeAndExchangeToken(t, ts, readClientID, "read write", "read")
+	writeAccess, _ := authorizeAndExchangeToken(t, ts, writeClientID, "read write", "read write")
+
+	ctx := context.Background()
+	readSession := connectMCPHTTPClient(t, ts.URL, readAccess)
+	writeSession := connectMCPHTTPClient(t, ts.URL, writeAccess)
+
+	// Read-only token must be denied both tools (even in dry-run).
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"bulk_lifecycle_listings", map[string]any{"action": "hide", "ids": []int{501}}},
+		{"set_discounts_bulk", map[string]any{"ids": []int{501}, "price": 99.0, "days": 7}},
+	} {
+		res, err := readSession.CallTool(ctx, &mcpsdk.CallToolParams{Name: call.name, Arguments: call.args})
+		if err == nil && !res.IsError {
+			t.Fatalf("expected %s to be denied for read-only token, got %+v", call.name, res)
+		}
+	}
+
+	// Write token: dry-run, confirm_required, and live execution.
+	if res, err := writeSession.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "bulk_lifecycle_listings",
+		Arguments: map[string]any{"action": "hide", "ids": []int{501}},
+	}); err != nil || res.IsError {
+		t.Fatalf("write dry-run hide failed: err=%v res=%+v", err, res)
+	}
+	if res, err := writeSession.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "bulk_lifecycle_listings",
+		Arguments: map[string]any{"action": "delete", "ids": []int{501}, "dry_run": false},
+	}); err == nil && !res.IsError {
+		t.Fatalf("expected unconfirmed bulk delete to fail, got %+v", res)
+	}
+	if res, err := writeSession.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "bulk_lifecycle_listings",
+		Arguments: map[string]any{"action": "delete", "ids": []int{501}, "dry_run": false, "confirm": true},
+	}); err != nil || res.IsError {
+		t.Fatalf("confirmed bulk delete failed: err=%v res=%+v", err, res)
+	}
+	if res, err := writeSession.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "set_discounts_bulk",
+		Arguments: map[string]any{"ids": []int{501}, "price": 99.0, "days": 7, "dry_run": false},
+	}); err == nil && !res.IsError {
+		t.Fatalf("expected unconfirmed set_discounts_bulk to fail, got %+v", res)
+	}
+	if res, err := writeSession.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "set_discounts_bulk",
+		Arguments: map[string]any{"ids": []int{501}, "price": 99.0, "days": 7, "dry_run": false, "confirm": true},
+	}); err != nil || res.IsError {
+		t.Fatalf("confirmed set_discounts_bulk failed: err=%v res=%+v", err, res)
+	}
+
+	entries := readAuditEntries(t, filepath.Join(cfgDir, "audit.jsonl"))
+	want := []struct {
+		tool     string
+		clientID string
+		outcome  string
+	}{
+		{"bulk_lifecycle_listings", readClientID, "denied_scope"},
+		{"set_discounts_bulk", readClientID, "denied_scope"},
+		{"bulk_lifecycle_listings", writeClientID, "dry_run"},
+		{"bulk_lifecycle_listings", writeClientID, "confirm_required"},
+		{"bulk_lifecycle_listings", writeClientID, "success"},
+		{"set_discounts_bulk", writeClientID, "confirm_required"},
+		{"set_discounts_bulk", writeClientID, "success"},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("expected %d audit entries, got %d: %+v", len(want), len(entries), entries)
+	}
+	for i, w := range want {
+		e := entries[i]
+		if e.Tool != w.tool || e.ClientID != w.clientID || e.Outcome != w.outcome {
+			t.Errorf("entry[%d] = {Tool:%q ClientID:%q Outcome:%q}, want %+v", i, e.Tool, e.ClientID, e.Outcome, w)
+		}
+		if e.Timestamp == "" {
+			t.Errorf("entry[%d] missing timestamp", i)
+		}
+	}
+}
