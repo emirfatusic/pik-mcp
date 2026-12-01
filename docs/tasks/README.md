@@ -9,7 +9,6 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 | 03 | [Orders, Offers & OLX Delivery (*Brza dostava*)](03-olx-delivery-orders-and-offers.md) | OLX.ba Platform | `todo` |
 | 04 | [Seller & Buyer Reviews (*Dojmovi*)](04-olx-reviews-and-ratings.md) | OLX.ba Platform | `todo` |
 | 05 | [Listing Analytics & Credit Transaction History](05-olx-listing-analytics-and-billing.md) | OLX.ba Platform | `todo` |
-| 06 | [Listing Cloning & One-Step Relisting](06-listing-clone-and-relist.md) | OLX.ba Platform | `todo` |
 | 18 | [Windows Watch Service Driver & PowerShell Completions](18-windows-watch-service-and-powershell-completion.md) | Platform & Ops | `todo` |
 | 19 | [Server-Side Background Watch Scheduler for Remote Multi-User MCP](19-remote-mcp-watch-scheduler.md) | Platform & Ops | `todo` |
 | 20 | [Social-Login (Google/Facebook) Guided Auth Flow](20-social-login-auth-flow.md) | Platform & Ops | `todo` |

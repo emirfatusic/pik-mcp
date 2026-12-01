@@ -138,6 +138,21 @@ Supported webhook formats (`--webhook-format`): `auto`, `json`, `ntfy`, `discord
 
 > **Note:** On PIK, the first `PUT` (`pik listings update`) on a `DRAFT` listing automatically publishes it to `active`.
 
+### Listing Cloning & One-Step Relisting
+Duplicate an existing listing into a new draft (optionally overriding fields, copying images, or publishing) or relist an expired/finished/hidden listing in one step:
+
+```bash
+# Dry-run preview of mapped fields, attributes, and estimated category fee
+pik listings clone 80511083 --title "ThinkPad T14 Gen 2" --price 1190 --copy-images --dry-run
+
+# Clone, re-upload source images, and publish (requires --yes for paid categories)
+pik listings clone 80511083 --copy-images --publish --yes
+
+# One-step relist (unhides hidden, publishes drafts, or clones-and-publishes expired/finished listings)
+pik listings relist 80511083 --dry-run
+pik listings relist 80511083 --yes
+```
+
 ### Bulk Operations
 Listing mutation commands (`refresh`, `update`, `hide`, `unhide`, `finish`, `delete`, `discount set`) support bulk targeting via `--all`, `--ids-file <file|->`, or `--batch <file>` with `--dry-run`, `--stop-on-error`, and `--report <file.jsonl>`.
 

@@ -168,6 +168,36 @@ type bulkDiscountArgs struct {
 	StopOnError bool     `json:"stop_on_error,omitempty" jsonschema:"stop immediately on the first failed discount"`
 }
 
+type cloneListingArgs struct {
+	SourceID         int                            `json:"source_id" jsonschema:"source listing ID to duplicate"`
+	Title            string                         `json:"title,omitempty" jsonschema:"optional title override"`
+	Description      string                         `json:"description,omitempty" jsonschema:"optional full description override"`
+	ShortDescription string                         `json:"short_description,omitempty" jsonschema:"optional short summary description override"`
+	Price            *float64                       `json:"price,omitempty" jsonschema:"optional price override in KM"`
+	PriceByAgreement *bool                          `json:"price_by_agreement,omitempty" jsonschema:"optional override for 'Po dogovoru'"`
+	ShowPrice        *bool                          `json:"show_price,omitempty" jsonschema:"optional override for showing numeric price"`
+	ListingType      string                         `json:"listing_type,omitempty" jsonschema:"optional listing type override: 'sell', 'buy', or 'rent'"`
+	State            string                         `json:"state,omitempty" jsonschema:"optional condition override: 'new' or 'used'"`
+	SkuNumber        string                         `json:"sku_number,omitempty" jsonschema:"optional seller SKU override"`
+	Attributes       []domain.ListingAttributeInput `json:"attributes,omitempty" jsonschema:"optional raw {id, value} attribute overrides"`
+	Attrs            []string                       `json:"attrs,omitempty" jsonschema:"optional CODE:VALUE attribute overrides (resolved via category)"`
+	CopyImages       bool                           `json:"copy_images,omitempty" jsonschema:"re-upload images from the source listing to the new draft (default false)"`
+	Publish          bool                           `json:"publish,omitempty" jsonschema:"immediately publish the cloned draft to active status (requires confirm=true)"`
+	DryRun           bool                           `json:"dry_run,omitempty" jsonschema:"preview mapped ListingWriteInput and estimated category fee without mutating PIK"`
+	Confirm          bool                           `json:"confirm,omitempty" jsonschema:"must be true when publish=true or when cloning into a paid category (listing_fee > 0)"`
+}
+
+type relistListingArgs struct {
+	ID         int                            `json:"id" jsonschema:"expired, finished, inactive, or hidden listing ID to relist"`
+	Title      string                         `json:"title,omitempty" jsonschema:"optional title override (used when relisting via clone-and-publish)"`
+	Price      *float64                       `json:"price,omitempty" jsonschema:"optional price override in KM (used when relisting via clone-and-publish)"`
+	Attributes []domain.ListingAttributeInput `json:"attributes,omitempty" jsonschema:"optional raw {id, value} attribute overrides"`
+	Attrs      []string                       `json:"attrs,omitempty" jsonschema:"optional CODE:VALUE attribute overrides"`
+	CopyImages *bool                          `json:"copy_images,omitempty" jsonschema:"copy source listing images when cloning (default true)"`
+	DryRun     bool                           `json:"dry_run,omitempty" jsonschema:"preview relist strategy, mapped ListingWriteInput, and estimated category fee without mutating PIK"`
+	Confirm    bool                           `json:"confirm,omitempty" jsonschema:"must be true when relisting publishes a listing or targets a paid category (listing_fee > 0)"`
+}
+
 func runWithAuth[T any](ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
 	var zero T
 	if ag, ok := port.AsAuthGateway(gateway); ok {
@@ -1194,6 +1224,133 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 				StopOnError: in.StopOnError,
 				OnProgress:  bulkProgressCallback(c, pr, "discount_set"),
 			})
+		})
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:  "clone_listing",
+		Title: "Clone listing into new draft",
+		Description: "Duplicate an existing PIK listing into a new draft (optionally overriding title, price, description, state, SKU, or attributes, copying source images via copy_images=true, and publishing via publish=true). " +
+			"Set dry_run=true to preview the mapped ListingWriteInput and estimated category fee without mutating PIK. " +
+			"Requires confirm=true when publishing (publish=true) or targeting a paid category (listing_fee > 0).",
+		Annotations: writeOnceAnnotations("Clone listing into new draft"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in cloneListingArgs) (*mcpsdk.CallToolResult, service.CloneListingResult, error) {
+		return runWriteTool(ctx, gateway, req, "clone_listing", in.SourceID, func(*writeAuditMeta) error {
+			if in.SourceID <= 0 {
+				return fmt.Errorf("source_id must be positive")
+			}
+			if !in.DryRun {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing creation")
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.CloneListingResult, error) {
+			plan, err := service.PlanCloneListing(c, gateway, in.SourceID, service.CloneListingOptions{
+				Title:            in.Title,
+				Description:      in.Description,
+				ShortDescription: in.ShortDescription,
+				Price:            in.Price,
+				PriceByAgreement: in.PriceByAgreement,
+				ShowPrice:        in.ShowPrice,
+				ListingType:      in.ListingType,
+				State:            in.State,
+				SkuNumber:        in.SkuNumber,
+				Attributes:       in.Attributes,
+				AttrSpecs:        in.Attrs,
+				CopyImages:       in.CopyImages,
+				Publish:          in.Publish,
+				DryRun:           true,
+			})
+			if err != nil {
+				return service.CloneListingResult{}, err
+			}
+			if plan.Fee.IsPaid {
+				fee := plan.Fee.EstimatedFee
+				meta.dryRunTotal = &fee
+			}
+			if in.DryRun {
+				meta.outcome = "dry_run"
+				return plan, nil
+			}
+			if plan.Fee.IsPaid && !in.Confirm {
+				meta.outcome = "confirm_required"
+				return service.CloneListingResult{}, fmt.Errorf(
+					"clone_listing targets paid category %q (id=%d, listing_fee=%.2f, base_listing_price=%.2f KM) which may spend real PIK credits. Preview with dry_run=true, confirm with the user, and re-call with confirm=true",
+					plan.CategoryName, plan.CategoryID, plan.Fee.ListingFee, plan.Fee.BaseListingPrice,
+				)
+			}
+			if in.Publish && !in.Confirm {
+				meta.outcome = "confirm_required"
+				return service.CloneListingResult{}, fmt.Errorf(
+					"clone_listing with publish=true publishes a live listing on PIK; preview with dry_run=true first, then re-call with publish=true and confirm=true",
+				)
+			}
+			res, err := service.ExecuteCloneListing(c, gateway, plan)
+			if res.NewID > 0 {
+				meta.listingID = res.NewID
+			}
+			return res, err
+		})
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:  "relist_listing",
+		Title: "One-step relist expired/finished listing",
+		Description: "Relist an expired, finished, inactive, or hidden PIK listing in one step: unhides hidden listings, publishes drafts, or clones-and-publishes expired/finished listings (copying images by default). " +
+			"Set dry_run=true to preview the relist strategy, mapped ListingWriteInput, and estimated category fee without mutating PIK. " +
+			"Requires confirm=true when publishing or targeting a paid category (listing_fee > 0).",
+		Annotations: writeOnceAnnotations("One-step relist expired/finished listing"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in relistListingArgs) (*mcpsdk.CallToolResult, service.RelistListingResult, error) {
+		return runWriteTool(ctx, gateway, req, "relist_listing", in.ID, func(*writeAuditMeta) error {
+			if in.ID <= 0 {
+				return fmt.Errorf("id must be positive")
+			}
+			if !in.DryRun {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing mutations")
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.RelistListingResult, error) {
+			plan, err := service.PlanRelistListing(c, gateway, in.ID, service.RelistListingOptions{
+				Title:      in.Title,
+				Price:      in.Price,
+				Attributes: in.Attributes,
+				AttrSpecs:  in.Attrs,
+				CopyImages: in.CopyImages,
+				DryRun:     true,
+			})
+			if err != nil {
+				return service.RelistListingResult{}, err
+			}
+			if plan.Fee.IsPaid && plan.Strategy != service.RelistStrategyUnhide {
+				fee := plan.Fee.EstimatedFee
+				meta.dryRunTotal = &fee
+			}
+			if in.DryRun {
+				meta.outcome = "dry_run"
+				return plan, nil
+			}
+			if plan.Fee.IsPaid && plan.Strategy != service.RelistStrategyUnhide && !in.Confirm {
+				meta.outcome = "confirm_required"
+				return service.RelistListingResult{}, fmt.Errorf(
+					"relist_listing (%s) targets paid category %q (id=%d, listing_fee=%.2f, base_listing_price=%.2f KM) which may spend real PIK credits. Preview with dry_run=true, confirm with the user, and re-call with confirm=true",
+					plan.Strategy, plan.CategoryName, plan.CategoryID, plan.Fee.ListingFee, plan.Fee.BaseListingPrice,
+				)
+			}
+			if plan.WillPublish && !in.Confirm {
+				meta.outcome = "confirm_required"
+				return service.RelistListingResult{}, fmt.Errorf(
+					"relist_listing will publish listing %d (strategy=%s); preview with dry_run=true first, then re-call with confirm=true",
+					in.ID, plan.Strategy,
+				)
+			}
+			res, err := service.ExecuteRelistListing(c, gateway, plan)
+			if res.ListingID > 0 {
+				meta.listingID = res.ListingID
+			}
+			return res, err
 		})
 	})
 }

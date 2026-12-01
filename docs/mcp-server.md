@@ -164,11 +164,11 @@ When an MCP client supplies `_meta.progressToken` on a tool call, long-running t
 
 Calls without `_meta.progressToken` skip notification emission with zero overhead.
 
-### Seller Write Tools (20 Tools — Opt-In Only)
+### Seller Write Tools (22 Tools — Opt-In Only)
 
 Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope when using OAuth):
 
-- **CRUD & Lifecycle:** `create_listing`, `update_listing`, `publish_listing`, `finish_listing`, `hide_listing`, `unhide_listing`, `refresh_listing`, `delete_listing` (paid categories require `confirm=true`)
+- **CRUD & Lifecycle:** `create_listing`, `clone_listing` (duplicate into new draft with overrides, `copy_images`, `publish`, `dry_run`, and paid-category/publish `confirm=true` guard), `relist_listing` (one-step unhide/publish/clone-and-publish for expired/finished/hidden listings with `dry_run` and `confirm=true` guard), `update_listing`, `publish_listing`, `finish_listing`, `hide_listing`, `unhide_listing`, `refresh_listing`, `delete_listing` (paid categories require `confirm=true`)
 - **Bulk Operations (dry-run by default):** `refresh_listings_bulk`, `auto_refresh_listings` (strictly free-quota, `reserve_free`, `min_age`, `dry_run=true` default), `update_prices_bulk`, `sync_listings_catalog` (SKU-based create/update/finish reconciliation from structured `items` or local `file`, `dry_run=true` default, requires `confirm=true` when applying mutations), `bulk_lifecycle_listings` (`hide`/`unhide`/`finish`/`delete`, `dry_run=true` default, `delete` requires `confirm=true`), `set_discounts_bulk` (`percent` or fixed `price` for 3/7/30 days, `dry_run=true` default, requires `confirm=true`)
 - **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
 - **Discounts & Sponsorships:** `set_discount` (`confirm=true`), `finish_discount`, `sponsor_listing` (`confirm=true` + live price check)

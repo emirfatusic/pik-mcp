@@ -19,6 +19,8 @@ import (
 // Note: `pik listing <id>` remains an alias for `pik show <id>`.
 type ListingsCmd struct {
 	Create       ListingsCreateCmd       `cmd:"" help:"Create a new listing in DRAFT status (pass --interactive for category-guided wizard)."`
+	Clone        ListingsCloneCmd        `cmd:"" help:"Duplicate an existing listing into a new draft (optionally overriding fields, copying images, or publishing)."`
+	Relist       ListingsRelistCmd       `cmd:"" help:"Relist an expired, finished, inactive, or hidden listing in one step."`
 	Update       ListingsUpdateCmd       `cmd:"" help:"Update a listing (Note: first PUT on a DRAFT listing automatically publishes it to active)."`
 	Publish      ListingsPublishCmd      `cmd:"" help:"Publish a DRAFT listing to active."`
 	Delete       ListingsDeleteCmd       `cmd:"" help:"Permanently delete a listing (irreversible; requires --yes or TTY confirmation)."`
@@ -799,4 +801,201 @@ func printPriceSuggestion(out io.Writer, s domain.PriceSuggestion) {
 	for _, note := range s.Notes {
 		fmt.Fprintf(out, "  Note:        %s\n", note)
 	}
+}
+
+// ListingsCloneCmd duplicates an existing listing into a new draft.
+type ListingsCloneCmd struct {
+	HTTPFlags        `embed:""`
+	ID               string   `arg:"" help:"Source listing ID or PIK article URL."`
+	Title            string   `name:"title" help:"Override listing title."`
+	Price            *float64 `name:"price" help:"Override listing price in KM."`
+	Description      string   `name:"description" help:"Override full listing description."`
+	ShortDescription string   `name:"short-description" help:"Override short summary description."`
+	State            string   `name:"state" help:"Override condition state: new or used."`
+	SkuNumber        string   `name:"sku" help:"Override seller SKU number."`
+	Attr             []string `name:"attr" help:"Override or add attribute CODE:VALUE (or ID:VALUE), repeatable."`
+	CopyImages       bool     `name:"copy-images" help:"Download and re-upload images from the source listing to the new draft."`
+	Publish          bool     `name:"publish" help:"Publish the cloned draft immediately after creation (and image copy)."`
+	DryRun           bool     `name:"dry-run" help:"Preview mapped ListingWriteInput and estimated category fee without mutating PIK."`
+	Yes              bool     `name:"yes" short:"y" help:"Confirm paid-category fee without interactive prompt."`
+	JSON             bool     `name:"json" help:"Emit JSON output."`
+}
+
+func (c *ListingsCloneCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	port.Configure(gateway, c.HTTPFlags.options())
+	sourceID, err := domain.ParseListingID(c.ID)
+	if err != nil {
+		return err
+	}
+	plan, err := service.PlanCloneListing(ctx, gateway, sourceID, service.CloneListingOptions{
+		Title:            c.Title,
+		Price:            c.Price,
+		Description:      c.Description,
+		ShortDescription: c.ShortDescription,
+		State:            c.State,
+		SkuNumber:        c.SkuNumber,
+		AttrSpecs:        c.Attr,
+		CopyImages:       c.CopyImages,
+		Publish:          c.Publish,
+		DryRun:           true,
+	})
+	if err != nil {
+		return err
+	}
+	if c.DryRun {
+		return printCloneResult(out, plan, c.JSON)
+	}
+	if _, ok := port.AsWriteGateway(gateway); !ok {
+		return fmt.Errorf("gateway does not support listing creation")
+	}
+	if plan.Fee.IsPaid {
+		prompt := fmt.Sprintf("Clone listing %d into paid category %q (id=%d, estimated fee %.2f KM)?",
+			sourceID, plan.CategoryName, plan.CategoryID, plan.Fee.EstimatedFee)
+		if err := confirmAction(c.Yes, prompt); err != nil {
+			return err
+		}
+	}
+	res, err := service.ExecuteCloneListing(ctx, gateway, plan)
+	if err != nil {
+		return err
+	}
+	return printCloneResult(out, res, c.JSON)
+}
+
+// ListingsRelistCmd relists an expired, finished, inactive, or hidden listing in one step.
+type ListingsRelistCmd struct {
+	HTTPFlags  `embed:""`
+	ID         string   `arg:"" help:"Expired, finished, inactive, or hidden listing ID or PIK article URL."`
+	Title      string   `name:"title" help:"Override listing title when relisting via clone-and-publish."`
+	Price      *float64 `name:"price" help:"Override listing price in KM when relisting via clone-and-publish."`
+	Attr       []string `name:"attr" help:"Override or add attribute CODE:VALUE (or ID:VALUE), repeatable."`
+	CopyImages bool     `name:"copy-images" default:"true" negatable:"" help:"Copy images from source listing when cloning (use --no-copy-images to skip)."`
+	DryRun     bool     `name:"dry-run" help:"Preview relist strategy, mapped ListingWriteInput, and estimated category fee without mutating PIK."`
+	Yes        bool     `name:"yes" short:"y" help:"Confirm paid-category fee without interactive prompt."`
+	JSON       bool     `name:"json" help:"Emit JSON output."`
+}
+
+func (c *ListingsRelistCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Writer) error {
+	port.Configure(gateway, c.HTTPFlags.options())
+	id, err := domain.ParseListingID(c.ID)
+	if err != nil {
+		return err
+	}
+	copyImages := c.CopyImages
+	plan, err := service.PlanRelistListing(ctx, gateway, id, service.RelistListingOptions{
+		Title:      c.Title,
+		Price:      c.Price,
+		AttrSpecs:  c.Attr,
+		CopyImages: &copyImages,
+		DryRun:     true,
+	})
+	if err != nil {
+		return err
+	}
+	if c.DryRun {
+		return printRelistResult(out, plan, c.JSON)
+	}
+	if _, ok := port.AsWriteGateway(gateway); !ok {
+		return fmt.Errorf("gateway does not support listing mutations")
+	}
+	if plan.Fee.IsPaid && plan.Strategy != service.RelistStrategyUnhide {
+		prompt := fmt.Sprintf("Relist listing %d (%s) in paid category %q (id=%d, estimated fee %.2f KM)?",
+			id, plan.Strategy, plan.CategoryName, plan.CategoryID, plan.Fee.EstimatedFee)
+		if err := confirmAction(c.Yes, prompt); err != nil {
+			return err
+		}
+	}
+	res, err := service.ExecuteRelistListing(ctx, gateway, plan)
+	if err != nil {
+		return err
+	}
+	return printRelistResult(out, res, c.JSON)
+}
+
+func printCloneResult(out io.Writer, res service.CloneListingResult, asJSON bool) error {
+	if asJSON {
+		return writeJSONDoc(out, res, true)
+	}
+	if res.DryRun {
+		fmt.Fprintf(out, "Dry-run clone preview for source listing %d:\n", res.SourceID)
+	} else {
+		fmt.Fprintf(out, "Cloned listing %d -> %d (status: %s)\n", res.SourceID, res.NewID, res.NewStatus)
+		if res.NewURL != "" {
+			fmt.Fprintf(out, "  URL:        %s\n", res.NewURL)
+		}
+	}
+	fmt.Fprintf(out, "  Title:      %s\n", res.MappedInput.Title)
+	if res.CategoryID > 0 {
+		if res.CategoryName != "" {
+			fmt.Fprintf(out, "  Category:   %s (%d)\n", res.CategoryName, res.CategoryID)
+		} else {
+			fmt.Fprintf(out, "  Category:   %d\n", res.CategoryID)
+		}
+	}
+	if res.MappedInput.Price != nil {
+		fmt.Fprintf(out, "  Price:      %.2f KM\n", *res.MappedInput.Price)
+	} else if res.MappedInput.PriceByAgreement != nil && *res.MappedInput.PriceByAgreement {
+		fmt.Fprintf(out, "  Price:      Po dogovoru\n")
+	}
+	fmt.Fprintf(out, "  Attributes: %d mapped\n", len(res.MappedInput.Attributes))
+	if res.Fee.IsPaid {
+		fmt.Fprintf(out, "  Est. fee:   %.2f %s (paid category)\n", res.Fee.EstimatedFee, res.Fee.Currency)
+	} else {
+		fmt.Fprintf(out, "  Est. fee:   0.00 KM (free category)\n")
+	}
+	if res.DryRun {
+		if res.CopyImages {
+			fmt.Fprintf(out, "  Images:     %d image(s) will be copied\n", len(res.SourceImages))
+		}
+		if res.Publish {
+			fmt.Fprintf(out, "  Publish:    yes (will publish after draft creation)\n")
+		}
+	} else if res.ImagesUploaded != nil {
+		fmt.Fprintf(out, "  Images:     %d uploaded\n", res.ImagesUploaded.Uploaded)
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(out, "  Warning:    %s\n", w)
+	}
+	return nil
+}
+
+func printRelistResult(out io.Writer, res service.RelistListingResult, asJSON bool) error {
+	if asJSON {
+		return writeJSONDoc(out, res, true)
+	}
+	if res.DryRun {
+		fmt.Fprintf(out, "Dry-run relist preview for listing %d (status: %s):\n", res.SourceID, res.SourceStatus)
+	} else {
+		fmt.Fprintf(out, "Relisted listing %d -> %d (strategy: %s, status: %s)\n", res.SourceID, res.ListingID, res.Strategy, res.Status)
+		if res.URL != "" {
+			fmt.Fprintf(out, "  URL:        %s\n", res.URL)
+		}
+	}
+	fmt.Fprintf(out, "  Strategy:   %s\n", res.Strategy)
+	if res.CategoryID > 0 {
+		if res.CategoryName != "" {
+			fmt.Fprintf(out, "  Category:   %s (%d)\n", res.CategoryName, res.CategoryID)
+		} else {
+			fmt.Fprintf(out, "  Category:   %d\n", res.CategoryID)
+		}
+	}
+	if res.Fee.IsPaid {
+		fmt.Fprintf(out, "  Est. fee:   %.2f %s (paid category)\n", res.Fee.EstimatedFee, res.Fee.Currency)
+	} else {
+		fmt.Fprintf(out, "  Est. fee:   0.00 KM (free category)\n")
+	}
+	if res.MappedInput != nil {
+		fmt.Fprintf(out, "  Title:      %s\n", res.MappedInput.Title)
+		if res.MappedInput.Price != nil {
+			fmt.Fprintf(out, "  Price:      %.2f KM\n", *res.MappedInput.Price)
+		}
+		fmt.Fprintf(out, "  Attributes: %d mapped\n", len(res.MappedInput.Attributes))
+		if res.DryRun && res.CopyImages {
+			fmt.Fprintf(out, "  Images:     %d image(s) will be copied\n", len(res.SourceImages))
+		}
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(out, "  Warning:    %s\n", w)
+	}
+	return nil
 }
