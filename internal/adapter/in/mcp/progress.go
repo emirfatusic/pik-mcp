@@ -167,3 +167,13 @@ func bulkProgressCallback(ctx context.Context, p *progressReporter, op string) f
 		p.Report(ctx, float64(done), float64(total), msg)
 	}
 }
+
+func autoRefreshProgressCallback(ctx context.Context, p *progressReporter) func(done, total int, item service.AutoRefreshOutcome) {
+	if !p.Enabled() {
+		return nil
+	}
+	return func(done, total int, item service.AutoRefreshOutcome) {
+		msg := fmt.Sprintf("auto_refresh %d/%d: listing %d (%s)", done, total, item.ListingID, item.Status)
+		p.Report(ctx, float64(done), float64(total), msg)
+	}
+}

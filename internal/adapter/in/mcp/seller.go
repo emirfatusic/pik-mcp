@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -125,6 +126,17 @@ type bulkPriceArgs struct {
 	Limit         int     `json:"limit,omitempty" jsonschema:"maximum number of listings to process (default 100, max 500)"`
 	Confirm       bool    `json:"confirm,omitempty" jsonschema:"false (default) returns a dry-run old->new price preview; set true to apply updates"`
 	StopOnError   bool    `json:"stop_on_error,omitempty" jsonschema:"stop immediately on the first failed update"`
+}
+
+type autoRefreshArgs struct {
+	MinAge       string `json:"min_age,omitempty" jsonschema:"minimum age since last bump before a listing is eligible, e.g. '24h' (default), '48h', or '7d'"`
+	ReserveFree  int    `json:"reserve_free,omitempty" jsonschema:"number of free refreshes to keep untouched for manual use (default 0)"`
+	MaxRefreshes int    `json:"max_refreshes,omitempty" jsonschema:"maximum number of listings to refresh in this pass (0 = unlimited up to free quota minus reserve_free)"`
+	CategoryIDs  []int  `json:"category_ids,omitempty" jsonschema:"optional category ID filter; only consider active listings in these categories"`
+	IncludeIDs   []int  `json:"include_ids,omitempty" jsonschema:"optional explicit listing IDs to consider"`
+	ExcludeIDs   []int  `json:"exclude_ids,omitempty" jsonschema:"optional listing IDs to never auto-refresh"`
+	Window       string `json:"window,omitempty" jsonschema:"optional local time-of-day window HH:MM-HH:MM (e.g. '08:00-21:00'); skips pass with zero API calls when outside window"`
+	DryRun       *bool  `json:"dry_run,omitempty" jsonschema:"preview eligible listings and planned refreshes without calling PUT /listings/:id/refresh (default true; set false to execute)"`
 }
 
 func runWithAuth[T any](ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
@@ -893,6 +905,101 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			})
 		})
 	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "auto_refresh_listings",
+		Title:       "Quota-aware auto-refresh listings",
+		Description: "Run a single quota-aware auto-refresh pass (same selection, pacing, and state tracking as `pik listings auto-refresh`). Bumps the stalest eligible active listings oldest-bumped first, strictly bounded by free_remaining - reserve_free (never spends paid PIK credits). Defaults to dry_run=true; set dry_run=false to execute refreshes.",
+		Annotations: writeOnceAnnotations("Quota-aware auto-refresh listings"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in autoRefreshArgs) (*mcpsdk.CallToolResult, service.AutoRefreshRunResult, error) {
+		dryRun := true
+		if in.DryRun != nil {
+			dryRun = *in.DryRun
+		}
+		var (
+			minAge      = service.DefaultAutoRefreshMinAge
+			windowStart string
+			windowEnd   string
+		)
+		return runWriteTool(ctx, gateway, req, "auto_refresh_listings", 0, func(*writeAuditMeta) error {
+			if _, ok := port.AsAccountGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support seller account queries")
+			}
+			if !dryRun {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing mutations")
+				}
+			}
+			if in.ReserveFree < 0 {
+				return fmt.Errorf("reserve_free cannot be negative")
+			}
+			if in.MaxRefreshes < 0 {
+				return fmt.Errorf("max_refreshes cannot be negative")
+			}
+			if strings.TrimSpace(in.MinAge) != "" {
+				d, err := domain.ParseAgeDuration(in.MinAge)
+				if err != nil {
+					return fmt.Errorf("invalid min_age %q: %w", in.MinAge, err)
+				}
+				if d < 0 {
+					return fmt.Errorf("min_age cannot be negative")
+				}
+				minAge = d
+			}
+			if strings.TrimSpace(in.Window) != "" {
+				var err error
+				windowStart, windowEnd, err = service.ParseTimeWindow(in.Window)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.AutoRefreshRunResult, error) {
+			if dryRun {
+				meta.outcome = "dry_run"
+			}
+			profile, statePath, err := resolveAutoRefreshTarget(c, gateway, req)
+			if err != nil {
+				return service.AutoRefreshRunResult{}, err
+			}
+			pr := newProgressReporter(req)
+			svc := service.NewAutoRefreshService(gateway)
+			return svc.RunOnce(c, service.AutoRefreshConfig{
+				Profile:     profile,
+				StatePath:   statePath,
+				MinAge:      minAge,
+				MaxPerRun:   in.MaxRefreshes,
+				ReserveFree: in.ReserveFree,
+				CategoryIDs: in.CategoryIDs,
+				IncludeIDs:  in.IncludeIDs,
+				ExcludeIDs:  in.ExcludeIDs,
+				WindowStart: windowStart,
+				WindowEnd:   windowEnd,
+				DryRun:      dryRun,
+				OnProgress:  autoRefreshProgressCallback(c, pr),
+			})
+		})
+	})
+}
+
+func resolveAutoRefreshTarget(ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest) (profile, statePath string, err error) {
+	var extra *mcpsdk.RequestExtra
+	if req != nil {
+		extra = req.Extra
+	}
+	if uid := watchOwnerForContext(ctx, extra); uid != ownerUserID {
+		path, pathErr := userAutoRefreshStatePath(uid)
+		if pathErr != nil {
+			return "", "", pathErr
+		}
+		return "default", path, nil
+	}
+	if ag, ok := port.AsAuthGateway(gateway); ok {
+		if st, err := ag.AuthStatus(ctx, false); err == nil && strings.TrimSpace(st.ActiveProfile) != "" {
+			return st.ActiveProfile, "", nil
+		}
+	}
+	return strings.TrimSpace(os.Getenv("PIK_PROFILE")), "", nil
 }
 
 func registerSimpleListingMutation(

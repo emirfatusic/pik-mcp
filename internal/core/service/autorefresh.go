@@ -44,8 +44,9 @@ type AutoRefreshConfig struct {
 	DryRun      bool
 	RPS         float64 // optional pacing for jittered sleep between bumps
 
-	Now   func() time.Time
-	Sleep func(ctx context.Context, d time.Duration) error
+	Now        func() time.Time
+	Sleep      func(ctx context.Context, d time.Duration) error
+	OnProgress func(done, total int, item AutoRefreshOutcome)
 }
 
 // AutoRefreshOutcome describes one planned, executed, or failed listing bump.
@@ -67,8 +68,10 @@ type AutoRefreshRunResult struct {
 	OutsideWindow  bool                 `json:"outside_window,omitempty"`
 	FreeLimit      int                  `json:"free_limit"`
 	FreeUsedBefore int                  `json:"free_used_before"`
+	FreeRemaining  int                  `json:"free_remaining"`
 	ReserveFree    int                  `json:"reserve_free,omitempty"`
 	Budget         int                  `json:"budget"`
+	EligibleCount  int                  `json:"eligible_count"`
 	Refreshed      []AutoRefreshOutcome `json:"refreshed"`
 	Skipped        int                  `json:"skipped"`
 	Errors         []AutoRefreshOutcome `json:"errors,omitempty"`
@@ -396,6 +399,11 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 	}
 	result.FreeLimit = limits.FreeLimit
 	result.FreeUsedBefore = limits.FreeCount
+	freeRemaining := limits.FreeLimit - limits.FreeCount
+	if freeRemaining < 0 {
+		freeRemaining = 0
+	}
+	result.FreeRemaining = freeRemaining
 
 	budget := ComputeAutoRefreshBudget(limits, cfg.ReserveFree, cfg.MaxPerRun)
 	result.Budget = budget
@@ -472,6 +480,8 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 		return eligible[i].ID < eligible[j].ID
 	})
 
+	result.EligibleCount = len(eligible)
+
 	toProcess := eligible
 	if len(toProcess) > budget {
 		result.Skipped += len(toProcess) - budget
@@ -484,6 +494,7 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 	}
 
 	// Step 5: Paced execution.
+	totalToProcess := len(toProcess)
 	for i, ad := range toProcess {
 		if err := ctx.Err(); err != nil {
 			result.StoppedReason = "cancelled"
@@ -492,13 +503,17 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 		}
 
 		if cfg.DryRun {
-			result.Refreshed = append(result.Refreshed, AutoRefreshOutcome{
+			outcome := AutoRefreshOutcome{
 				ListingID: ad.ID,
 				Title:     ad.Title,
 				URL:       ad.URL(),
 				Status:    "dry_run",
 				Message:   refreshDryRunMessage(ad.Date, now),
-			})
+			}
+			result.Refreshed = append(result.Refreshed, outcome)
+			if cfg.OnProgress != nil {
+				cfg.OnProgress(i+1, totalToProcess, outcome)
+			}
 			continue
 		}
 
@@ -516,13 +531,17 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 		res, err := wg.RefreshListing(ctx, ad.ID)
 		key := strconv.Itoa(ad.ID)
 		if err != nil {
-			result.Errors = append(result.Errors, AutoRefreshOutcome{
+			errOutcome := AutoRefreshOutcome{
 				ListingID: ad.ID,
 				Title:     ad.Title,
 				URL:       ad.URL(),
 				Status:    "error",
 				Error:     err.Error(),
-			})
+			}
+			result.Errors = append(result.Errors, errOutcome)
+			if cfg.OnProgress != nil {
+				cfg.OnProgress(i+1, totalToProcess, errOutcome)
+			}
 
 			if IsUnauthorizedError(err) {
 				result.AuthExpired = true
@@ -564,13 +583,25 @@ func (s *AutoRefreshService) RunOnce(ctx context.Context, cfg AutoRefreshConfig)
 		if msg == "" {
 			msg = "refreshed"
 		}
-		result.Refreshed = append(result.Refreshed, AutoRefreshOutcome{
+		outcome := AutoRefreshOutcome{
 			ListingID: ad.ID,
 			Title:     ad.Title,
 			URL:       ad.URL(),
 			Status:    "refreshed",
 			Message:   msg,
-		})
+		}
+		result.Refreshed = append(result.Refreshed, outcome)
+		if cfg.OnProgress != nil {
+			cfg.OnProgress(i+1, totalToProcess, outcome)
+		}
+	}
+
+	if !cfg.DryRun && len(result.Refreshed) > 0 {
+		rem := result.FreeLimit - result.FreeUsedBefore - len(result.Refreshed)
+		if rem < 0 {
+			rem = 0
+		}
+		result.FreeRemaining = rem
 	}
 
 	return result, nil

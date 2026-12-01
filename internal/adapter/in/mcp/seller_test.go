@@ -116,8 +116,8 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 48 {
-		t.Fatalf("expected 48 tools with EnableWrites=true, got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 49 {
+		t.Fatalf("expected 49 tools with EnableWrites=true, got %d", len(toolsRes.Tools))
 	}
 
 	annByName := make(map[string]*mcpsdk.ToolAnnotations, len(toolsRes.Tools))
@@ -133,7 +133,7 @@ func TestMCPSellerAccountAndWriteTools(t *testing.T) {
 			t.Errorf("tool %s must be DestructiveHint=true, ReadOnlyHint=false: %+v", name, a)
 		}
 	}
-	for _, name := range []string{"create_listing", "upload_listing_images", "refresh_listing", "refresh_listings_bulk"} {
+	for _, name := range []string{"create_listing", "upload_listing_images", "refresh_listing", "refresh_listings_bulk", "auto_refresh_listings"} {
 		a := annByName[name]
 		if a.ReadOnlyHint || a.IdempotentHint || (a.DestructiveHint != nil && *a.DestructiveHint) {
 			t.Errorf("tool %s expected non-idempotent non-destructive write annotations: %+v", name, a)
@@ -263,8 +263,8 @@ func TestMCPStdioEnableWritesFlagAndEnv(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListTools: %v", err)
 			}
-			if len(toolsRes.Tools) != 48 {
-				t.Fatalf("expected 48 tools with %s, got %d", tc.name, len(toolsRes.Tools))
+			if len(toolsRes.Tools) != 49 {
+				t.Fatalf("expected 49 tools with %s, got %d", tc.name, len(toolsRes.Tools))
 			}
 		})
 	}

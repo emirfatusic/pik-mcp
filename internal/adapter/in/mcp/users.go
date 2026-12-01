@@ -462,3 +462,15 @@ func userWatchPath(userID string) (string, error) {
 	}
 	return filepath.Join(dir, "users", id, "watches.json"), nil
 }
+
+func userAutoRefreshStatePath(userID string) (string, error) {
+	id, err := validateMultiUserID(userID)
+	if err != nil {
+		return "", err
+	}
+	dir, err := mcpConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "users", id, "autorefresh-state.json"), nil
+}

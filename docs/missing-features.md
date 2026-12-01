@@ -22,9 +22,8 @@ The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/p
 Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not yet exposed through the MCP tools (`internal/adapter/in/mcp/`):
 
 ### Seller Automation
-- **Bulk lifecycle operations:** MCP exposes `refresh_listings_bulk` and `update_prices_bulk`; CLI additionally supports bulk `hide`, `unhide`, `finish`, `delete`, and `discount set`. → [Task 10](tasks/10-mcp-seller-bulk-lifecycle.md)
+- **Bulk lifecycle operations:** MCP exposes `refresh_listings_bulk`, `auto_refresh_listings`, and `update_prices_bulk`; CLI additionally supports bulk `hide`, `unhide`, `finish`, `delete`, and `discount set`. → [Task 10](tasks/10-mcp-seller-bulk-lifecycle.md)
 - **Catalog sync:** `pik listings sync` (CSV/JSON/JSONL SKU-based diff & apply) has no MCP equivalent. → [Task 11](tasks/11-mcp-seller-catalog-sync.md)
-- **Quota-aware auto-refresh:** `pik listings auto-refresh` has no MCP equivalent. → [Task 12](tasks/12-mcp-seller-auto-refresh.md)
 
 ### Saved Watches
 - **History pruning, in-place editing & alerts:** No `watch_prune` tool (CLI has `pik watch prune --older-than`), no in-place watch update without `force=true`, and no webhook/alert configuration via MCP. → [Task 13](tasks/13-mcp-watch-prune-and-edit.md)
@@ -33,7 +32,7 @@ Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not
 
 ## 3. MCP Protocol Capabilities
 
-All core MCP protocol primitives are now implemented: 48 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
+All core MCP protocol primitives are now implemented: 49 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
 
 ---
 
