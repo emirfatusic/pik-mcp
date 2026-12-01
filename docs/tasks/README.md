@@ -4,7 +4,6 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 
 | # | Task | Area | Status |
 | :--- | :--- | :--- | :--- |
-| 01 | [OLX.ba Direct Messaging & Public Q&A](01-olx-messaging-and-qa.md) | OLX.ba Platform | `todo` |
 | 02 | [Native OLX.ba Favorites & Followed Sellers](02-olx-favorites-and-follows.md) | OLX.ba Platform | `todo` |
 | 03 | [Orders, Offers & OLX Delivery (*Brza dostava*)](03-olx-delivery-orders-and-offers.md) | OLX.ba Platform | `todo` |
 | 04 | [Seller & Buyer Reviews (*Dojmovi*)](04-olx-reviews-and-ratings.md) | OLX.ba Platform | `todo` |

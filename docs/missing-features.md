@@ -6,9 +6,8 @@ This document tracks features not yet implemented in `pik-mcp` (as of `v0.3.0`),
 
 ## 1. OLX.ba / PIK.ba Platform Features
 
-The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/pik/`) currently cover search, taxonomy/discovery, public profiles, account quotas, and listing CRUD/media/discounts/sponsorships. Not yet integrated:
+The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/pik/`) currently cover search, taxonomy/discovery, public profiles, account quotas, listing CRUD/media/discounts/sponsorships, direct messaging, and public listing Q&A (`pitanja`). Not yet integrated:
 
-- **Messaging & Q&A:** Reading/sending direct messages (buyer–seller chat) and reading/answering public listing questions (`pitanja`). → [Task 01](tasks/01-olx-messaging-and-qa.md)
 - **Favorites & Follows:** Accessing or modifying OLX.ba's native saved/bookmarked listings, server-side saved searches, or followed sellers/shops. → [Task 02](tasks/02-olx-favorites-and-follows.md)
 - **Orders & OLX Delivery (*Brza dostava*):** Viewing, creating, or managing delivery orders, shipping labels, or buyer offers. → [Task 03](tasks/03-olx-delivery-orders-and-offers.md)
 - **Reviews & Ratings (*Dojmovi*):** Reading seller/buyer review history or leaving feedback after a transaction. → [Task 04](tasks/04-olx-reviews-and-ratings.md)
@@ -24,7 +23,7 @@ All core CLI capabilities now have MCP tool parity across search, discovery, wat
 
 ## 3. MCP Protocol Capabilities
 
-All core MCP protocol primitives are now implemented: 56 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
+All core MCP protocol primitives are now implemented: 63 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
 
 ---
 

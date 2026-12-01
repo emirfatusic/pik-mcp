@@ -2206,8 +2206,10 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	registerCompareTools(server, gateway)
 	registerWatchTools(server, gateway, subs)
 	registerAccountReadTools(server, gateway)
+	registerMessagingReadTools(server, gateway)
 	if opts.EnableWrites {
 		registerSellerWriteTools(server, gateway)
+		registerMessagingWriteTools(server, gateway)
 	}
 
 	return server

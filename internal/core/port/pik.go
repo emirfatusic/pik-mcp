@@ -277,6 +277,44 @@ func AsWriteGateway(gateway PikGateway) (PikWriteGateway, bool) {
 	return wg, ok
 }
 
+// PikMessagingGateway is an optional outbound port covering authenticated
+// buyer-seller direct message conversations.
+type PikMessagingGateway interface {
+	// ListConversations returns one page of direct message conversations.
+	// filter may be "" / "inbox" (GET /conversations) or "saved" (GET /conversations/saved).
+	// When query is non-empty, searches conversations via GET /conversations/search?q=.
+	ListConversations(ctx context.Context, filter string, query string, page int) (domain.ConversationList, error)
+	// ListMessages returns one page of messages in a conversation via GET /conversations/:id/messages.
+	ListMessages(ctx context.Context, conversationID int, page int) (domain.MessageThread, error)
+	// SendMessage sends a direct message via POST /message.
+	SendMessage(ctx context.Context, input domain.SendMessageInput) (domain.DirectMessage, error)
+	// MarkConversationSeen marks a conversation as read via POST /conversations/:id/seen.
+	MarkConversationSeen(ctx context.Context, conversationID int) error
+}
+
+// AsMessagingGateway returns gateway as PikMessagingGateway when supported.
+func AsMessagingGateway(gateway PikGateway) (PikMessagingGateway, bool) {
+	mg, ok := gateway.(PikMessagingGateway)
+	return mg, ok
+}
+
+// PikQAGateway is an optional outbound port covering public listing questions
+// and seller replies (pitanja).
+type PikQAGateway interface {
+	// ListListingQuestions returns one page of public questions for a listing
+	// via GET /listings/:id/questions.
+	ListListingQuestions(ctx context.Context, listingID int, page int) (domain.ListingQuestionsPage, error)
+	// PostListingQuestion posts a new public question (ParentID == 0) or a
+	// seller reply (ParentID > 0) via POST /listings/:id/questions.
+	PostListingQuestion(ctx context.Context, input domain.PostQuestionInput) (domain.ListingQuestion, error)
+}
+
+// AsQAGateway returns gateway as PikQAGateway when supported.
+func AsQAGateway(gateway PikGateway) (PikQAGateway, bool) {
+	qg, ok := gateway.(PikQAGateway)
+	return qg, ok
+}
+
 // Credentials holds user-supplied PIK sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string

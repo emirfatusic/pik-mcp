@@ -37,6 +37,8 @@ type CLI struct {
 	MyListings MyListingsCmd `cmd:"" help:"List your own PIK listings across active, finished, inactive, expired, or hidden states."`
 	Limits     LimitsCmd     `cmd:"" help:"Show posting segment quotas and ad-refresh limits."`
 	Listings   ListingsCmd   `cmd:"" help:"Create, update, publish, manage images, discount, sponsor, or delete your listings."`
+	Messages   MessagesCmd   `cmd:"" help:"List, read, and send OLX.ba direct messages."`
+	Questions  QuestionsCmd  `cmd:"" help:"List, ask, and reply to public listing questions (pitanja)."`
 	Login      LoginCmd      `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
 	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved PIK token."`
 	Auth       AuthCmd       `cmd:"" help:"Inspect PIK authentication status."`
@@ -54,6 +56,7 @@ var commands = map[string]bool{
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
+	"messages": true, "questions": true,
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
 	"version": true, "update": true,
