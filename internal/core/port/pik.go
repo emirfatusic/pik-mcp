@@ -338,6 +338,21 @@ func AsFavoritesGateway(gateway PikGateway) (PikFavoritesGateway, bool) {
 	return fg, ok
 }
 
+// PikReviewsGateway is an optional outbound port covering public seller and
+// buyer review history (dojmovi).
+type PikReviewsGateway interface {
+	// UserReviews returns one page of public reviews for username via
+	// GET /users/:username/feedbacks. rating may be "" (all), "positive",
+	// "neutral", or "negative".
+	UserReviews(ctx context.Context, username string, rating string, page int) (domain.UserReviewsPage, error)
+}
+
+// AsReviewsGateway returns gateway as PikReviewsGateway when supported.
+func AsReviewsGateway(gateway PikGateway) (PikReviewsGateway, bool) {
+	rg, ok := gateway.(PikReviewsGateway)
+	return rg, ok
+}
+
 // Credentials holds user-supplied PIK sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string
