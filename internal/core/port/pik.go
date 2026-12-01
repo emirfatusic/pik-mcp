@@ -353,6 +353,41 @@ func AsReviewsGateway(gateway PikGateway) (PikReviewsGateway, bool) {
 	return rg, ok
 }
 
+// PikOrdersGateway is an optional outbound port covering OLX Delivery
+// (Brza dostava) orders, tracking status, and order confirmation/cancellation.
+type PikOrdersGateway interface {
+	// ListOrders returns one page of OLX Delivery orders via GET /delivery.
+	// role may be "" (all), "buying" (outgoing), or "selling" (incoming).
+	ListOrders(ctx context.Context, role string, page int) (domain.OrdersPage, error)
+	// GetOrder fetches a single delivery order by ID.
+	GetOrder(ctx context.Context, orderID int) (domain.DeliveryOrder, error)
+	// ConfirmOrder accepts/confirms an incoming order via POST /delivery/:id/confirm.
+	ConfirmOrder(ctx context.Context, orderID int) (domain.OrderMutationResult, error)
+	// CancelOrder cancels an order via POST /delivery/:id/cancel.
+	CancelOrder(ctx context.Context, orderID int, reason string) (domain.OrderMutationResult, error)
+}
+
+// AsOrdersGateway returns gateway as PikOrdersGateway when supported.
+func AsOrdersGateway(gateway PikGateway) (PikOrdersGateway, bool) {
+	og, ok := gateway.(PikOrdersGateway)
+	return og, ok
+}
+
+// PikAnalyticsGateway is an optional outbound port covering authenticated
+// per-listing engagement analytics and PIK credit ledger transaction history.
+type PikAnalyticsGateway interface {
+	// ListingAnalytics returns engagement analytics for a listing via GET /listings/:id/analytics.
+	ListingAnalytics(ctx context.Context, listingID int) (domain.ListingAnalytics, error)
+	// CreditTransactions returns one page of PIK credit ledger entries via GET /credit-logs.
+	CreditTransactions(ctx context.Context, page int) (domain.CreditTransactionsPage, error)
+}
+
+// AsAnalyticsGateway returns gateway as PikAnalyticsGateway when supported.
+func AsAnalyticsGateway(gateway PikGateway) (PikAnalyticsGateway, bool) {
+	ag, ok := gateway.(PikAnalyticsGateway)
+	return ag, ok
+}
+
 // Credentials holds user-supplied PIK sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string

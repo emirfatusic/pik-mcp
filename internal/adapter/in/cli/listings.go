@@ -33,6 +33,7 @@ type ListingsCmd struct {
 	Discount     ListingsDiscountCmd     `cmd:"" help:"Set or finish a listing discount."`
 	Sponsor      ListingsSponsorCmd      `cmd:"" help:"Check sponsorship price or sponsor a listing (spends real PIK credits)."`
 	Sync         ListingsSyncCmd         `cmd:"" help:"Synchronize a CSV/JSON/JSONL catalog sheet against your listings by SKU."`
+	Stats        ListingsStatsCmd        `cmd:"" help:"Show per-listing engagement analytics (views, platforms, sources, keywords)."`
 	PriceSuggest ListingsPriceSuggestCmd `cmd:"" name:"price-suggest" help:"Suggest competitive and fast-sale asking prices using live PIK market benchmarks."`
 }
 
