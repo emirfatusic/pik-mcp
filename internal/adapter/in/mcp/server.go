@@ -683,7 +683,7 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		page = 1
 	}
 	if in.FastCount {
-		_, stats, err := fetchMCPSearch(liveCtx, gateway, q, categoryIDs, keywords, page, false, 1)
+		_, stats, err := fetchMCPSearch(liveCtx, gateway, q, categoryIDs, keywords, page, false, 1, nil)
 		if err != nil {
 			return domain.SearchDocument{}, err
 		}
@@ -720,7 +720,31 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		maxPages = 50
 	}
 
-	ads, stats, err := fetchMCPSearch(liveCtx, gateway, q, categoryIDs, keywords, page, in.AllPages, maxPages)
+	pr := progressFromContext(ctx)
+	excludeTitle := append([]string{}, in.ExcludeTitle...)
+	excludeTitle = append(excludeTitle, in.ExcludeKeywords...)
+	descExcludes := append([]string{}, in.DescExcludes...)
+	descExcludes = append(descExcludes, in.ExcludeKeywords...)
+	requireList := splitRequireList(in.Require)
+	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil ||
+		in.HasDescription || in.Delivery || len(requireList) > 0 ||
+		len(in.DescContains) > 0 || len(descExcludes) > 0 || catFilters.NeedDetails
+	needDetails := needFullDetails || in.IncludeSnippets
+
+	var onPage func(pagesFetched, plannedPages, adsFetched int)
+	if pr.Enabled() && (in.AllPages || len(categoryIDs) > 1 || len(keywords) > 1) {
+		onPage = func(pagesFetched, plannedPages, adsFetched int) {
+			total := 0.0
+			msg := fmt.Sprintf("fetched page %d (%d listings)", pagesFetched, adsFetched)
+			if !needDetails && plannedPages > 0 {
+				total = float64(plannedPages)
+				msg = fmt.Sprintf("fetched page %d/%d (%d listings)", pagesFetched, plannedPages, adsFetched)
+			}
+			pr.Report(ctx, float64(pagesFetched), total, msg)
+		}
+	}
+
+	ads, stats, err := fetchMCPSearch(liveCtx, gateway, q, categoryIDs, keywords, page, in.AllPages, maxPages, onPage)
 	if err != nil {
 		return domain.SearchDocument{}, err
 	}
@@ -739,12 +763,6 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	if err != nil {
 		return domain.SearchDocument{}, err
 	}
-
-	excludeTitle := append([]string{}, in.ExcludeTitle...)
-	excludeTitle = append(excludeTitle, in.ExcludeKeywords...)
-	descExcludes := append([]string{}, in.DescExcludes...)
-	descExcludes = append(descExcludes, in.ExcludeKeywords...)
-	requireList := splitRequireList(in.Require)
 
 	filters := domain.ListingFilters{
 		Availability:     availability,
@@ -888,10 +906,6 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		ads[i].Enrich()
 	}
 	var hydrated map[int]*domain.ListingDetail
-	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil ||
-		in.HasDescription || in.Delivery || len(requireList) > 0 ||
-		len(in.DescContains) > 0 || len(descExcludes) > 0 || catFilters.NeedDetails
-	needDetails := needFullDetails || in.IncludeSnippets
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
 		// On PIK, date >= created_at, so cards bumped before created_since cannot be created on/after created_since.
@@ -920,7 +934,17 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			docWarnings = append(docWarnings, fmt.Sprintf("detail verification capped at first %d of %d matched listings", maxHydrate, len(ads)))
 		}
 		if len(toHydrate) > 0 {
-			hydrated = service.HydrateDetails(liveCtx, gateway, toHydrate, 4, nil, nil)
+			var hydrateProgress func(done, total int)
+			if pr.Enabled() {
+				base := pr.Current()
+				total := base + float64(len(toHydrate))
+				hydrateProgress = func(_, n int) {
+					pr.StepFunc(ctx, total, func(step float64) string {
+						return fmt.Sprintf("hydrating listing details (%d/%d)", int(step-base), n)
+					})
+				}
+			}
+			hydrated = service.HydrateDetails(liveCtx, gateway, toHydrate, 4, hydrateProgress, nil)
 			for id, d := range hydrated {
 				if isEmptyMCPStubDetail(d) {
 					delete(hydrated, id)
@@ -942,7 +966,17 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			}
 		}
 		if len(missing) > 0 && len(missing) <= maxAutoAreaHydrate {
-			extra := service.HydrateDetails(liveCtx, gateway, missing, 2, nil, nil)
+			var areaProgress func(done, total int)
+			if pr.Enabled() {
+				base := pr.Current()
+				total := base + float64(len(missing))
+				areaProgress = func(_, n int) {
+					pr.StepFunc(ctx, total, func(step float64) string {
+						return fmt.Sprintf("hydrating real-estate area details (%d/%d)", int(step-base), n)
+					})
+				}
+			}
+			extra := service.HydrateDetails(liveCtx, gateway, missing, 2, areaProgress, nil)
 			if len(extra) > 0 {
 				if hydrated == nil {
 					hydrated = extra
@@ -1085,6 +1119,7 @@ func fetchMCPSearch(
 	startPage int,
 	allPages bool,
 	maxPages int,
+	onPage func(pagesFetched, plannedPages, adsFetched int),
 ) ([]domain.Ad, domain.PageStats, error) {
 	kws := keywords
 	if len(kws) == 0 {
@@ -1101,11 +1136,12 @@ func fetchMCPSearch(
 		}
 	}
 
-	fetchOne := func(q domain.SearchQuery, limit int) ([]domain.Ad, domain.PageStats, error) {
+	fetchOne := func(q domain.SearchQuery, limit int, report func(pagesFetched, plannedPages, adsFetched int)) ([]domain.Ad, domain.PageStats, error) {
 		page := startPage
 		var ads []domain.Ad
 		stats := domain.PageStats{CurrentPage: page, PerPage: q.PerPage}
 		pages := 0
+		planned := 0
 		for {
 			q.Page = page
 			res, err := gateway.SearchAds(ctx, q)
@@ -1126,6 +1162,20 @@ func fetchMCPSearch(
 				if stats.PerPage == 0 {
 					stats.PerPage = q.PerPage
 				}
+				if allPages && stats.Pages > 0 {
+					planned = stats.Pages - startPage + 1
+					if planned < 1 {
+						planned = 1
+					}
+					if planned > limit {
+						planned = limit
+					}
+				} else if !allPages {
+					planned = 1
+				}
+			}
+			if report != nil {
+				report(pages, planned, len(ads))
 			}
 			if !allPages || pages >= limit {
 				break
@@ -1148,7 +1198,7 @@ func fetchMCPSearch(
 		sub := base
 		sub.CategoryID = cats[0]
 		sub.Keyword = kws[0]
-		return fetchOne(sub, maxPages)
+		return fetchOne(sub, maxPages, onPage)
 	}
 
 	const maxTotalPages = 50
@@ -1173,7 +1223,15 @@ func fetchMCPSearch(
 			sub := base
 			sub.CategoryID = cat
 			sub.Keyword = kw
-			ads, subStats, err := fetchOne(sub, subLimit)
+			var subReport func(pagesFetched, plannedPages, adsFetched int)
+			if onPage != nil {
+				pagesBefore := totalPagesFetched
+				adsBefore := len(merged)
+				subReport = func(subPages, _, subAds int) {
+					onPage(pagesBefore+subPages, 0, adsBefore+subAds)
+				}
+			}
+			ads, subStats, err := fetchOne(sub, subLimit, subReport)
 			if err != nil {
 				return nil, stats, err
 			}
@@ -1358,6 +1416,13 @@ func runMCPDeals(ctx context.Context, gateway port.PikGateway, in dealsArgs) (do
 		}
 	}
 
+	var dealsProgress func(string)
+	if pr := progressFromContext(ctx); pr.Enabled() {
+		dealsProgress = func(msg string) {
+			pr.Step(ctx, 0, msg)
+		}
+	}
+
 	outcome, err := service.FindDealsWithMeta(ctx, gateway, service.DealsRequest{
 		Keyword:             in.Keyword,
 		CategoryIDs:         catIDs,
@@ -1410,6 +1475,7 @@ func runMCPDeals(ctx context.Context, gateway port.PikGateway, in dealsArgs) (do
 		Fresh:               fresh,
 		TimeBudget:          mcpDealsTimeBudget,
 		MaxBenchmarkQueries: mcpDealsMaxBenchmarkQueries,
+		OnProgress:          dealsProgress,
 	})
 	if err != nil {
 		return domain.DealsDocument{}, err
@@ -1733,7 +1799,8 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,
 		Annotations: readOnlyAnnotations("Search PIK listings"),
 		Meta:        uiToolMeta(searchGalleryUIURI),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, any, error) {
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in searchArgs) (*mcpsdk.CallToolResult, any, error) {
+		ctx = withProgressReporter(ctx, newProgressReporter(req))
 		doc, err := runMCPSearch(ctx, gateway, in)
 		if err != nil {
 			return nil, nil, formatToolError(err)
@@ -2085,13 +2152,14 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 			"Heavy operation: runs sequentially (max 1 concurrent call) with an ~18s time budget and request caps (returns partial=true if cut short). " +
 			"Do NOT call find_deals in parallel; combine filters or call sequentially.",
 		Annotations: readOnlyAnnotations("Find below-market deals"),
-	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in dealsArgs) (*mcpsdk.CallToolResult, domain.DealsDocument, error) {
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in dealsArgs) (*mcpsdk.CallToolResult, domain.DealsDocument, error) {
 		select {
 		case dealsSem <- struct{}{}:
 			defer func() { <-dealsSem }()
 		case <-ctx.Done():
 			return nil, domain.DealsDocument{}, formatToolError(ctx.Err())
 		}
+		ctx = withProgressReporter(ctx, newProgressReporter(req))
 		doc, err := runMCPDeals(ctx, gateway, in)
 		if err != nil {
 			return nil, domain.DealsDocument{}, formatToolError(err)

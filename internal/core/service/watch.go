@@ -326,6 +326,7 @@ type WatchRunOptions struct {
 	Now          func() time.Time
 	HistoryStore *WatchHistoryStore
 	Verbose      bool
+	OnProgress   func(done, total int, watchName string)
 }
 
 // RunWatch executes one named watch, computes diffs against its last snapshot,
@@ -372,7 +373,8 @@ func RunAllWatches(ctx context.Context, gateway port.PikGateway, store *WatchSto
 		Watches:       make([]domain.WatchRunResult, 0, len(entries)),
 		Events:        make([]domain.WatchEvent, 0),
 	}
-	for _, entry := range entries {
+	total := len(entries)
+	for i, entry := range entries {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
@@ -382,10 +384,16 @@ func RunAllWatches(ctx context.Context, gateway port.PikGateway, store *WatchSto
 				Watch: entry.Name,
 				Error: err.Error(),
 			})
+			if opts.OnProgress != nil {
+				opts.OnProgress(i+1, total, entry.Name)
+			}
 			continue
 		}
 		out.Watches = append(out.Watches, res)
 		out.Events = append(out.Events, res.Events...)
+		if opts.OnProgress != nil {
+			opts.OnProgress(i+1, total, entry.Name)
+		}
 	}
 	return out, nil
 }

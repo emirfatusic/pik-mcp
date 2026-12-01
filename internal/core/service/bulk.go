@@ -105,6 +105,18 @@ func (s BulkSummary) MutationCount() int {
 	return n
 }
 
+func combineBulkHooks(onItem func(BulkItemResult), onProgress func(done, total int, item BulkItemResult), total int) func(BulkItemResult) {
+	if onProgress == nil {
+		return onItem
+	}
+	return func(item BulkItemResult) {
+		if onItem != nil {
+			onItem(item)
+		}
+		onProgress(item.Index+1, total, item)
+	}
+}
+
 // BulkRefreshOptions configures BulkRefresh.
 type BulkRefreshOptions struct {
 	FreeOnly      bool
@@ -116,6 +128,7 @@ type BulkRefreshOptions struct {
 	StopOnError   bool
 	Now           func() time.Time
 	OnItem        func(BulkItemResult)
+	OnProgress    func(done, total int, item BulkItemResult)
 }
 
 // BulkRefresh bumps eligible active listings oldest-bumped first, strictly
@@ -181,6 +194,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 		return eligible[i].ID < eligible[j].ID
 	})
 
+	itemHook := combineBulkHooks(opts.OnItem, opts.OnProgress, len(eligible))
 	quotaExhausted := false
 	for i, ad := range eligible {
 		if opts.Limit > 0 && i >= opts.Limit {
@@ -190,7 +204,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 				Action:    "skip",
 				Status:    "skipped",
 				Message:   fmt.Sprintf("limit reached (%d)", opts.Limit),
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 		if opts.FreeOnly && i >= remainingFree {
@@ -200,7 +214,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 				Action:    "skip",
 				Status:    "skipped",
 				Message:   "free quota exhausted",
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -211,7 +225,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 				Action:    "refresh",
 				Status:    "dry_run",
 				Message:   refreshDryRunMessage(ad.Date, now),
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -222,7 +236,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 				Action:    "skip",
 				Status:    "skipped",
 				Message:   "stopped: quota or credit limit reached",
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -239,7 +253,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 				Action:    "refresh",
 				Status:    "failed",
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if isQuotaOrCreditError(err) {
 				quotaExhausted = true
 				summary.addWarning("stopped remaining refreshes after quota/credit error from PIK API")
@@ -261,7 +275,7 @@ func BulkRefresh(ctx context.Context, gateway port.PikGateway, opts BulkRefreshO
 			Action:    "refresh",
 			Status:    "ok",
 			Message:   msg,
-		}, opts.OnItem)
+		}, itemHook)
 	}
 
 	return summary, nil
@@ -278,6 +292,7 @@ type BulkPriceOptions struct {
 	DryRun        bool
 	StopOnError   bool
 	OnItem        func(BulkItemResult)
+	OnProgress    func(done, total int, item BulkItemResult)
 }
 
 // BulkPriceUpdate adjusts the price of multiple listings at once by percentage,
@@ -330,10 +345,12 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 	}
 
 	var targets []priceTarget
+	var itemHook func(BulkItemResult)
 	if len(ids) > 0 && opts.CategoryID <= 0 && strings.TrimSpace(opts.TitleContains) == "" {
 		if len(ids) > limit {
 			ids = ids[:limit]
 		}
+		itemHook = combineBulkHooks(opts.OnItem, opts.OnProgress, len(ids))
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				summary.Cancelled = true
@@ -346,7 +363,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 					Action:    "error",
 					Status:    "failed",
 					Error:     fmt.Sprintf("loading listing %d: %v", id, err),
-				}, opts.OnItem)
+				}, itemHook)
 				if opts.StopOnError {
 					return summary, nil
 				}
@@ -393,6 +410,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 				break
 			}
 		}
+		itemHook = combineBulkHooks(opts.OnItem, opts.OnProgress, len(targets))
 	}
 
 	for _, t := range targets {
@@ -407,7 +425,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 				Action:    "skip",
 				Status:    "skipped",
 				Message:   "listing has no numeric price",
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -430,7 +448,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 				Status:    "skipped",
 				OldPrice:  &old,
 				Message:   fmt.Sprintf("computed price %.2f KM is not positive", nextPrice),
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -445,7 +463,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 				OldPrice:  &old,
 				NewPrice:  &np,
 				Message:   "price unchanged",
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -458,7 +476,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 				OldPrice:  &old,
 				NewPrice:  &np,
 				Message:   fmt.Sprintf("would update price %.2f -> %.2f KM", old, np),
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -472,7 +490,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 				OldPrice:  &old,
 				NewPrice:  &np,
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
 				break
 			}
@@ -486,7 +504,7 @@ func BulkPriceUpdate(ctx context.Context, gateway port.PikGateway, opts BulkPric
 			OldPrice:  &old,
 			NewPrice:  &np,
 			Message:   fmt.Sprintf("updated price %.2f -> %.2f KM", old, np),
-		}, opts.OnItem)
+		}, itemHook)
 	}
 
 	return summary, nil

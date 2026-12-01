@@ -606,6 +606,9 @@ func FindDealsWithMeta(ctx context.Context, gateway port.PikGateway, req DealsRe
 				}
 				group = append(group, ad)
 			}
+			if req.OnProgress != nil {
+				req.OnProgress(fmt.Sprintf("collecting candidates: fetched page %d (%d listings so far)...", outcome.PagesFetched, len(seen)))
+			}
 			if sr.Meta.LastPage <= 0 || page >= sr.Meta.LastPage || len(sr.Ads) == 0 {
 				break
 			}

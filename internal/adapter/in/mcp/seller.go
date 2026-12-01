@@ -848,6 +848,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			if !in.Confirm {
 				meta.outcome = "dry_run"
 			}
+			pr := newProgressReporter(req)
 			return service.BulkRefresh(c, gateway, service.BulkRefreshOptions{
 				FreeOnly:      freeOnly,
 				CategoryID:    in.CategoryID,
@@ -856,6 +857,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 				Limit:         in.Limit,
 				DryRun:        !in.Confirm,
 				StopOnError:   in.StopOnError,
+				OnProgress:    bulkProgressCallback(c, pr, "refresh"),
 			})
 		})
 	})
@@ -877,6 +879,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			if !in.Confirm {
 				meta.outcome = "dry_run"
 			}
+			pr := newProgressReporter(req)
 			return service.BulkPriceUpdate(c, gateway, service.BulkPriceOptions{
 				IDs:           in.IDs,
 				CategoryID:    in.CategoryID,
@@ -886,6 +889,7 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 				Limit:         in.Limit,
 				DryRun:        !in.Confirm,
 				StopOnError:   in.StopOnError,
+				OnProgress:    bulkProgressCallback(c, pr, "price_update"),
 			})
 		})
 	})

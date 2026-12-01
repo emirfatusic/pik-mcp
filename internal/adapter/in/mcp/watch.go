@@ -318,10 +318,16 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		if err != nil {
 			return nil, nil, formatToolError(err)
 		}
+		pr := newProgressReporter(req)
 		opts := service.WatchRunOptions{
 			MinDiscount: in.MinDiscount,
 		}
 		if in.All {
+			if pr.Enabled() {
+				opts.OnProgress = func(done, total int, watchName string) {
+					pr.Report(ctx, float64(done), float64(total), fmt.Sprintf("evaluated watch %d/%d: %s", done, total, watchName))
+				}
+			}
 			res, err := service.RunAllWatches(ctx, gateway, store, opts)
 			if err != nil {
 				return nil, nil, formatToolError(err)

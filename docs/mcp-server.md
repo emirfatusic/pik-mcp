@@ -140,6 +140,17 @@ Reusable MCP prompts (`prompts/list`, `prompts/get`) let clients like Claude Des
 
 MCP Apps-capable hosts (e.g. Claude Desktop/Web, ChatGPT, VS Code) render these views inline; CLI clients (Claude Code, Codex) ignore `_meta.ui` and continue using the structured JSON output.
 
+### Progress Notifications
+
+When an MCP client supplies `_meta.progressToken` on a tool call, long-running tools emit monotonically increasing `notifications/progress` updates (with `total` when known and a short status `message`):
+
+- `search_listings` — per page fetched when `all_pages=true` (or multi-target/OR queries) and per listing hydrated when `verify_details=true`, `include_snippets=true`, or detail-level filters/area hydration run.
+- `find_deals` — during candidate page collection, candidate hydration, market benchmarking, and top-deal detail verification.
+- `watch_run` — per watch evaluated when `all=true`.
+- `refresh_listings_bulk` and `update_prices_bulk` — per listing processed.
+
+Calls without `_meta.progressToken` skip notification emission with zero overhead.
+
 ### Seller Write Tools (16 Tools — Opt-In Only)
 
 Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope when using OAuth):
