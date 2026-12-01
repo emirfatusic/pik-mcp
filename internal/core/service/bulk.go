@@ -1006,12 +1006,14 @@ type CatalogRow struct {
 
 // SyncCatalogOptions configures SyncCatalog.
 type SyncCatalogOptions struct {
-	Rows         []CatalogRow
-	Publish      bool
-	AllowPublish bool
-	DryRun       bool
-	StopOnError  bool
-	OnItem       func(BulkItemResult)
+	Rows          []CatalogRow
+	Publish       bool
+	AllowPublish  bool
+	FinishMissing bool
+	DryRun        bool
+	StopOnError   bool
+	OnItem        func(BulkItemResult)
+	OnProgress    func(done, total int, item BulkItemResult)
 }
 
 type existingSKUListing struct {
@@ -1066,8 +1068,33 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 		}
 	}
 
+	var missingToFinish []existingSKUListing
+	if opts.FinishMissing {
+		inputSKUs := make(map[string]bool, len(opts.Rows))
+		for _, row := range opts.Rows {
+			if norm := normalizeSKU(row.SKU); norm != "" {
+				inputSKUs[norm] = true
+			}
+		}
+		for norm, matches := range skuIndex {
+			if inputSKUs[norm] {
+				continue
+			}
+			for _, m := range matches {
+				if !m.IsInactive {
+					missingToFinish = append(missingToFinish, m)
+				}
+			}
+		}
+		sort.Slice(missingToFinish, func(i, j int) bool {
+			return missingToFinish[i].Detail.ID < missingToFinish[j].Detail.ID
+		})
+	}
+	itemHook := combineBulkHooks(opts.OnItem, opts.OnProgress, len(opts.Rows)+len(missingToFinish))
+
 	attrCache := map[int]domain.AttributeSet{}
 	seenInputSKU := map[string]bool{}
+	stoppedOnError := false
 
 	for _, row := range opts.Rows {
 		if err := ctx.Err(); err != nil {
@@ -1082,8 +1109,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				Action: "error",
 				Status: "failed",
 				Error:  "missing sku",
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
+				stoppedOnError = true
 				break
 			}
 			continue
@@ -1096,8 +1124,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				Action: "error",
 				Status: "failed",
 				Error:  fmt.Sprintf("duplicate SKU %q in catalog input", row.SKU),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
+				stoppedOnError = true
 				break
 			}
 			continue
@@ -1116,8 +1145,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				Action: "error",
 				Status: "failed",
 				Error:  fmt.Sprintf("ambiguous SKU %q matches multiple listings (%s)", row.SKU, strings.Join(ids, ", ")),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
+				stoppedOnError = true
 				break
 			}
 			continue
@@ -1133,8 +1163,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 					Action: "create",
 					Status: "failed",
 					Error:  err.Error(),
-				}, opts.OnItem)
+				}, itemHook)
 				if opts.StopOnError {
+					stoppedOnError = true
 					break
 				}
 				continue
@@ -1156,7 +1187,7 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 					Status:   "dry_run",
 					NewPrice: row.Price,
 					Message:  msg,
-				}, opts.OnItem)
+				}, itemHook)
 				continue
 			}
 
@@ -1169,8 +1200,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 					Status:   "failed",
 					NewPrice: row.Price,
 					Error:    err.Error(),
-				}, opts.OnItem)
+				}, itemHook)
 				if opts.StopOnError {
+					stoppedOnError = true
 					break
 				}
 				continue
@@ -1188,8 +1220,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 						Status:    "failed",
 						NewPrice:  row.Price,
 						Error:     fmt.Sprintf("created #%d but image upload failed: %v", res.ID, imgErr),
-					}, opts.OnItem)
+					}, itemHook)
 					if opts.StopOnError {
+						stoppedOnError = true
 						break
 					}
 					continue
@@ -1206,8 +1239,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 						Status:    "failed",
 						NewPrice:  row.Price,
 						Error:     fmt.Sprintf("created #%d but publish failed: %v", res.ID, pubErr),
-					}, opts.OnItem)
+					}, itemHook)
 					if opts.StopOnError {
+						stoppedOnError = true
 						break
 					}
 					continue
@@ -1223,7 +1257,7 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				Status:    "ok",
 				NewPrice:  row.Price,
 				Message:   strings.Join(notes, ", "),
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -1238,7 +1272,7 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				Action:    "skip",
 				Status:    "skipped",
 				Message:   "no changes",
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -1252,8 +1286,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				OldPrice:  oldPrice,
 				NewPrice:  newPrice,
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
+				stoppedOnError = true
 				break
 			}
 			continue
@@ -1275,8 +1310,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				NewPrice:  newPrice,
 				Warning:   warning,
 				Error:     "matched listing is DRAFT/inactive and PUT would auto-publish it (re-run with --allow-publish)",
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
+				stoppedOnError = true
 				break
 			}
 			continue
@@ -1297,7 +1333,7 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				NewPrice:  newPrice,
 				Warning:   warning,
 				Message:   msg,
-			}, opts.OnItem)
+			}, itemHook)
 			continue
 		}
 
@@ -1313,8 +1349,9 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 				NewPrice:  newPrice,
 				Warning:   warning,
 				Error:     err.Error(),
-			}, opts.OnItem)
+			}, itemHook)
 			if opts.StopOnError {
+				stoppedOnError = true
 				break
 			}
 			continue
@@ -1332,7 +1369,50 @@ func SyncCatalog(ctx context.Context, gateway port.PikGateway, opts SyncCatalogO
 			NewPrice:  newPrice,
 			Warning:   warning,
 			Message:   "updated: " + strings.Join(changedFields, ", "),
-		}, opts.OnItem)
+		}, itemHook)
+	}
+
+	// Case 3: Active SKU-bearing listings absent from the catalog -> FINISH (when FinishMissing=true).
+	if opts.FinishMissing && !summary.Cancelled && !stoppedOnError {
+		for _, m := range missingToFinish {
+			if err := ctx.Err(); err != nil {
+				summary.Cancelled = true
+				break
+			}
+			if opts.DryRun {
+				summary.addItem(BulkItemResult{
+					ListingID: m.Detail.ID,
+					SKU:       m.Detail.SkuNumber,
+					Title:     m.Detail.Title,
+					Action:    "finish",
+					Status:    "dry_run",
+					Message:   "would finish (missing from catalog)",
+				}, itemHook)
+				continue
+			}
+			if _, err := wg.FinishListing(ctx, m.Detail.ID); err != nil {
+				summary.addItem(BulkItemResult{
+					ListingID: m.Detail.ID,
+					SKU:       m.Detail.SkuNumber,
+					Title:     m.Detail.Title,
+					Action:    "finish",
+					Status:    "failed",
+					Error:     err.Error(),
+				}, itemHook)
+				if opts.StopOnError {
+					break
+				}
+				continue
+			}
+			summary.addItem(BulkItemResult{
+				ListingID: m.Detail.ID,
+				SKU:       m.Detail.SkuNumber,
+				Title:     m.Detail.Title,
+				Action:    "finish",
+				Status:    "ok",
+				Message:   "finished (missing from catalog)",
+			}, itemHook)
+		}
 	}
 
 	return summary, nil

@@ -5,7 +5,7 @@ Search, track, compare, and manage [PIK](https://pik.ba) listings from a plain s
 ## Features
 
 - **Plain scripting CLI (`pik <command>`):** Unauthenticated search, discovery, side-by-side comparison, deal hunting, derived car/real-estate/tech filters, saved watches with price history & background service, and full seller management (CRUD, bulk ops, CSV/JSON catalog sync, quota-aware auto-refresh).
-- **MCP Server (`pik mcp`):** 34 read/discovery/watch/account tools enabled by default + 17 seller write tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
+- **MCP Server (`pik mcp`):** 34 read/discovery/watch/account tools enabled by default + 18 seller write tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
 - **Machine-first output:** Every command supports `--json` (schema v1, stable field names, unformatted numbers), `--jsonl`, CSV/TSV export (`--out`), and `--fields` projection. Diagnostics go to `stderr` so `stdout` stays clean.
 
 ---
@@ -60,7 +60,7 @@ After installing `pik`, register it as a local `stdio` MCP server in one command
 # Read-only (default — 34 search, analytics, discovery, watch & account read tools)
 claude mcp add -s user pik -- pik mcp
 
-# Optional: also enable 17 seller write/mutation tools (create, update, publish, bulk ops, auto-refresh, delete, etc.)
+# Optional: also enable 18 seller write/mutation tools (create, update, publish, bulk ops, catalog sync, auto-refresh, delete, etc.)
 claude mcp add -s user pik -- pik mcp --enable-writes
 ```
 
@@ -204,7 +204,7 @@ Expose PIK to Claude Code, Claude Desktop, Codex, Cursor, ChatGPT, and other MCP
 # Local stdio transport (default — 34 read/discovery/watch/account tools)
 pik mcp
 
-# Enable 17 seller write/mutation tools (opt-in)
+# Enable 18 seller write/mutation tools (opt-in)
 pik mcp --enable-writes
 
 # Remote streamable HTTP with Cloudflare tunnel + OAuth 2.0 PKCE
@@ -212,7 +212,7 @@ pik mcp --http :8080 --tunnel --oauth
 ```
 
 - **Default tools (34):** Search & analytics (`search_listings`, `get_listing`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price`), discovery & taxonomy (14 tools including `get_user_profile` and `validate_listing_draft`), saved watches & price history (`watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune`), and authenticated account reads (6 tools including `get_account_overview`).
-- **Write tools (17, opt-in via `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1`):** Listing CRUD, lifecycle, bulk refresh, quota-aware auto-refresh (`auto_refresh_listings`), & price updates (dry-run by default), images, discounts, and sponsorships. Paid/destructive actions require `confirm=true` (including `set_discount` and paid categories), are gated by OAuth `read write` scope, and are logged to `~/.config/pik/audit.jsonl` (`0600`).
+- **Write tools (18, opt-in via `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1`):** Listing CRUD, lifecycle, bulk refresh, quota-aware auto-refresh (`auto_refresh_listings`), SKU catalog sync (`sync_listings_catalog`), & price updates (dry-run by default), images, discounts, and sponsorships. Paid/destructive actions require `confirm=true` (including `set_discount` and paid categories), are gated by OAuth `read write` scope, and are logged to `~/.config/pik/audit.jsonl` (`0600`).
 
 ---
 

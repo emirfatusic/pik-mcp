@@ -429,6 +429,70 @@ func TestSyncCatalogDiffAmbiguousSKUAndDryRun(t *testing.T) {
 	}
 }
 
+func TestSyncCatalogFinishMissingAndProgress(t *testing.T) {
+	gw := newMockBulkGateway()
+	gw.myListings[domain.ListingStateActive] = []domain.Ad{
+		{ID: 201, Title: "Keep Same"},
+		{ID: 202, Title: "Missing Active"},
+		{ID: 203, Title: "No SKU Active"},
+	}
+	gw.myListings[domain.ListingStateInactive] = []domain.Ad{
+		{ID: 204, Title: "Missing Draft"},
+	}
+	gw.listings[201] = domain.ListingDetail{ID: 201, Title: "Keep Same", Price: 100, SkuNumber: "SKU-KEEP", Status: "active"}
+	gw.listings[202] = domain.ListingDetail{ID: 202, Title: "Missing Active", Price: 150, SkuNumber: "SKU-GONE", Status: "active"}
+	gw.listings[203] = domain.ListingDetail{ID: 203, Title: "No SKU Active", Price: 80, SkuNumber: "", Status: "active"}
+	gw.listings[204] = domain.ListingDetail{ID: 204, Title: "Missing Draft", Price: 90, SkuNumber: "SKU-DRAFT-GONE", Status: "draft"}
+
+	pKeep := 100.0
+	rows := []CatalogRow{
+		{SKU: "SKU-KEEP", Title: "Keep Same", Price: &pKeep},
+	}
+
+	var progressCalls int
+	dry, err := SyncCatalog(context.Background(), gw, SyncCatalogOptions{
+		Rows:          rows,
+		FinishMissing: true,
+		DryRun:        true,
+		OnProgress: func(done, total int, _ BulkItemResult) {
+			progressCalls++
+			if total != 2 {
+				t.Errorf("expected progress total=2, got %d (done=%d)", total, done)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("SyncCatalog dry-run: %v", err)
+	}
+	if len(gw.finishedIDs) != 0 {
+		t.Fatalf("dry-run must not finish listings, got %v", gw.finishedIDs)
+	}
+	if progressCalls != 2 {
+		t.Fatalf("expected 2 progress callbacks, got %d", progressCalls)
+	}
+	if dry.Total != 2 || dry.Skipped != 1 || dry.Succeeded != 1 || dry.Failed != 0 {
+		t.Fatalf("unexpected dry-run summary: %+v", dry)
+	}
+	if dry.Items[1].Action != "finish" || dry.Items[1].Status != "dry_run" || dry.Items[1].ListingID != 202 || dry.Items[1].SKU != "SKU-GONE" {
+		t.Fatalf("expected dry-run finish for listing 202 (SKU-GONE), got %+v", dry.Items[1])
+	}
+
+	execRes, err := SyncCatalog(context.Background(), gw, SyncCatalogOptions{
+		Rows:          rows,
+		FinishMissing: true,
+		DryRun:        false,
+	})
+	if err != nil {
+		t.Fatalf("SyncCatalog execute: %v", err)
+	}
+	if execRes.Total != 2 || execRes.Skipped != 1 || execRes.Succeeded != 1 || execRes.Failed != 0 {
+		t.Fatalf("unexpected exec summary: %+v", execRes)
+	}
+	if len(gw.finishedIDs) != 1 || gw.finishedIDs[0] != 202 {
+		t.Fatalf("expected only active missing SKU listing 202 to be finished, got %v", gw.finishedIDs)
+	}
+}
+
 func TestParsersCSVJSONAndIDs(t *testing.T) {
 	ids, err := ParseListingIDsReader(strings.NewReader(`
 # comment line

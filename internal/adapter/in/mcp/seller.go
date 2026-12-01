@@ -139,6 +139,17 @@ type autoRefreshArgs struct {
 	DryRun       *bool  `json:"dry_run,omitempty" jsonschema:"preview eligible listings and planned refreshes without calling PUT /listings/:id/refresh (default true; set false to execute)"`
 }
 
+type syncCatalogArgs struct {
+	Items         []service.CatalogRow `json:"items,omitempty" jsonschema:"structured catalog rows to reconcile against your active and inactive listings by SKU (mutually exclusive with file)"`
+	File          string               `json:"file,omitempty" jsonschema:"local path to a CSV, JSON, or JSONL catalog file (local/stdio mode only; mutually exclusive with items)"`
+	DryRun        *bool                `json:"dry_run,omitempty" jsonschema:"preview create/update/finish/skip diff without mutating PIK (default true; set false with confirm=true to apply)"`
+	Confirm       bool                 `json:"confirm,omitempty" jsonschema:"must be true when dry_run=false to apply catalog mutations, finishes, or paid-category creates/publishes"`
+	Publish       bool                 `json:"publish,omitempty" jsonschema:"publish newly created DRAFT listings (and upload listed images)"`
+	AllowPublish  bool                 `json:"allow_publish,omitempty" jsonschema:"allow updating existing DRAFT/inactive listings (PUT auto-publishes them on PIK)"`
+	FinishMissing bool                 `json:"finish_missing,omitempty" jsonschema:"mark active SKU-bearing listings absent from the catalog as finished/sold"`
+	StopOnError   bool                 `json:"stop_on_error,omitempty" jsonschema:"abort remaining items on first API error"`
+}
+
 func runWithAuth[T any](ctx context.Context, gateway port.PikGateway, req *mcpsdk.CallToolRequest, fn func(context.Context) (T, error)) (*mcpsdk.CallToolResult, T, error) {
 	var zero T
 	if ag, ok := port.AsAuthGateway(gateway); ok {
@@ -977,6 +988,90 @@ func registerSellerWriteTools(server *mcpsdk.Server, gateway port.PikGateway) {
 				WindowEnd:   windowEnd,
 				DryRun:      dryRun,
 				OnProgress:  autoRefreshProgressCallback(c, pr),
+			})
+		})
+	})
+
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:  "sync_listings_catalog",
+		Title: "Sync seller catalog by SKU",
+		Description: "Reconcile a catalog of structured items (or local CSV/JSON/JSONL file in stdio mode) against your active and inactive PIK listings matched by SKU (same engine as `pik listings sync`). " +
+			"Defaults to dry_run=true to preview create/update/finish/skip diffs without mutating PIK. Applying mutations requires dry_run=false and confirm=true (especially for finishes, draft auto-publishes, or paid-category creates/publishes).",
+		Annotations: writeOnceAnnotations("Sync seller catalog by SKU"),
+	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in syncCatalogArgs) (*mcpsdk.CallToolResult, service.BulkSummary, error) {
+		dryRun := true
+		if in.DryRun != nil {
+			dryRun = *in.DryRun
+		}
+		var rows []service.CatalogRow
+		return runWriteTool(ctx, gateway, req, "sync_listings_catalog", 0, func(*writeAuditMeta) error {
+			if _, ok := port.AsAccountGateway(gateway); !ok {
+				return fmt.Errorf("gateway does not support seller account queries")
+			}
+			if !dryRun {
+				if _, ok := port.AsWriteGateway(gateway); !ok {
+					return fmt.Errorf("gateway does not support listing mutations")
+				}
+			}
+			hasItems := len(in.Items) > 0
+			filePath := strings.TrimSpace(in.File)
+			hasFile := filePath != ""
+			if hasItems && hasFile {
+				return fmt.Errorf("provide either items or file, not both")
+			}
+			if !hasItems && !hasFile {
+				return fmt.Errorf("items (non-empty array) or file path is required")
+			}
+			if hasFile {
+				var extra *mcpsdk.RequestExtra
+				if req != nil {
+					extra = req.Extra
+				}
+				if watchOwnerForContext(ctx, extra) != ownerUserID {
+					return fmt.Errorf("file parameter is only supported in local/stdio mode; pass structured items directly")
+				}
+				parsed, err := service.ParseCatalogFile(filePath)
+				if err != nil {
+					return err
+				}
+				if len(parsed) == 0 {
+					return fmt.Errorf("catalog file %s contains no rows", filePath)
+				}
+				rows = parsed
+			} else {
+				rows = in.Items
+			}
+			return nil
+		}, func(c context.Context, meta *writeAuditMeta) (service.BulkSummary, error) {
+			if !dryRun && !in.Confirm {
+				seenCat := map[int]bool{}
+				for _, row := range rows {
+					if row.CategoryID == nil || *row.CategoryID <= 0 || seenCat[*row.CategoryID] {
+						continue
+					}
+					seenCat[*row.CategoryID] = true
+					if err := checkPaidCategory(c, gateway, *row.CategoryID, false, "sync_listings_catalog", meta); err != nil {
+						return service.BulkSummary{}, err
+					}
+				}
+				meta.outcome = "confirm_required"
+				if in.FinishMissing {
+					return service.BulkSummary{}, fmt.Errorf("sync_listings_catalog with dry_run=false and finish_missing=true will mutate and finish live PIK listings; preview with dry_run=true first, then re-call with dry_run=false and confirm=true")
+				}
+				return service.BulkSummary{}, fmt.Errorf("sync_listings_catalog with dry_run=false mutates live PIK listings; preview with dry_run=true first, then re-call with dry_run=false and confirm=true")
+			}
+			if dryRun {
+				meta.outcome = "dry_run"
+			}
+			pr := newProgressReporter(req)
+			return service.SyncCatalog(c, gateway, service.SyncCatalogOptions{
+				Rows:          rows,
+				Publish:       in.Publish,
+				AllowPublish:  in.AllowPublish,
+				FinishMissing: in.FinishMissing,
+				DryRun:        dryRun,
+				StopOnError:   in.StopOnError,
+				OnProgress:    bulkProgressCallback(c, pr, "catalog_sync"),
 			})
 		})
 	})
