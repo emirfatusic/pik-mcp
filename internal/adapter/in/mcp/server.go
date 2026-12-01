@@ -2196,6 +2196,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 
 	registerPrompts(server)
 	registerUIResources(server)
+	registerDataResources(server, gateway)
 	registerBatchTools(server, gateway)
 	registerCompareTools(server, gateway)
 	registerWatchTools(server, gateway)

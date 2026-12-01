@@ -194,8 +194,11 @@ func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
 	return &q
 }
 
-func watchStoreForRequest(ctx context.Context, req *mcpsdk.CallToolRequest) (*service.WatchStore, error) {
-	uid := userIDFromRequest(ctx, req)
+func watchStoreForContext(ctx context.Context, extra *mcpsdk.RequestExtra) (*service.WatchStore, error) {
+	uid := ""
+	if ti := tokenInfoFromExtra(ctx, extra); ti != nil && strings.TrimSpace(ti.UserID) != "" {
+		uid = strings.TrimSpace(ti.UserID)
+	}
 	if uid == "" {
 		if reqAuth, ok := port.RequestAuthFromContext(ctx); ok && reqAuth.Strict {
 			uid = strings.TrimSpace(reqAuth.UserID)
@@ -209,6 +212,14 @@ func watchStoreForRequest(ctx context.Context, req *mcpsdk.CallToolRequest) (*se
 		return service.NewWatchStore(path), nil
 	}
 	return service.DefaultWatchStore()
+}
+
+func watchStoreForRequest(ctx context.Context, req *mcpsdk.CallToolRequest) (*service.WatchStore, error) {
+	var extra *mcpsdk.RequestExtra
+	if req != nil {
+		extra = req.Extra
+	}
+	return watchStoreForContext(ctx, extra)
 }
 
 func watchHistoryStoreForRequest(ctx context.Context, req *mcpsdk.CallToolRequest) (*service.WatchHistoryStore, error) {

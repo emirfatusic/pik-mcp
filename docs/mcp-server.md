@@ -131,6 +131,16 @@ Reusable MCP prompts (`prompts/list`, `prompts/get`) let clients like Claude Des
 | `draft_new_listing` | `item_description` *(required)*, `location` | Runs `suggest_category`, `get_category`, `list_attributes`, `suggest_listing_price`, and `validate_listing_draft` before any write. |
 | `setup_price_watch` | `query_description` *(required)*, `min_discount` | Resolves taxonomy/location IDs, validates filters with `search_listings`, creates the watch via `watch_add`, and runs an initial baseline pass with `watch_run`. |
 
+### Data Resources & Resource Templates
+
+Browsable read-only JSON resources (`resources/list`, `resources/templates/list`, `resources/read`, MIME type `application/json`) are exposed alongside the `ui://` galleries:
+
+- `pik://categories` — cached PIK category tree JSON (`{"categories": [...], "count": N}`).
+- `pik://locations` — cached countries and cantons JSON (`{"countries": [...], "count": N}`).
+- `pik://watches` — current user's saved watches and unseen event counts (isolated per user in multi-user OAuth mode).
+- `pik://me/overview` — authenticated seller account overview (profile, credits, inventory counts, quotas, and alerts; returns `[UNAUTHORIZED]` when unauthenticated).
+- `pik://listing/{id}` *(resource template)* — hydrated detail JSON (`DetailDoc`) for a single listing by numeric ID.
+
 ### Interactive Photo Galleries (MCP Apps)
 
 `get_listing` and `search_listings` attach MCP App UI metadata (`_meta.ui.resourceUri`) backed by two self-contained `ui://` HTML resources (`text/html;profile=mcp-app`):

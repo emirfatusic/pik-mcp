@@ -95,14 +95,22 @@ func recordAudit(entry AuditEntry) {
 	}
 }
 
-func tokenInfoFromRequest(ctx context.Context, req *mcpsdk.CallToolRequest) *auth.TokenInfo {
-	if req != nil && req.Extra != nil && req.Extra.TokenInfo != nil {
-		return req.Extra.TokenInfo
+func tokenInfoFromExtra(ctx context.Context, extra *mcpsdk.RequestExtra) *auth.TokenInfo {
+	if extra != nil && extra.TokenInfo != nil {
+		return extra.TokenInfo
 	}
 	if ctx != nil {
 		return auth.TokenInfoFromContext(ctx)
 	}
 	return nil
+}
+
+func tokenInfoFromRequest(ctx context.Context, req *mcpsdk.CallToolRequest) *auth.TokenInfo {
+	var extra *mcpsdk.RequestExtra
+	if req != nil {
+		extra = req.Extra
+	}
+	return tokenInfoFromExtra(ctx, extra)
 }
 
 func hasOAuthScope(ti *auth.TokenInfo, want string) bool {

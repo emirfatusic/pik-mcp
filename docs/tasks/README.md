@@ -14,7 +14,6 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 | 11 | [MCP Seller Catalog Sync Tool](11-mcp-seller-catalog-sync.md) | CLI/MCP Parity | `todo` |
 | 12 | [MCP Quota-Aware Auto-Refresh Tool](12-mcp-seller-auto-refresh.md) | CLI/MCP Parity | `todo` |
 | 13 | [MCP `watch_prune`, `watch_update` & Alert Configuration](13-mcp-watch-prune-and-edit.md) | CLI/MCP Parity | `todo` |
-| 15 | [MCP Data Resources & Resource Templates (`pik://`)](15-mcp-data-resources.md) | MCP Protocol | `todo` |
 | 17 | [MCP Resource Subscriptions for Watch Updates](17-mcp-watch-subscriptions.md) | MCP Protocol | `todo` |
 | 18 | [Windows Watch Service Driver & PowerShell Completions](18-windows-watch-service-and-powershell-completion.md) | Platform & Ops | `todo` |
 | 19 | [Server-Side Background Watch Scheduler for Remote Multi-User MCP](19-remote-mcp-watch-scheduler.md) | Platform & Ops | `todo` |
