@@ -457,6 +457,16 @@ func (s *WatchHistoryStore) QueryMarket(watch string, since *time.Time) (domain.
 // Prune rewrites listings.jsonl and markets.jsonl atomically under a lockfile,
 // removing entries older than olderThan relative to now.
 func (s *WatchHistoryStore) Prune(olderThan time.Duration, now time.Time) (domain.WatchHistoryPruneResult, error) {
+	return s.prune(olderThan, now, false)
+}
+
+// PruneDryRun previews how many entries in listings.jsonl and markets.jsonl
+// would be removed vs kept for olderThan relative to now without modifying disk.
+func (s *WatchHistoryStore) PruneDryRun(olderThan time.Duration, now time.Time) (domain.WatchHistoryPruneResult, error) {
+	return s.prune(olderThan, now, true)
+}
+
+func (s *WatchHistoryStore) prune(olderThan time.Duration, now time.Time, dryRun bool) (domain.WatchHistoryPruneResult, error) {
 	if olderThan <= 0 {
 		return domain.WatchHistoryPruneResult{}, fmt.Errorf("older-than duration must be positive")
 	}
@@ -468,32 +478,37 @@ func (s *WatchHistoryStore) Prune(olderThan time.Duration, now time.Time) (domai
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return domain.WatchHistoryPruneResult{}, fmt.Errorf("creating watch-history dir: %w", err)
+	if !dryRun {
+		if err := os.MkdirAll(s.dir, 0o700); err != nil {
+			return domain.WatchHistoryPruneResult{}, fmt.Errorf("creating watch-history dir: %w", err)
+		}
+
+		unlock, err := acquireHistoryLock(filepath.Join(s.dir, historyLockFileName))
+		if err != nil {
+			return domain.WatchHistoryPruneResult{}, err
+		}
+		defer unlock()
 	}
 
-	unlock, err := acquireHistoryLock(filepath.Join(s.dir, historyLockFileName))
+	lRemoved, lKept, err := s.pruneJSONLFile(s.ListingsPath(), cutoff, dryRun)
 	if err != nil {
 		return domain.WatchHistoryPruneResult{}, err
 	}
-	defer unlock()
-
-	lRemoved, lKept, err := s.pruneJSONLFile(s.ListingsPath(), cutoff)
-	if err != nil {
-		return domain.WatchHistoryPruneResult{}, err
-	}
-	mRemoved, mKept, err := s.pruneJSONLFile(s.MarketsPath(), cutoff)
+	mRemoved, mKept, err := s.pruneJSONLFile(s.MarketsPath(), cutoff, dryRun)
 	if err != nil {
 		return domain.WatchHistoryPruneResult{}, err
 	}
 
-	// Reset cached market state so subsequent AppendMarket calls re-read.
-	s.lastMarket = nil
-	s.marketLoaded = false
+	if !dryRun {
+		// Reset cached market state so subsequent AppendMarket calls re-read.
+		s.lastMarket = nil
+		s.marketLoaded = false
+	}
 
 	return domain.WatchHistoryPruneResult{
 		SchemaVersion:   domain.SchemaVersion,
 		Cutoff:          cutoff.Format(time.RFC3339),
+		DryRun:          dryRun,
 		ListingsRemoved: lRemoved,
 		ListingsKept:    lKept,
 		MarketsRemoved:  mRemoved,
@@ -501,7 +516,7 @@ func (s *WatchHistoryStore) Prune(olderThan time.Duration, now time.Time) (domai
 	}, nil
 }
 
-func (s *WatchHistoryStore) pruneJSONLFile(path string, cutoff time.Time) (removed, kept int, err error) {
+func (s *WatchHistoryStore) pruneJSONLFile(path string, cutoff time.Time, dryRun bool) (removed, kept int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -538,15 +553,20 @@ func (s *WatchHistoryStore) pruneJSONLFile(path string, cutoff time.Time) (remov
 			removed++
 			continue
 		}
-		cp := make([]byte, len(line))
-		copy(cp, line)
-		keptLines = append(keptLines, cp)
+		if !dryRun {
+			cp := make([]byte, len(line))
+			copy(cp, line)
+			keptLines = append(keptLines, cp)
+		}
 		kept++
 	}
 	scanErr := sc.Err()
 	f.Close()
 	if scanErr != nil {
 		return 0, 0, fmt.Errorf("scanning %s: %w", path, scanErr)
+	}
+	if dryRun {
+		return removed, kept, nil
 	}
 
 	tmp, err := os.CreateTemp(s.dir, "."+filepath.Base(path)+"-*")

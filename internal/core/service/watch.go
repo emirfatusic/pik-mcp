@@ -152,11 +152,24 @@ func (s *WatchStore) saveUnlocked(f *domain.WatchFile) error {
 
 // WatchAddOptions configures adding or replacing a named watch.
 type WatchAddOptions struct {
-	Name        string
-	Search      string
-	Query       *domain.WatchQuery
-	MinDiscount float64
-	Force       bool
+	Name          string
+	Search        string
+	Query         *domain.WatchQuery
+	MinDiscount   float64
+	Webhooks      []string
+	WebhookFormat string
+	Force         bool
+}
+
+// WatchUpdateOptions configures an in-place update to an existing watch while
+// preserving its seen listing snapshots, unseen events, and last run timestamp.
+type WatchUpdateOptions struct {
+	Name          string
+	Search        *string
+	Query         *domain.WatchQuery
+	MinDiscount   *float64
+	Webhooks      *[]string
+	WebhookFormat *string
 }
 
 // Add validates and persists a watch entry.
@@ -168,6 +181,10 @@ func (s *WatchStore) Add(opts WatchAddOptions) (*domain.WatchEntry, error) {
 	if opts.MinDiscount < 0 || opts.MinDiscount >= 100 {
 		return nil, fmt.Errorf("min_discount must be between 0 and 99")
 	}
+	webhookFormat, err := ValidateWebhookFormat(opts.WebhookFormat)
+	if err != nil {
+		return nil, err
+	}
 	searchStr := strings.TrimSpace(opts.Search)
 	if searchStr == "" && opts.Query == nil {
 		return nil, fmt.Errorf("either search flags or structured query fields are required")
@@ -175,8 +192,16 @@ func (s *WatchStore) Add(opts WatchAddOptions) (*domain.WatchEntry, error) {
 	if opts.Query != nil && !opts.Query.HasAny() && searchStr == "" {
 		return nil, fmt.Errorf("watch query must specify at least a keyword or filter")
 	}
+	if opts.Query != nil && (opts.Query.MaxPages < 0 || opts.Query.MaxPages > maxWatchPages) {
+		return nil, fmt.Errorf("max_pages must be between 0 and %d", maxWatchPages)
+	}
 	if searchStr == "" && opts.Query != nil {
 		searchStr = opts.Query.DisplayString()
+	}
+
+	var webhooks []string
+	if len(opts.Webhooks) > 0 {
+		webhooks = append([]string(nil), opts.Webhooks...)
 	}
 
 	s.mu.Lock()
@@ -189,13 +214,90 @@ func (s *WatchStore) Add(opts WatchAddOptions) (*domain.WatchEntry, error) {
 		return nil, fmt.Errorf("watch %q already exists (use force/overwrite to replace it)", name)
 	}
 	entry := &domain.WatchEntry{
-		Name:        name,
-		Search:      searchStr,
-		Query:       opts.Query,
-		MinDiscount: opts.MinDiscount,
-		Listings:    map[string]domain.WatchSnapshot{},
+		Name:          name,
+		Search:        searchStr,
+		Query:         opts.Query,
+		MinDiscount:   opts.MinDiscount,
+		Webhooks:      webhooks,
+		WebhookFormat: webhookFormat,
+		Listings:      map[string]domain.WatchSnapshot{},
 	}
 	f.Watches[name] = entry
+	if err := s.saveUnlocked(f); err != nil {
+		return nil, err
+	}
+	return cloneWatchEntry(entry), nil
+}
+
+// Update modifies an existing watch in place while preserving its seen listing
+// snapshots, unseen events, and last run timestamp.
+func (s *WatchStore) Update(opts WatchUpdateOptions) (*domain.WatchEntry, error) {
+	name := strings.TrimSpace(opts.Name)
+	if name == "" {
+		return nil, fmt.Errorf("watch name is required")
+	}
+	if opts.MinDiscount != nil && (*opts.MinDiscount < 0 || *opts.MinDiscount >= 100) {
+		return nil, fmt.Errorf("min_discount must be between 0 and 99")
+	}
+	var webhookFormat *string
+	if opts.WebhookFormat != nil {
+		nf, err := ValidateWebhookFormat(*opts.WebhookFormat)
+		if err != nil {
+			return nil, err
+		}
+		webhookFormat = &nf
+	}
+	if opts.Query != nil && (opts.Query.MaxPages < 0 || opts.Query.MaxPages > maxWatchPages) {
+		return nil, fmt.Errorf("max_pages must be between 0 and %d", maxWatchPages)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.loadUnlocked()
+	if err != nil {
+		return nil, err
+	}
+	entry, ok := f.Watches[name]
+	if !ok {
+		return nil, fmt.Errorf("watch %q not found", name)
+	}
+
+	if opts.Query != nil {
+		searchStr := ""
+		if opts.Search != nil {
+			searchStr = strings.TrimSpace(*opts.Search)
+		}
+		if !opts.Query.HasAny() && searchStr == "" {
+			return nil, fmt.Errorf("watch query must specify at least a keyword or filter")
+		}
+		if searchStr == "" {
+			searchStr = opts.Query.DisplayString()
+		}
+		qCopy := *opts.Query
+		entry.Query = &qCopy
+		entry.Search = searchStr
+	} else if opts.Search != nil {
+		searchStr := strings.TrimSpace(*opts.Search)
+		if searchStr == "" {
+			return nil, fmt.Errorf("search cannot be empty")
+		}
+		entry.Search = searchStr
+	}
+
+	if opts.MinDiscount != nil {
+		entry.MinDiscount = *opts.MinDiscount
+	}
+	if opts.Webhooks != nil {
+		if len(*opts.Webhooks) == 0 {
+			entry.Webhooks = nil
+		} else {
+			entry.Webhooks = append([]string(nil), (*opts.Webhooks)...)
+		}
+	}
+	if webhookFormat != nil {
+		entry.WebhookFormat = *webhookFormat
+	}
+
 	if err := s.saveUnlocked(f); err != nil {
 		return nil, err
 	}
@@ -302,7 +404,22 @@ func cloneWatchEntry(e *domain.WatchEntry) *domain.WatchEntry {
 	cp := *e
 	if e.Query != nil {
 		q := *e.Query
+		q.OrKeywords = append([]string(nil), e.Query.OrKeywords...)
+		q.CategoryIDs = append([]int(nil), e.Query.CategoryIDs...)
+		q.BrandIDs = append([]int(nil), e.Query.BrandIDs...)
+		q.ModelIDs = append([]int(nil), e.Query.ModelIDs...)
+		q.CantonIDs = append([]int(nil), e.Query.CantonIDs...)
+		q.CityIDs = append([]int(nil), e.Query.CityIDs...)
+		q.AttrSpecs = append([]string(nil), e.Query.AttrSpecs...)
+		q.DescContains = append([]string(nil), e.Query.DescContains...)
+		q.DescExcludes = append([]string(nil), e.Query.DescExcludes...)
+		q.TitleContains = append([]string(nil), e.Query.TitleContains...)
+		q.ExcludeTitle = append([]string(nil), e.Query.ExcludeTitle...)
+		q.Require = append([]string(nil), e.Query.Require...)
 		cp.Query = &q
+	}
+	if len(e.Webhooks) > 0 {
+		cp.Webhooks = append([]string(nil), e.Webhooks...)
 	}
 	cp.Listings = make(map[string]domain.WatchSnapshot, len(e.Listings))
 	for k, v := range e.Listings {

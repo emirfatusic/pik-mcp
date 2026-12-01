@@ -362,3 +362,127 @@ func TestRunWatchDoesNotResurrectOrClobberConcurrentChanges(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateWebhookURLAndFormat(t *testing.T) {
+	validURLs := []string{
+		"https://ntfy.sh/pik-alerts",
+		"https://discord.com/api/webhooks/123/abc",
+		"https://api.telegram.org/bot123:abc/sendMessage?chat_id=42",
+		"https://hooks.example.com/pik",
+	}
+	for _, u := range validURLs {
+		got, err := ValidateWebhookURL(u)
+		if err != nil || got != u {
+			t.Errorf("ValidateWebhookURL(%q) = (%q, %v), want valid", u, got, err)
+		}
+	}
+
+	blockedURLs := []string{
+		"",
+		"http://ntfy.sh/pik-alerts",
+		"file:///etc/passwd",
+		"gopher://127.0.0.1:70/",
+		"https://",
+		"https://localhost/hook",
+		"https://sub.localhost/hook",
+		"https://service.local/hook",
+		"https://metadata.google.internal/computeMetadata/v1/",
+		"https://127.0.0.1/hook",
+		"https://10.0.0.1/hook",
+		"https://172.16.5.1/hook",
+		"https://192.168.1.10/hook",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://100.64.0.1/hook",
+		"https://0.0.0.0/hook",
+		"https://[::1]/hook",
+		"https://[::ffff:127.0.0.1]/hook",
+		"https://[fe80::1]/hook",
+		"https://[fc00::1]/hook",
+	}
+	for _, u := range blockedURLs {
+		if _, err := ValidateWebhookURL(u); err == nil {
+			t.Errorf("ValidateWebhookURL(%q) unexpectedly succeeded", u)
+		}
+	}
+
+	deduped, err := ValidateWebhookURLs([]string{
+		"https://ntfy.sh/pik-alerts",
+		" https://ntfy.sh/pik-alerts ",
+		"https://hooks.example.com/pik",
+	})
+	if err != nil || len(deduped) != 2 {
+		t.Fatalf("ValidateWebhookURLs = (%v, %v), want 2 deduped entries", deduped, err)
+	}
+
+	for _, f := range []string{"", "auto", "json", "ntfy", "discord", "telegram", "NTFY"} {
+		if _, err := ValidateWebhookFormat(f); err != nil {
+			t.Errorf("ValidateWebhookFormat(%q) unexpected error: %v", f, err)
+		}
+	}
+	if _, err := ValidateWebhookFormat("slack"); err == nil {
+		t.Errorf("ValidateWebhookFormat(slack) expected error")
+	}
+}
+
+func TestWatchStoreUpdatePreservesState(t *testing.T) {
+	store := NewWatchStore(filepath.Join(t.TempDir(), "watches.json"))
+	pTo := 18000
+	if _, err := store.Add(WatchAddOptions{
+		Name:          "golf",
+		Query:         &domain.WatchQuery{Keyword: "golf 7", CategoryIDs: []int{18}, PriceTo: &pTo, MaxPages: 5},
+		MinDiscount:   10,
+		Webhooks:      []string{"https://ntfy.sh/golf"},
+		WebhookFormat: WebhookFormatNtfy,
+	}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	// Simulate a run that populates Listings, LastRun, and UnseenEvents.
+	ads := []domain.Ad{{ID: 101, Title: "Golf 7 TDI", Price: 15000, Available: true, Status: "active"}}
+	gw := &watchMockGateway{
+		searchFn: func(domain.SearchQuery) (domain.SearchResult, error) {
+			return domain.SearchResult{
+				Ads:  ads,
+				Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 40},
+			}, nil
+		},
+	}
+	if _, err := RunWatch(context.Background(), gw, store, "golf", WatchRunOptions{}); err != nil {
+		t.Fatalf("RunWatch: %v", err)
+	}
+	before, err := store.Get("golf")
+	if err != nil {
+		t.Fatalf("Get before: %v", err)
+	}
+	if len(before.Listings) != 1 || len(before.UnseenEvents) != 1 || before.LastRun == "" {
+		t.Fatalf("expected populated state before update, got %+v", before)
+	}
+
+	// Update filters, min_discount, max_pages, and webhooks in place.
+	newPriceTo := 16000
+	newMinDisc := 20.0
+	newHooks := []string{"https://hooks.example.com/golf"}
+	newFmt := WebhookFormatJSON
+	updated, err := store.Update(WatchUpdateOptions{
+		Name:          "golf",
+		Query:         &domain.WatchQuery{Keyword: "golf 7", CategoryIDs: []int{18}, PriceTo: &newPriceTo, MaxPages: 12},
+		MinDiscount:   &newMinDisc,
+		Webhooks:      &newHooks,
+		WebhookFormat: &newFmt,
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.MinDiscount != 20 || updated.Query.MaxPages != 12 || *updated.Query.PriceTo != 16000 {
+		t.Fatalf("updated fields mismatch: %+v", updated)
+	}
+	if len(updated.Webhooks) != 1 || updated.Webhooks[0] != "https://hooks.example.com/golf" || updated.WebhookFormat != WebhookFormatJSON {
+		t.Fatalf("updated webhooks mismatch: %+v", updated)
+	}
+	if len(updated.Listings) != 1 || updated.Listings["101"].Price != 15000 {
+		t.Fatalf("expected Listings preserved, got %+v", updated.Listings)
+	}
+	if len(updated.UnseenEvents) != 1 || updated.LastRun != before.LastRun {
+		t.Fatalf("expected UnseenEvents and LastRun preserved, got unseen=%d lastRun=%q", len(updated.UnseenEvents), updated.LastRun)
+	}
+}

@@ -76,6 +76,7 @@ type MarketHistoryReport struct {
 type WatchHistoryPruneResult struct {
 	SchemaVersion   int    `json:"schema_version"`
 	Cutoff          string `json:"cutoff"`
+	DryRun          bool   `json:"dry_run,omitempty"`
 	ListingsRemoved int    `json:"listings_removed"`
 	ListingsKept    int    `json:"listings_kept"`
 	MarketsRemoved  int    `json:"markets_removed"`

@@ -332,3 +332,54 @@ func TestRunWatchIntegrationRecordsHistoryAcrossSnapshots(t *testing.T) {
 		t.Errorf("expected non-empty sparkline")
 	}
 }
+
+func TestWatchHistoryStorePruneDryRun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "watch-history")
+	store := NewWatchHistoryStore(dir)
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+
+	// Dry-run on non-existent directory should succeed with zeros and not create dir.
+	emptyRes, err := store.PruneDryRun(90*24*time.Hour, now)
+	if err != nil {
+		t.Fatalf("PruneDryRun empty: %v", err)
+	}
+	if !emptyRes.DryRun || emptyRes.ListingsRemoved != 0 || emptyRes.ListingsKept != 0 {
+		t.Fatalf("unexpected empty dry-run result: %+v", emptyRes)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("expected dry-run not to create missing dir, stat err=%v", err)
+	}
+
+	oldTS := now.Add(-120 * 24 * time.Hour).Format(time.RFC3339)
+	newTS := now.Add(-10 * 24 * time.Hour).Format(time.RFC3339)
+	if err := store.AppendListing(
+		domain.ListingHistoryPoint{Timestamp: oldTS, Watch: "w", ListingID: 1, Event: domain.HistoryEventFirstSeen, Price: 100},
+		domain.ListingHistoryPoint{Timestamp: newTS, Watch: "w", ListingID: 1, Event: domain.HistoryEventPriceChanged, Price: 90, PrevPrice: 100},
+	); err != nil {
+		t.Fatalf("AppendListing: %v", err)
+	}
+	if _, err := store.AppendMarket(domain.MarketHistoryPoint{Timestamp: oldTS, Watch: "w", Count: 5, Median: 100}); err != nil {
+		t.Fatalf("AppendMarket old: %v", err)
+	}
+	if _, err := store.AppendMarket(domain.MarketHistoryPoint{Timestamp: newTS, Watch: "w", Count: 6, Median: 90}); err != nil {
+		t.Fatalf("AppendMarket new: %v", err)
+	}
+
+	dryRes, err := store.PruneDryRun(90*24*time.Hour, now)
+	if err != nil {
+		t.Fatalf("PruneDryRun: %v", err)
+	}
+	if !dryRes.DryRun || dryRes.ListingsRemoved != 1 || dryRes.ListingsKept != 1 || dryRes.MarketsRemoved != 1 || dryRes.MarketsKept != 1 {
+		t.Fatalf("unexpected dry-run counts: %+v", dryRes)
+	}
+
+	// Verify disk was not modified.
+	lh, err := store.QueryListing(1, nil)
+	if err != nil || len(lh.Points) != 2 {
+		t.Fatalf("expected 2 listing points intact after dry-run, got %+v (err=%v)", lh, err)
+	}
+	mh, err := store.QueryMarket("w", nil)
+	if err != nil || len(mh.Points) != 2 {
+		t.Fatalf("expected 2 market points intact after dry-run, got %+v (err=%v)", mh, err)
+	}
+}

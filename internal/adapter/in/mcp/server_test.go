@@ -438,8 +438,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 32 {
-		t.Fatalf("expected 32 default tools (27 read-only + 5 watch tools), got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 34 {
+		t.Fatalf("expected 34 default tools (27 read-only + 7 watch tools), got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -482,15 +482,25 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 			if tool.Annotations.OpenWorldHint == nil || !*tool.Annotations.OpenWorldHint {
 				t.Errorf("watch_run expected OpenWorldHint=true: %+v", tool.Annotations)
 			}
-		case "watch_remove":
+		case "watch_update":
 			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
-				t.Errorf("watch_remove expected ReadOnlyHint=false, IdempotentHint=true: %+v", tool.Annotations)
+				t.Errorf("watch_update expected ReadOnlyHint=false, IdempotentHint=true: %+v", tool.Annotations)
 			}
-			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
-				t.Errorf("watch_remove expected DestructiveHint=true: %+v", tool.Annotations)
+			if tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
+				t.Errorf("watch_update expected DestructiveHint=false: %+v", tool.Annotations)
 			}
 			if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
-				t.Errorf("watch_remove expected OpenWorldHint=false: %+v", tool.Annotations)
+				t.Errorf("watch_update expected OpenWorldHint=false: %+v", tool.Annotations)
+			}
+		case "watch_remove", "watch_prune":
+			if tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
+				t.Errorf("%s expected ReadOnlyHint=false, IdempotentHint=true: %+v", tool.Name, tool.Annotations)
+			}
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Errorf("%s expected DestructiveHint=true: %+v", tool.Name, tool.Annotations)
+			}
+			if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
+				t.Errorf("%s expected OpenWorldHint=false: %+v", tool.Name, tool.Annotations)
 			}
 		default:
 			if !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
@@ -708,8 +718,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stdio ListTools: %v", err)
 		}
-		if len(toolsRes.Tools) != 32 {
-			t.Fatalf("expected 32 tools over stdio, got %d", len(toolsRes.Tools))
+		if len(toolsRes.Tools) != 34 {
+			t.Fatalf("expected 34 tools over stdio, got %d", len(toolsRes.Tools))
 		}
 
 		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -777,8 +787,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 				if err != nil {
 					t.Fatalf("stdio ListTools (%s): %v", tc.name, err)
 				}
-				if len(toolsRes.Tools) != 49 {
-					t.Fatalf("expected 49 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
+				if len(toolsRes.Tools) != 51 {
+					t.Fatalf("expected 51 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
 				}
 
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{

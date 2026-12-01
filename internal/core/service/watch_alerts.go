@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +25,149 @@ const (
 	WebhookFormatDiscord  = "discord"
 	WebhookFormatTelegram = "telegram"
 )
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// ValidateWebhookFormat normalizes and validates an optional webhook payload format.
+// Empty format is allowed and treated as auto-detection.
+func ValidateWebhookFormat(format string) (string, error) {
+	f := strings.ToLower(strings.TrimSpace(format))
+	switch f {
+	case "", WebhookFormatAuto, WebhookFormatJSON, WebhookFormatNtfy, WebhookFormatDiscord, WebhookFormatTelegram:
+		return f, nil
+	default:
+		return "", fmt.Errorf("invalid webhook_format %q (expected auto, json, ntfy, discord, or telegram)", format)
+	}
+}
+
+// ValidateWebhookURL validates a webhook target URL for safe remote delivery.
+// It requires HTTPS and rejects loopback, private, link-local, CGNAT, multicast,
+// unspecified IP literals, and local/internal hostnames to mitigate SSRF.
+func ValidateWebhookURL(rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", fmt.Errorf("webhook URL cannot be empty")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid webhook URL %q: %w", rawURL, err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return "", fmt.Errorf("webhook URL %q must use https scheme", rawURL)
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return "", fmt.Errorf("webhook URL %q must include a host", rawURL)
+	}
+	cleanHost := strings.TrimSuffix(host, ".")
+	if cleanHost == "localhost" ||
+		cleanHost == "ip6-localhost" ||
+		cleanHost == "ip6-loopback" ||
+		strings.HasSuffix(cleanHost, ".localhost") ||
+		strings.HasSuffix(cleanHost, ".local") ||
+		strings.HasSuffix(cleanHost, ".internal") ||
+		strings.HasSuffix(cleanHost, ".localdomain") {
+		return "", fmt.Errorf("webhook host %q is not allowed", host)
+	}
+	if addr, err := netip.ParseAddr(cleanHost); err == nil {
+		if isBlockedWebhookAddr(addr) {
+			return "", fmt.Errorf("webhook IP %q is not allowed (private/local address)", host)
+		}
+	}
+	return trimmed, nil
+}
+
+// ValidateWebhookURLs validates and deduplicates a list of webhook URLs.
+func ValidateWebhookURLs(urls []string) ([]string, error) {
+	if len(urls) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(urls))
+	seen := make(map[string]struct{}, len(urls))
+	for _, raw := range urls {
+		v, err := ValidateWebhookURL(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func isBlockedWebhookAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		cgnatPrefix.Contains(addr)
+}
+
+// NewSafeWebhookHTTPClient returns an HTTP client hardened against SSRF and DNS
+// rebinding by validating all resolved IP addresses before dialing and validating
+// any redirect target URLs.
+func NewSafeWebhookHTTPClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	transport := &http.Transport{
+		Proxy: nil, // ignore ambient proxy env vars for SSRF-checked webhook delivery
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no IP addresses resolved for webhook host %q", host)
+			}
+			var allowed []netip.Addr
+			for _, ip := range ips {
+				if isBlockedWebhookAddr(ip) {
+					return nil, fmt.Errorf("webhook host %q resolved to blocked address %s", host, ip)
+				}
+				allowed = append(allowed, ip.Unmap())
+			}
+			var lastErr error
+			for _, ip := range allowed {
+				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				if derr == nil {
+					return conn, nil
+				}
+				lastErr = derr
+			}
+			return nil, lastErr
+		},
+		TLSHandshakeTimeout: 5 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("stopped after 3 redirects")
+			}
+			if _, err := ValidateWebhookURL(req.URL.String()); err != nil {
+				return fmt.Errorf("blocked webhook redirect: %w", err)
+			}
+			return nil
+		},
+	}
+}
 
 // AlertSinkConfig configures buyer alert delivery for new and price_drop watch events.
 type AlertSinkConfig struct {

@@ -267,13 +267,15 @@ func (e WatchEvent) IsAlertable() bool {
 
 // WatchEntry is one saved watch persisted in watches.json.
 type WatchEntry struct {
-	Name         string                   `json:"name"`
-	Search       string                   `json:"search,omitempty"`
-	Query        *WatchQuery              `json:"query,omitempty"`
-	MinDiscount  float64                  `json:"min_discount,omitempty"`
-	LastRun      string                   `json:"last_run,omitempty"`
-	UnseenEvents []WatchEvent             `json:"unseen_events,omitempty"`
-	Listings     map[string]WatchSnapshot `json:"listings"`
+	Name          string                   `json:"name"`
+	Search        string                   `json:"search,omitempty"`
+	Query         *WatchQuery              `json:"query,omitempty"`
+	MinDiscount   float64                  `json:"min_discount,omitempty"`
+	Webhooks      []string                 `json:"webhooks,omitempty"`
+	WebhookFormat string                   `json:"webhook_format,omitempty"`
+	LastRun       string                   `json:"last_run,omitempty"`
+	UnseenEvents  []WatchEvent             `json:"unseen_events,omitempty"`
+	Listings      map[string]WatchSnapshot `json:"listings"`
 }
 
 // EffectiveSearch returns the human-readable search summary for display.
@@ -302,6 +304,8 @@ type WatchInfo struct {
 	Search        string      `json:"search,omitempty"`
 	Query         *WatchQuery `json:"query,omitempty"`
 	MinDiscount   float64     `json:"min_discount,omitempty"`
+	Webhooks      []string    `json:"webhooks,omitempty"`
+	WebhookFormat string      `json:"webhook_format,omitempty"`
 	LastRun       string      `json:"last_run,omitempty"`
 	Listings      int         `json:"listings"`
 	UnseenCount   int         `json:"unseen_count,omitempty"`
@@ -309,12 +313,18 @@ type WatchInfo struct {
 
 // ToInfo converts a WatchEntry into its summary WatchInfo representation.
 func (e *WatchEntry) ToInfo() WatchInfo {
+	var webhooks []string
+	if len(e.Webhooks) > 0 {
+		webhooks = append([]string(nil), e.Webhooks...)
+	}
 	return WatchInfo{
 		SchemaVersion: SchemaVersion,
 		Name:          e.Name,
 		Search:        e.EffectiveSearch(),
 		Query:         e.Query,
 		MinDiscount:   e.MinDiscount,
+		Webhooks:      webhooks,
+		WebhookFormat: e.WebhookFormat,
 		LastRun:       e.LastRun,
 		Listings:      len(e.Listings),
 		UnseenCount:   len(e.UnseenEvents),
