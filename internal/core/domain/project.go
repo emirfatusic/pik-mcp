@@ -247,8 +247,41 @@ func SlimValue(v any, depth int, keepImages bool) any {
 }
 
 // ShapeSearchDocument applies field projection and/or compact slimming to a SearchDocument.
-// When neither fields nor compact is requested, doc is returned unchanged.
+// When doc.Count is set (count_only / fast_count), full items are omitted cleanly.
+// When neither fields nor compact is requested (and Count is nil), doc is returned unchanged.
 func ShapeSearchDocument(doc SearchDocument, fields []string, compact bool) (any, error) {
+	if doc.Count != nil {
+		out := map[string]any{
+			"schema_version": doc.SchemaVersion,
+			"count":          *doc.Count,
+			"meta":           doc.Meta,
+		}
+		if doc.FetchedAt != "" {
+			out["fetched_at"] = doc.FetchedAt
+		}
+		if doc.FromCache != nil {
+			out["from_cache"] = *doc.FromCache
+		}
+		if doc.Source != "" {
+			out["source"] = doc.Source
+		}
+		if doc.AuthoritativeSource != "" {
+			out["authoritative_source"] = doc.AuthoritativeSource
+		}
+		if doc.Currency != "" {
+			out["currency"] = doc.Currency
+		}
+		if len(doc.Warnings) > 0 {
+			out["warnings"] = doc.Warnings
+		}
+		if len(doc.Filters) > 0 {
+			out["filters"] = doc.Filters
+		}
+		if len(doc.Facets) > 0 {
+			out["facets"] = doc.Facets
+		}
+		return out, nil
+	}
 	if doc.Items == nil {
 		doc.Items = []SearchItem{}
 	}
@@ -282,6 +315,9 @@ func ShapeSearchDocument(doc SearchDocument, fields []string, compact bool) (any
 		}
 		if doc.AuthoritativeSource != "" {
 			out["authoritative_source"] = doc.AuthoritativeSource
+		}
+		if doc.Currency != "" {
+			out["currency"] = doc.Currency
 		}
 		if len(doc.Warnings) > 0 {
 			out["warnings"] = doc.Warnings

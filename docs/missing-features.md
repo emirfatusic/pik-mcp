@@ -21,9 +21,6 @@ The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/p
 
 Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not yet exposed through the MCP tools (`internal/adapter/in/mcp/`):
 
-### Search (`search_listings` vs. `pik search`)
-- **Aggregations & extra filters:** `facets`, `price_stats`, `count`/`fast_count`, `only_discounted`/`min_discount`, `delivery`, `min_photos`, `has_description`, `require`, `title_contains`, and `currency`/`budget_eur`. → [Task 09](tasks/09-mcp-search-aggregations-and-extra-filters.md)
-
 ### Seller Automation
 - **Bulk lifecycle operations:** MCP exposes `refresh_listings_bulk` and `update_prices_bulk`; CLI additionally supports bulk `hide`, `unhide`, `finish`, `delete`, and `discount set`. → [Task 10](tasks/10-mcp-seller-bulk-lifecycle.md)
 - **Catalog sync:** `pik listings sync` (CSV/JSON/JSONL SKU-based diff & apply) has no MCP equivalent. → [Task 11](tasks/11-mcp-seller-catalog-sync.md)

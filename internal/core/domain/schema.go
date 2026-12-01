@@ -115,6 +115,8 @@ type SearchDocument struct {
 	FromCache           *bool          `json:"from_cache,omitempty"`
 	Source              string         `json:"source,omitempty"`
 	AuthoritativeSource string         `json:"authoritative_source,omitempty"`
+	Count               *int           `json:"count,omitempty"`
+	Currency            string         `json:"currency,omitempty"`
 	Items               []SearchItem   `json:"items"`
 	Meta                PageStats      `json:"meta"`
 	Filters             []FilterReport `json:"filters,omitempty"`

@@ -39,6 +39,8 @@ type searchArgs struct {
 	ModelIDs          []int    `json:"model_ids,omitempty" jsonschema:"multiple model IDs from list_models (merged with model_id if both are set; requires a single category)"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
 	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
+	BudgetEUR         int      `json:"budget_eur,omitempty" jsonschema:"maximum budget in EUR (converted to KM at fixed 1 EUR = 1.95583 KM and applied as price_to)"`
+	Currency          string   `json:"currency,omitempty" jsonschema:"display currency: 'KM' (default) or 'EUR' (fixed 1 EUR = 1.95583 KM; converts price_stats to EUR)"`
 	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id when no explicit city/canton IDs are set"`
 	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
 	CantonIDs         []int    `json:"canton_ids,omitempty" jsonschema:"multiple canton IDs from list_locations (merged with canton_id if both are set)"`
@@ -61,12 +63,19 @@ type searchArgs struct {
 	Transmission      string   `json:"transmission,omitempty" jsonschema:"vehicle transmission: manual or automatic"`
 	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
 	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
-	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km', 'distance' or 'price_per_m2' (default: PIK relevance)"`
+	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km', 'distance', 'discount' or 'price_per_m2' (default: PIK relevance)"`
 	SortOrder         string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
 	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 20, 40 when all_pages=true, max 100)"`
 	Page              int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
 	AvailableOnly     *bool    `json:"available_only,omitempty" jsonschema:"only available listings (default true; set false to include sold/reserved)"`
 	HasPrice          bool     `json:"has_price,omitempty" jsonschema:"require explicit positive price (excludes 'Po dogovoru' / 'Na upit')"`
+	OnlyDiscounted    bool     `json:"only_discounted,omitempty" jsonschema:"only keep listings with an active discount"`
+	MinDiscount       float64  `json:"min_discount,omitempty" jsonschema:"minimum discount percentage (0-100)"`
+	Delivery          bool     `json:"delivery,omitempty" jsonschema:"only listings with delivery/shipping enabled (hydrates details)"`
+	MinPhotos         int      `json:"min_photos,omitempty" jsonschema:"minimum number of photos"`
+	HasDescription    bool     `json:"has_description,omitempty" jsonschema:"only listings with a non-empty description (hydrates details)"`
+	Require           []string `json:"require,omitempty" jsonschema:"require explicitly true equipment attributes, e.g. ['abs','esp','ac'] (hydrates details)"`
+	TitleContains     []string `json:"title_contains,omitempty" jsonschema:"require listing title to match all given terms, word:<term>, or /regex/"`
 	StrictCity        bool     `json:"strict_city,omitempty" jsonschema:"exclude listings whose title or address names another city"`
 	ExcludeNoise      bool     `json:"exclude_noise,omitempty" jsonschema:"exclude replicas, broken, wanted, or reserved listings"`
 	ExcludeSponsored  bool     `json:"exclude_sponsored,omitempty" jsonschema:"exclude sponsored/featured listings"`
@@ -96,6 +105,10 @@ type searchArgs struct {
 	MaxPages          int      `json:"max_pages,omitempty" jsonschema:"page bound for all_pages (default 10, max 50)"`
 	Dedupe            *bool    `json:"dedupe,omitempty" jsonschema:"group duplicate ads around the best row (default true)"`
 	DedupeCrossSeller bool     `json:"dedupe_cross_seller,omitempty" jsonschema:"also collapse cross-seller/agency real-estate duplicates matching area and price"`
+	Facets            []string `json:"facets,omitempty" jsonschema:"aggregate counts by field, e.g. ['brand','fuel','year'] (allowed: brand, fuel, year, city, seller, state, km, price)"`
+	PriceStats        bool     `json:"price_stats,omitempty" jsonschema:"compute price statistics (min, p25, median, p75, mean, max, plus active/sold and private/shop breakdowns) in meta.price_stats"`
+	CountOnly         bool     `json:"count_only,omitempty" jsonschema:"return only the filtered result count (plus meta/facets) and omit items"`
+	FastCount         bool     `json:"fast_count,omitempty" jsonschema:"return raw server total from page 1 without fetching extra pages (implies count_only; skips client filters)"`
 	Fields            []string `json:"fields,omitempty" jsonschema:"optional list of fields to project per item, e.g. ['id','title','price','year','km','city','description_snippet']"`
 	Compact           *bool    `json:"compact,omitempty" jsonschema:"omit null/empty fields and image URL arrays (default true; set false or full=true for full schema)"`
 	Full              bool     `json:"full,omitempty" jsonschema:"return full uncompacted items including null fields and image URLs"`
@@ -510,6 +523,41 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	if q.PriceTo != nil {
 		reports = append(reports, domain.FilterReport{Name: "price_to", Value: fmt.Sprint(*q.PriceTo), Kind: "number", Source: domain.FilterServer, Applied: true})
 	}
+	if in.BudgetEUR < 0 {
+		return domain.SearchDocument{}, fmt.Errorf("budget_eur must be zero or positive")
+	}
+	if in.BudgetEUR > 0 {
+		km := domain.RoundKM(domain.EURToKM(float64(in.BudgetEUR)))
+		if q.PriceTo == nil || *q.PriceTo <= 0 || km < *q.PriceTo {
+			v := km
+			q.PriceTo = &v
+		}
+		reports = append(reports, domain.FilterReport{
+			Name: "budget_eur", Value: fmt.Sprintf("%d EUR = %d KM", in.BudgetEUR, km), Kind: "price", Source: domain.FilterServer, Applied: true,
+		})
+	}
+	if in.MinDiscount < 0 || in.MinDiscount > 100 {
+		return domain.SearchDocument{}, fmt.Errorf("min_discount must be between 0 and 100")
+	}
+	if in.MinPhotos < 0 {
+		return domain.SearchDocument{}, fmt.Errorf("min_photos must be zero or positive")
+	}
+	currency := strings.ToUpper(strings.TrimSpace(in.Currency))
+	if currency == "" {
+		currency = domain.CurrencyKM
+	}
+	if currency != domain.CurrencyKM && currency != domain.CurrencyEUR {
+		return domain.SearchDocument{}, fmt.Errorf("currency must be KM or EUR, got %q", in.Currency)
+	}
+	facetFields, err := domain.ValidateFacetFields(in.Facets)
+	if err != nil {
+		return domain.SearchDocument{}, err
+	}
+	for _, s := range in.TitleContains {
+		if err := domain.ValidateTextPattern(s); err != nil {
+			return domain.SearchDocument{}, fmt.Errorf("title_contains: %w", err)
+		}
+	}
 	if q.State != "" {
 		reports = append(reports, domain.FilterReport{Name: "state", Value: q.State, Kind: "enum", Source: domain.FilterServer, Applied: true})
 	}
@@ -578,9 +626,9 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	sortOrder := q.SortOrder
 	if sortField != "" {
 		switch sortField {
-		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance, domain.SortByPricePerM2:
+		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance, domain.SortByDiscount, domain.SortByPricePerM2:
 		default:
-			return domain.SearchDocument{}, fmt.Errorf("unsupported sort_by %q (use price, created_at, renewed_at, year, km, distance or price_per_m2)", sortField)
+			return domain.SearchDocument{}, fmt.Errorf("unsupported sort_by %q (use price, created_at, renewed_at, year, km, distance, discount or price_per_m2)", sortField)
 		}
 	}
 	if sortField == domain.SortByDistance && strings.TrimSpace(in.Near) == "" {
@@ -589,7 +637,7 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	if sortOrder != "" && sortOrder != domain.SortOrderAsc && sortOrder != domain.SortOrderDesc {
 		return domain.SearchDocument{}, fmt.Errorf("sort_order must be asc or desc")
 	}
-	if sortField == domain.SortByPricePerM2 || sortField == domain.SortByDistance {
+	if sortField == domain.SortByPricePerM2 || sortField == domain.SortByDistance || sortField == domain.SortByDiscount {
 		q.SortBy = ""
 		q.SortOrder = ""
 	}
@@ -634,6 +682,36 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	if page <= 0 {
 		page = 1
 	}
+	if in.FastCount {
+		_, stats, err := fetchMCPSearch(liveCtx, gateway, q, categoryIDs, keywords, page, false, 1)
+		if err != nil {
+			return domain.SearchDocument{}, err
+		}
+		searchFetchedAt := time.Now().UTC()
+		searchFromCache := false
+		if rec, ok := tracker.LatestForSubstring("/search"); ok && !rec.FetchedAt.IsZero() {
+			searchFetchedAt = rec.FetchedAt
+			searchFromCache = rec.FromCache
+		}
+		count := stats.Total
+		docWarnings = append(docWarnings, "fast_count returns raw server total from page 1 without applying client-side filters")
+		doc := domain.SearchDocument{
+			SchemaVersion:       domain.SchemaVersion,
+			FetchedAt:           searchFetchedAt.Format(time.RFC3339),
+			FromCache:           boolPtr(searchFromCache),
+			Source:              "search",
+			AuthoritativeSource: "get_listing (detail)",
+			Count:               &count,
+			Meta:                stats,
+			Filters:             reports,
+			Warnings:            docWarnings,
+		}
+		if strings.TrimSpace(in.Currency) != "" {
+			doc.Currency = currency
+		}
+		return doc, nil
+	}
+
 	maxPages := in.MaxPages
 	if maxPages <= 0 {
 		maxPages = 10
@@ -666,17 +744,23 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	excludeTitle = append(excludeTitle, in.ExcludeKeywords...)
 	descExcludes := append([]string{}, in.DescExcludes...)
 	descExcludes = append(descExcludes, in.ExcludeKeywords...)
+	requireList := splitRequireList(in.Require)
 
 	filters := domain.ListingFilters{
 		Availability:     availability,
 		SellerType:       sellerType,
+		MinPhotos:        in.MinPhotos,
 		MinPrice:         q.PriceFrom,
 		MaxPrice:         q.PriceTo,
 		HasPrice:         in.HasPrice,
+		HasDescription:   in.HasDescription,
+		OnlyDiscounted:   in.OnlyDiscounted,
+		MinDiscount:      in.MinDiscount,
 		StrictCity:       in.StrictCity,
 		ExcludeSponsored: in.ExcludeSponsored,
 		ExcludeNoise:     in.ExcludeNoise,
 		ExcludeForeign:   in.ExcludeForeign,
+		TitleContains:    in.TitleContains,
 		ExcludeTitle:     excludeTitle,
 		ExcludeBrandIDs:  exBrandIDs,
 		ExcludeBrands:    exBrandNames,
@@ -684,6 +768,8 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		ExcludeModels:    exModelNames,
 		DescContains:     in.DescContains,
 		DescExcludes:     descExcludes,
+		Require:          requireList,
+		Delivery:         in.Delivery,
 		Fuel:             in.Fuel,
 		Transmission:     service.CanonicalTransmission(in.Transmission),
 		MinYear:          minYear,
@@ -704,6 +790,41 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		CreatedSince:     createdSince,
 		RefreshedSince:   refreshedSince,
 		UpdatedSince:     updatedSince,
+	}
+	if in.OnlyDiscounted {
+		reports = append(reports, domain.FilterReport{
+			Name: "only_discounted", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if in.MinDiscount > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "min_discount", Value: fmt.Sprintf("%.0f%%", in.MinDiscount), Kind: "number", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if in.Delivery {
+		reports = append(reports, domain.FilterReport{
+			Name: "delivery", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if in.MinPhotos > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "min_photos", Value: fmt.Sprint(in.MinPhotos), Kind: "number", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if in.HasDescription {
+		reports = append(reports, domain.FilterReport{
+			Name: "has_description", Value: "true", Kind: "bool", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if len(requireList) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "require", Value: strings.Join(requireList, ","), Kind: "equipment", Source: domain.FilterClient, Applied: true,
+		})
+	}
+	if len(in.TitleContains) > 0 {
+		reports = append(reports, domain.FilterReport{
+			Name: "title_contains", Value: strings.Join(in.TitleContains, ","), Kind: "text", Source: domain.FilterClient, Applied: true,
+		})
 	}
 	if in.ExcludeSponsored {
 		reports = append(reports, domain.FilterReport{
@@ -767,7 +888,9 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		ads[i].Enrich()
 	}
 	var hydrated map[int]*domain.ListingDetail
-	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(descExcludes) > 0 || catFilters.NeedDetails
+	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil ||
+		in.HasDescription || in.Delivery || len(requireList) > 0 ||
+		len(in.DescContains) > 0 || len(descExcludes) > 0 || catFilters.NeedDetails
 	needDetails := needFullDetails || in.IncludeSnippets
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
@@ -837,13 +960,13 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		order := sortOrder
 		if order == "" {
 			order = domain.SortOrderAsc
-			if sortField == domain.SortByCreatedAt || sortField == domain.SortByRenewedAt {
+			if sortField == domain.SortByCreatedAt || sortField == domain.SortByRenewedAt || sortField == domain.SortByDiscount {
 				order = domain.SortOrderDesc
 			}
 		}
 		domain.SortAds(ads, sortField, order)
 		src := domain.FilterSort
-		if sortField == domain.SortByPricePerM2 || sortField == domain.SortByDistance {
+		if sortField == domain.SortByPricePerM2 || sortField == domain.SortByDistance || sortField == domain.SortByDiscount {
 			src = domain.FilterClient
 		}
 		reports = append(reports, domain.FilterReport{
@@ -866,11 +989,40 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		})
 	}
 
+	var facetResults []domain.Facet
+	if len(facetFields) > 0 {
+		facetResults = domain.Facets(ads, facetFields)
+	}
+	if in.PriceStats {
+		stats.PriceStats = domain.ConvertPriceStats(domain.ComputePriceStats(ads), currency)
+	}
+	stats.Matched = len(ads)
+
 	searchFetchedAt := time.Now().UTC()
 	searchFromCache := false
 	if rec, ok := tracker.LatestForSubstring("/search"); ok && !rec.FetchedAt.IsZero() {
 		searchFetchedAt = rec.FetchedAt
 		searchFromCache = rec.FromCache
+	}
+	if in.CountOnly {
+		count := len(ads)
+		stats.Returned = 0
+		doc := domain.SearchDocument{
+			SchemaVersion:       domain.SchemaVersion,
+			FetchedAt:           searchFetchedAt.Format(time.RFC3339),
+			FromCache:           boolPtr(searchFromCache),
+			Source:              "search",
+			AuthoritativeSource: "get_listing (detail)",
+			Count:               &count,
+			Meta:                stats,
+			Filters:             reports,
+			Facets:              facetResults,
+			Warnings:            docWarnings,
+		}
+		if strings.TrimSpace(in.Currency) != "" {
+			doc.Currency = currency
+		}
+		return doc, nil
 	}
 	items := make([]domain.SearchItem, 0, len(ads))
 	for _, ad := range ads {
@@ -890,7 +1042,8 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		}
 		items = append(items, item)
 	}
-	return domain.SearchDocument{
+	stats.Returned = len(items)
+	doc := domain.SearchDocument{
 		SchemaVersion:       domain.SchemaVersion,
 		FetchedAt:           searchFetchedAt.Format(time.RFC3339),
 		FromCache:           boolPtr(searchFromCache),
@@ -899,8 +1052,25 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		Items:               items,
 		Meta:                stats,
 		Filters:             reports,
+		Facets:              facetResults,
 		Warnings:            docWarnings,
-	}, nil
+	}
+	if strings.TrimSpace(in.Currency) != "" {
+		doc.Currency = currency
+	}
+	return doc, nil
+}
+
+func splitRequireList(values []string) []string {
+	var out []string
+	for _, v := range values {
+		for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }
 
 // fetchMCPSearch fetches one or more (category, keyword) sub-queries, merging
@@ -1557,7 +1727,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		Title: "Search PIK listings",
 		Description: `Search PIK listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
 			`For best recall in technical categories (laptops, phones, cars), pass category_id first (from suggest_category, find_category, or list_categories) and leave keyword broad or empty so listings with incomplete titles are not missed. ` +
-			`Supports multi-target filters (category_ids, brand_ids, model_ids, canton_ids, city_ids), OR-merged keywords (or_keywords or 'a | b' / 'a OR b' in keyword), category name resolution (e.g. category='Laptopi'), location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), exclude_sponsored, exclude_title (fast title filter), exclude_keywords (title+description filter), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
+			`Supports multi-target filters (category_ids, brand_ids, model_ids, canton_ids, city_ids), OR-merged keywords (or_keywords or 'a | b' / 'a OR b' in keyword), category/location name resolution, seller_type ('all'|'shop'|'private'), discount filters (only_discounted, min_discount), delivery, min_photos, has_description, require (equipment), title_contains, exclude_sponsored, exclude_title, exclude_keywords, include_snippets=true, currency ('KM'|'EUR') & budget_eur (1 EUR = 1.95583 KM), aggregations (facets, price_stats, count_only, fast_count), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
 			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
 			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,

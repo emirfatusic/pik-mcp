@@ -10,7 +10,6 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 | 04 | [Seller & Buyer Reviews (*Dojmovi*)](04-olx-reviews-and-ratings.md) | OLX.ba Platform | `todo` |
 | 05 | [Listing Analytics & Credit Transaction History](05-olx-listing-analytics-and-billing.md) | OLX.ba Platform | `todo` |
 | 06 | [Listing Cloning & One-Step Relisting](06-listing-clone-and-relist.md) | OLX.ba Platform | `todo` |
-| 09 | [MCP `search_listings` Aggregations & Extra Filters](09-mcp-search-aggregations-and-extra-filters.md) | CLI/MCP Parity | `todo` |
 | 10 | [MCP Seller Bulk Lifecycle & Discount Tools](10-mcp-seller-bulk-lifecycle.md) | CLI/MCP Parity | `todo` |
 | 11 | [MCP Seller Catalog Sync Tool](11-mcp-seller-catalog-sync.md) | CLI/MCP Parity | `todo` |
 | 12 | [MCP Quota-Aware Auto-Refresh Tool](12-mcp-seller-auto-refresh.md) | CLI/MCP Parity | `todo` |

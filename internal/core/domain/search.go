@@ -139,17 +139,18 @@ type PriceSummary struct {
 // PriceStats summarises the prices of a result set, optionally broken down by
 // availability (active vs sold) and seller type (private vs shop).
 type PriceStats struct {
-	Count   int           `json:"count"`
-	Min     float64       `json:"min"`
-	P25     float64       `json:"p25,omitempty"`
-	Median  float64       `json:"median"`
-	P75     float64       `json:"p75,omitempty"`
-	Mean    float64       `json:"mean"`
-	Max     float64       `json:"max"`
-	Active  *PriceSummary `json:"active,omitempty"`
-	Sold    *PriceSummary `json:"sold,omitempty"`
-	Private *PriceSummary `json:"private,omitempty"`
-	Shop    *PriceSummary `json:"shop,omitempty"`
+	Count    int           `json:"count"`
+	Currency string        `json:"currency,omitempty"`
+	Min      float64       `json:"min"`
+	P25      float64       `json:"p25,omitempty"`
+	Median   float64       `json:"median"`
+	P75      float64       `json:"p75,omitempty"`
+	Mean     float64       `json:"mean"`
+	Max      float64       `json:"max"`
+	Active   *PriceSummary `json:"active,omitempty"`
+	Sold     *PriceSummary `json:"sold,omitempty"`
+	Private  *PriceSummary `json:"private,omitempty"`
+	Shop     *PriceSummary `json:"shop,omitempty"`
 }
 
 // PageStats is the extended pagination metadata printed by --stats.
@@ -231,6 +232,43 @@ func ComputePriceStats(ads []Ad) *PriceStats {
 		ps.Shop = computePriceSummary(shop)
 	}
 	return ps
+}
+
+// ConvertPriceStats returns a copy of ps converted to the requested display
+// currency ("EUR"). For "KM" (or nil), ps is returned as-is.
+func ConvertPriceStats(ps *PriceStats, currency string) *PriceStats {
+	if ps == nil || !strings.EqualFold(strings.TrimSpace(currency), CurrencyEUR) {
+		return ps
+	}
+	conv := func(v float64) float64 { return round2(KMToEUR(v)) }
+	convSummary := func(s *PriceSummary) *PriceSummary {
+		if s == nil {
+			return nil
+		}
+		return &PriceSummary{
+			Count:  s.Count,
+			Min:    conv(s.Min),
+			P25:    conv(s.P25),
+			Median: conv(s.Median),
+			P75:    conv(s.P75),
+			Mean:   conv(s.Mean),
+			Max:    conv(s.Max),
+		}
+	}
+	return &PriceStats{
+		Count:    ps.Count,
+		Currency: CurrencyEUR,
+		Min:      conv(ps.Min),
+		P25:      conv(ps.P25),
+		Median:   conv(ps.Median),
+		P75:      conv(ps.P75),
+		Mean:     conv(ps.Mean),
+		Max:      conv(ps.Max),
+		Active:   convSummary(ps.Active),
+		Sold:     convSummary(ps.Sold),
+		Private:  convSummary(ps.Private),
+		Shop:     convSummary(ps.Shop),
+	}
 }
 
 func computePriceSummary(prices []float64) *PriceSummary {

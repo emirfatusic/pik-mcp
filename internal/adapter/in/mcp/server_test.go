@@ -1440,6 +1440,8 @@ type multiQueryStubGateway struct {
 	stubGateway
 	queries []domain.SearchQuery
 	handler func(q domain.SearchQuery) domain.SearchResult
+	details map[int]domain.ListingDetail
+	brands  []domain.Brand
 }
 
 func (g *multiQueryStubGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
@@ -1448,6 +1450,19 @@ func (g *multiQueryStubGateway) SearchAds(_ context.Context, q domain.SearchQuer
 		return g.handler(q), nil
 	}
 	return g.result, nil
+}
+
+func (g *multiQueryStubGateway) Listing(_ context.Context, id int) (domain.ListingDetail, error) {
+	if g.details != nil {
+		if d, ok := g.details[id]; ok {
+			return d, nil
+		}
+	}
+	return g.detail, nil
+}
+
+func (g *multiQueryStubGateway) Brands(_ context.Context, _ int) ([]domain.Brand, domain.BrandMeta, error) {
+	return g.brands, domain.BrandMeta{}, nil
 }
 
 func TestSearchArgsPluralToQuery(t *testing.T) {
@@ -1660,5 +1675,279 @@ func TestRunMCPSearchOrKeywordsMergeAndDedupe(t *testing.T) {
 	}
 	if !foundQ {
 		t.Errorf("expected text-or filter report 'thinkpad | elitebook | latitude', got %+v", doc.Filters)
+	}
+}
+
+func TestRunMCPSearchFastCountAndCountOnly(t *testing.T) {
+	gw := &multiQueryStubGateway{
+		handler: func(q domain.SearchQuery) domain.SearchResult {
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 1, Title: "Golf 7 Dizel 2016", Price: 18000, Available: true, Status: "active"},
+					{ID: 2, Title: "Golf 7 Sold", Price: 16000, Available: false, Status: "sold"},
+				},
+				Meta: domain.SearchMeta{Total: 145, LastPage: 8, CurrentPage: q.Page, PerPage: 20},
+			}
+		},
+	}
+
+	// 1. fast_count fetches only page 1 even if all_pages=true, and returns server Total.
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		Keyword:   "golf",
+		AllPages:  true,
+		FastCount: true,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch fast_count: %v", err)
+	}
+	if len(gw.queries) != 1 {
+		t.Fatalf("fast_count must fetch only page 1, got %d queries", len(gw.queries))
+	}
+	if doc.Count == nil || *doc.Count != 145 {
+		t.Fatalf("fast_count = %v, want 145", doc.Count)
+	}
+	if len(doc.Items) != 0 {
+		t.Fatalf("fast_count must omit items, got %d", len(doc.Items))
+	}
+	shaped, err := domain.ShapeSearchDocument(doc, nil, true)
+	if err != nil {
+		t.Fatalf("ShapeSearchDocument fast_count: %v", err)
+	}
+	raw, _ := json.Marshal(shaped)
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("unmarshal fast_count: %v", err)
+	}
+	if _, hasItems := m["items"]; hasItems {
+		t.Errorf("fast_count JSON must omit 'items' key, got: %s", string(raw))
+	}
+	if int(m["count"].(float64)) != 145 {
+		t.Errorf("fast_count JSON count = %v, want 145", m["count"])
+	}
+
+	// 2. count_only applies client filters (availability=available) and omits items while preserving facets/price_stats.
+	gw.queries = nil
+	doc2, err := runMCPSearch(context.Background(), gw, searchArgs{
+		Keyword:    "golf",
+		CountOnly:  true,
+		Facets:     []string{"fuel"},
+		PriceStats: true,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch count_only: %v", err)
+	}
+	if doc2.Count == nil || *doc2.Count != 1 {
+		t.Fatalf("count_only = %v, want 1 (sold ad filtered out)", doc2.Count)
+	}
+	if len(doc2.Items) != 0 || doc2.Meta.Returned != 0 || doc2.Meta.Matched != 1 {
+		t.Fatalf("unexpected count_only items/meta: items=%d meta=%+v", len(doc2.Items), doc2.Meta)
+	}
+	if doc2.Meta.PriceStats == nil || doc2.Meta.PriceStats.Median != 18000 {
+		t.Fatalf("expected price_stats median=18000, got %+v", doc2.Meta.PriceStats)
+	}
+	if len(doc2.Facets) != 1 || doc2.Facets[0].Name != "fuel" {
+		t.Fatalf("expected fuel facet on count_only, got %+v", doc2.Facets)
+	}
+	shaped2, err := domain.ShapeSearchDocument(doc2, nil, true)
+	if err != nil {
+		t.Fatalf("ShapeSearchDocument count_only: %v", err)
+	}
+	raw2, _ := json.Marshal(shaped2)
+	var m2 map[string]any
+	_ = json.Unmarshal(raw2, &m2)
+	if _, hasItems := m2["items"]; hasItems {
+		t.Errorf("count_only JSON must omit 'items' key, got: %s", string(raw2))
+	}
+}
+
+func TestRunMCPSearchFacetsPriceStatsAndCurrency(t *testing.T) {
+	gw := &multiQueryStubGateway{
+		brands: []domain.Brand{
+			{ID: 7, Name: "Volkswagen"},
+			{ID: 9, Name: "Audi"},
+		},
+		handler: func(q domain.SearchQuery) domain.SearchResult {
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{
+						ID: 1, Title: "VW Golf 7 2016 Dizel", CategoryID: 18, BrandID: 7, Price: 10000, UserType: "private", Available: true, Status: "active",
+						Special: []domain.SpecialLabel{{Label: "Gorivo", Value: "Dizel"}, {Label: "Godište", Value: "2016"}},
+					},
+					{
+						ID: 2, Title: "VW Passat 2018 Dizel", CategoryID: 18, BrandID: 7, Price: 20000, UserType: "shop", Available: true, Status: "active",
+						Special: []domain.SpecialLabel{{Label: "Gorivo", Value: "Dizel"}, {Label: "Godište", Value: "2018"}},
+					},
+					{
+						ID: 3, Title: "Audi A4 2018 Benzin", CategoryID: 18, BrandID: 9, Price: 30000, UserType: "shop", Available: true, Status: "active",
+						Special: []domain.SpecialLabel{{Label: "Gorivo", Value: "Benzin"}, {Label: "Godište", Value: "2018"}},
+					},
+				},
+				Meta: domain.SearchMeta{Total: 3, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			}
+		},
+	}
+
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryID: 18,
+		Facets:     []string{"brand", "fuel,year"},
+		PriceStats: true,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch facets+price_stats: %v", err)
+	}
+	if len(doc.Facets) != 3 {
+		t.Fatalf("expected 3 facets (brand, fuel, year), got %+v", doc.Facets)
+	}
+	if doc.Facets[0].Name != "brand" || doc.Facets[0].Values[0].Value != "Volkswagen" || doc.Facets[0].Values[0].Count != 2 {
+		t.Errorf("unexpected brand facet: %+v", doc.Facets[0])
+	}
+	if doc.Facets[1].Name != "fuel" || doc.Facets[1].Values[0].Value != "dizel" || doc.Facets[1].Values[0].Count != 2 {
+		t.Errorf("unexpected fuel facet: %+v", doc.Facets[1])
+	}
+	if doc.Facets[2].Name != "year" || doc.Facets[2].Values[0].Value != "2018" || doc.Facets[2].Values[0].Count != 2 {
+		t.Errorf("unexpected year facet: %+v", doc.Facets[2])
+	}
+	ps := doc.Meta.PriceStats
+	if ps == nil || ps.Count != 3 || ps.Min != 10000 || ps.Median != 20000 || ps.Mean != 20000 || ps.Max != 30000 {
+		t.Fatalf("unexpected price_stats: %+v", ps)
+	}
+	if ps.Private == nil || ps.Shop == nil || ps.Private.Mean != 10000 || ps.Shop.Mean != 25000 {
+		t.Errorf("expected private/shop breakdowns, got private=%+v shop=%+v", ps.Private, ps.Shop)
+	}
+
+	// EUR currency converts price_stats using 1 EUR = 1.95583 KM.
+	docEUR, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryID: 18,
+		PriceStats: true,
+		Currency:   "eur",
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch EUR: %v", err)
+	}
+	if docEUR.Currency != domain.CurrencyEUR {
+		t.Errorf("doc.Currency = %q, want EUR", docEUR.Currency)
+	}
+	if docEUR.Meta.PriceStats == nil || docEUR.Meta.PriceStats.Currency != domain.CurrencyEUR {
+		t.Fatalf("expected EUR price_stats, got %+v", docEUR.Meta.PriceStats)
+	}
+	wantMedianEUR := 10225.84 // round2(20000 / 1.95583)
+	if docEUR.Meta.PriceStats.Median != wantMedianEUR {
+		t.Errorf("EUR median = %.2f, want %.2f", docEUR.Meta.PriceStats.Median, wantMedianEUR)
+	}
+
+	// Validation errors.
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{Facets: []string{"bogus"}}); err == nil {
+		t.Errorf("expected error for unknown facet field")
+	}
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{Currency: "USD"}); err == nil {
+		t.Errorf("expected error for unsupported currency")
+	}
+}
+
+func TestRunMCPSearchBudgetEURAndExtraFilters(t *testing.T) {
+	origHigh := 10000.0
+	origLow := 5000.0
+	gw := &multiQueryStubGateway{
+		handler: func(q domain.SearchQuery) domain.SearchResult {
+			return domain.SearchResult{
+				Ads: []domain.Ad{
+					{
+						ID: 1, Title: "Golf 7 R-Line Dizel", Price: 7000,
+						HasDiscount: true, OriginalPrice: &origHigh, // 30% discount
+						Images: []string{"a.jpg", "b.jpg", "c.jpg"},
+						Available: true, Status: "active",
+					},
+					{
+						ID: 2, Title: "Golf 7 Basic", Price: 4500,
+						HasDiscount: true, OriginalPrice: &origLow, // 10% discount
+						Images: []string{"a.jpg"},
+						Available: true, Status: "active",
+					},
+					{
+						ID: 3, Title: "Passat B8 R-Line", Price: 12000,
+						HasDiscount: false,
+						Images: []string{"a.jpg", "b.jpg", "c.jpg", "d.jpg"},
+						Available: true, Status: "active",
+					},
+				},
+				Meta: domain.SearchMeta{Total: 3, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			}
+		},
+		details: map[int]domain.ListingDetail{
+			1: {
+				ID: 1, Title: "Golf 7 R-Line Dizel", Price: 7000, Status: "active", Available: true,
+				Additional:   domain.Additional{Description: "Odlično stanje, servisna knjiga"},
+				FreeDelivery: true,
+				Attributes: []domain.Attribute{
+					{Name: "ABS", Value: "Da"},
+					{Name: "ESP", Value: "Da"},
+				},
+			},
+			2: {
+				ID: 2, Title: "Golf 7 Basic", Price: 4500, Status: "active", Available: true,
+				Additional:   domain.Additional{Description: ""},
+				FreeDelivery: false,
+				Attributes: []domain.Attribute{
+					{Name: "ABS", Value: "Da"},
+				},
+			},
+		},
+	}
+
+	// 1. budget_eur converts at 1 EUR = 1.95583 KM (5000 EUR -> 9779 KM) and excludes ad 3 (12000 KM).
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		BudgetEUR: 5000,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch budget_eur: %v", err)
+	}
+	if len(gw.queries) != 1 || gw.queries[0].PriceTo == nil || *gw.queries[0].PriceTo != 9779 {
+		t.Fatalf("expected server price_to=9779 from budget_eur=5000, got %+v", gw.queries)
+	}
+	if len(doc.Items) != 2 {
+		t.Fatalf("expected 2 items <= 9779 KM, got %d", len(doc.Items))
+	}
+
+	// 2. only_discounted + min_discount + min_photos + title_contains.
+	doc2, err := runMCPSearch(context.Background(), gw, searchArgs{
+		OnlyDiscounted: true,
+		MinDiscount:    20,
+		MinPhotos:      3,
+		TitleContains:  []string{"word:golf", "/r-line/"},
+		SortBy:         "discount",
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch card filters: %v", err)
+	}
+	if len(doc2.Items) != 1 || doc2.Items[0].ID != 1 {
+		t.Fatalf("expected only ad 1 to match discount/photos/title filters, got %+v", doc2.Items)
+	}
+
+	// 3. delivery + has_description + require (detail-hydrating filters).
+	doc3, err := runMCPSearch(context.Background(), gw, searchArgs{
+		BudgetEUR:      5000,
+		Delivery:       true,
+		HasDescription: true,
+		Require:        []string{"abs,esp"},
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch detail filters: %v", err)
+	}
+	if len(doc3.Items) != 1 || doc3.Items[0].ID != 1 {
+		t.Fatalf("expected only ad 1 to match delivery/has_description/require, got %+v", doc3.Items)
+	}
+
+	// 4. Validation errors.
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{BudgetEUR: -10}); err == nil {
+		t.Errorf("expected error for negative budget_eur")
+	}
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{MinDiscount: 150}); err == nil {
+		t.Errorf("expected error for min_discount > 100")
+	}
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{MinPhotos: -1}); err == nil {
+		t.Errorf("expected error for negative min_photos")
+	}
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{TitleContains: []string{"/[unclosed/"}}); err == nil {
+		t.Errorf("expected error for invalid title_contains regex")
 	}
 }

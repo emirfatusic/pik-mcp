@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -359,7 +360,36 @@ type Facet struct {
 	Values []FacetValue `json:"values"`
 }
 
-// Facets aggregates the given fields: brand, fuel, year, city, seller, state.
+// ValidateFacetFields normalises, deduplicates, and validates facet field names.
+// Entries may be comma-separated. Unknown fields return an error so callers do
+// not silently produce "unknown" buckets.
+func ValidateFacetFields(raw []string) ([]string, error) {
+	allowed := map[string]bool{
+		"brand": true, "fuel": true, "gorivo": true, "year": true, "godiste": true,
+		"city": true, "grad": true, "seller": true, "user_type": true,
+		"state": true, "stanje": true, "km": true, "kilometraza": true, "price": true,
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			field := strings.ToLower(strings.TrimSpace(part))
+			if field == "" {
+				continue
+			}
+			if !allowed[field] {
+				return nil, fmt.Errorf("unknown facet field %q (use brand, fuel, year, city, seller, state, km or price)", strings.TrimSpace(part))
+			}
+			if !seen[field] {
+				seen[field] = true
+				out = append(out, field)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Facets aggregates the given fields: brand, fuel, year, city, seller, state, km, price.
 func Facets(ads []Ad, fields []string) []Facet {
 	var out []Facet
 	for _, field := range fields {
