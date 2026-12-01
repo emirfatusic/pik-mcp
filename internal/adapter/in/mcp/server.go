@@ -1777,13 +1777,18 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		"- Active listings with status='active' are treated as available even when PIK emits available=false.\n" +
 		"- PIK returns 403 or 404 for endpoints requiring authentication or removed listings, so a 404 does not always mean the resource never existed."
 
+	subs := newWatchSubscriptionHub()
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "pik-mcp",
 		Version: "0.1.0",
 	}, &mcpsdk.ServerOptions{
-		Instructions: instructions,
+		Instructions:       instructions,
+		SubscribeHandler:   subs.subscribe,
+		UnsubscribeHandler: subs.unsubscribe,
 	})
+	subs.attachServer(server)
 	server.AddReceivingMiddleware(elicitTimeoutMiddleware(), queryLogMiddleware())
+	server.AddSendingMiddleware(subs.sendingMiddleware())
 	// Serialize heavy find_deals invocations (concurrency = 1) so parallel LLM
 	// tool calls do not starve the global PIK rate limiter and hit timeouts.
 	dealsSem := make(chan struct{}, 1)
@@ -2199,7 +2204,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	registerDataResources(server, gateway)
 	registerBatchTools(server, gateway)
 	registerCompareTools(server, gateway)
-	registerWatchTools(server, gateway)
+	registerWatchTools(server, gateway, subs)
 	registerAccountReadTools(server, gateway)
 	if opts.EnableWrites {
 		registerSellerWriteTools(server, gateway)

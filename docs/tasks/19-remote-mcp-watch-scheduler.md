@@ -14,7 +14,7 @@ Add an optional server-side watch scheduler to `pik mcp --http --oauth` that per
    - Respect per-user watch `min_discount` and update each user's isolated watch state and price history.
 2. **Alert delivery & safety:**
    - Deliver alerts via configured webhooks (reuse `internal/core/service/watch_alerts.go`) with SSRF protection (block loopback/private/link-local IPs unless explicitly allowed).
-   - Integrate with [Task 17](17-mcp-watch-subscriptions.md) when active MCP sessions are subscribed.
+   - Integrate with MCP watch resource subscriptions (`internal/adapter/in/mcp/subscriptions.go`) when active MCP sessions are subscribed.
 
 ## Acceptance Criteria
 - [ ] Disabled by default; enabled via `--watch-interval` (with a safe minimum interval).

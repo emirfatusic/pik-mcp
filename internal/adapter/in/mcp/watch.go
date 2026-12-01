@@ -194,7 +194,7 @@ func (a watchAddArgs) toWatchQuery() *domain.WatchQuery {
 	return &q
 }
 
-func watchStoreForContext(ctx context.Context, extra *mcpsdk.RequestExtra) (*service.WatchStore, error) {
+func watchOwnerForContext(ctx context.Context, extra *mcpsdk.RequestExtra) string {
 	uid := ""
 	if ti := tokenInfoFromExtra(ctx, extra); ti != nil && strings.TrimSpace(ti.UserID) != "" {
 		uid = strings.TrimSpace(ti.UserID)
@@ -204,7 +204,15 @@ func watchStoreForContext(ctx context.Context, extra *mcpsdk.RequestExtra) (*ser
 			uid = strings.TrimSpace(reqAuth.UserID)
 		}
 	}
-	if uid != "" && uid != ownerUserID {
+	if uid == "" {
+		return ownerUserID
+	}
+	return uid
+}
+
+func watchStoreForContext(ctx context.Context, extra *mcpsdk.RequestExtra) (*service.WatchStore, error) {
+	uid := watchOwnerForContext(ctx, extra)
+	if uid != ownerUserID {
 		path, err := userWatchPath(uid)
 		if err != nil {
 			return nil, err
@@ -230,7 +238,7 @@ func watchHistoryStoreForRequest(ctx context.Context, req *mcpsdk.CallToolReques
 	return store.HistoryStore(), nil
 }
 
-func registerWatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
+func registerWatchTools(server *mcpsdk.Server, gateway port.PikGateway, subs *watchSubscriptionHub) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "watch_list",
 		Title:       "List saved watches",
@@ -333,6 +341,11 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
 		opts := service.WatchRunOptions{
 			MinDiscount: in.MinDiscount,
 		}
+		var extra *mcpsdk.RequestExtra
+		if req != nil {
+			extra = req.Extra
+		}
+		owner := watchOwnerForContext(ctx, extra)
 		if in.All {
 			if pr.Enabled() {
 				opts.OnProgress = func(done, total int, watchName string) {
@@ -343,11 +356,25 @@ func registerWatchTools(server *mcpsdk.Server, gateway port.PikGateway) {
 			if err != nil {
 				return nil, nil, formatToolError(err)
 			}
+			if subs != nil {
+				updated := make([]string, 0, len(res.Watches))
+				for _, w := range res.Watches {
+					if w.NewCount > 0 || w.PriceChanged > 0 {
+						updated = append(updated, w.Watch)
+					}
+				}
+				if len(updated) > 0 {
+					subs.NotifyWatchUpdated(ctx, owner, updated...)
+				}
+			}
 			return nil, res, nil
 		}
 		res, err := service.RunWatch(ctx, gateway, store, name, opts)
 		if err != nil {
 			return nil, nil, formatToolError(err)
+		}
+		if subs != nil && (res.NewCount > 0 || res.PriceChanged > 0) {
+			subs.NotifyWatchUpdated(ctx, owner, res.Watch)
 		}
 		return nil, res, nil
 	})

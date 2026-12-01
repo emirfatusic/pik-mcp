@@ -138,8 +138,11 @@ Browsable read-only JSON resources (`resources/list`, `resources/templates/list`
 - `pik://categories` — cached PIK category tree JSON (`{"categories": [...], "count": N}`).
 - `pik://locations` — cached countries and cantons JSON (`{"countries": [...], "count": N}`).
 - `pik://watches` — current user's saved watches and unseen event counts (isolated per user in multi-user OAuth mode).
+- `pik://watches/{name}` *(resource template)* — single saved watch summary and unseen events for the current user.
 - `pik://me/overview` — authenticated seller account overview (profile, credits, inventory counts, quotas, and alerts; returns `[UNAUTHORIZED]` when unauthenticated).
 - `pik://listing/{id}` *(resource template)* — hydrated detail JSON (`DetailDoc`) for a single listing by numeric ID.
+
+**Watch Resource Subscriptions:** Clients can subscribe/unsubscribe (`resources/subscribe`, `resources/unsubscribe`) to `pik://watches` or `pik://watches/{name}` to receive `notifications/resources/updated` push notifications whenever `watch_run` detects new or price-changed listings. Subscriptions are isolated per user in multi-user mode and cleaned up automatically on unsubscribe or session close.
 
 ### Interactive Photo Galleries (MCP Apps)
 

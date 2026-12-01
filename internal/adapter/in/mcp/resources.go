@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,8 @@ const (
 	categoriesResourceURI   = "pik://categories"
 	locationsResourceURI    = "pik://locations"
 	watchesResourceURI      = "pik://watches"
+	watchResourceTemplate   = "pik://watches/{name}"
+	watchResourcePrefix     = "pik://watches/"
 	meOverviewResourceURI   = "pik://me/overview"
 	listingResourceTemplate = "pik://listing/{id}"
 	listingResourcePrefix   = "pik://listing/"
@@ -34,6 +37,12 @@ type watchesResourceOutput struct {
 	Watches       []domain.WatchInfo `json:"watches"`
 	Count         int                `json:"count"`
 	TotalUnseen   int                `json:"total_unseen"`
+}
+
+type watchDetailResourceOutput struct {
+	SchemaVersion int                 `json:"schema_version"`
+	Watch         domain.WatchInfo    `json:"watch"`
+	UnseenEvents  []domain.WatchEvent `json:"unseen_events"`
 }
 
 func jsonResourceResult(uri string, payload any) (*mcpsdk.ReadResourceResult, error) {
@@ -65,6 +74,29 @@ func parseListingResourceURI(uri string) (int, error) {
 		return 0, fmt.Errorf("[INVALID_LISTING_ID] invalid listing ID %q in resource URI %q (expected a positive integer)", rawID, uri)
 	}
 	return id, nil
+}
+
+func watchResourceURI(name string) string {
+	return watchResourcePrefix + url.PathEscape(strings.TrimSpace(name))
+}
+
+func parseWatchResourceURI(uri string) (string, error) {
+	if !strings.HasPrefix(uri, watchResourcePrefix) {
+		return "", fmt.Errorf("[INVALID_WATCH_URI] unsupported watch resource URI %q (expected %s)", uri, watchResourceTemplate)
+	}
+	rawName := strings.TrimPrefix(uri, watchResourcePrefix)
+	if rawName == "" || strings.ContainsAny(rawName, "/?#") {
+		return "", fmt.Errorf("[INVALID_WATCH_NAME] invalid watch name %q in resource URI %q", rawName, uri)
+	}
+	name, err := url.PathUnescape(rawName)
+	if err != nil {
+		return "", fmt.Errorf("[INVALID_WATCH_NAME] invalid watch name %q in resource URI %q: %w", rawName, uri, err)
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, "/?#") {
+		return "", fmt.Errorf("[INVALID_WATCH_NAME] invalid watch name %q in resource URI %q", rawName, uri)
+	}
+	return name, nil
 }
 
 func registerDataResources(server *mcpsdk.Server, gateway port.PikGateway) {
@@ -154,6 +186,40 @@ func registerDataResources(server *mcpsdk.Server, gateway port.PikGateway) {
 			return nil, formatToolError(err)
 		}
 		return jsonResourceResult(req.Params.URI, overview)
+	})
+
+	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
+		URITemplate: watchResourceTemplate,
+		Name:        "watch-detail",
+		Title:       "Saved PIK Watch Detail",
+		Description: "Single saved PIK search watch summary and unseen events for the current user.",
+		MIMEType:    jsonResourceMIMEType,
+	}, func(ctx context.Context, req *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
+		name, err := parseWatchResourceURI(req.Params.URI)
+		if err != nil {
+			return nil, err
+		}
+		var extra *mcpsdk.RequestExtra
+		if req != nil {
+			extra = req.Extra
+		}
+		store, err := watchStoreForContext(ctx, extra)
+		if err != nil {
+			return nil, formatToolError(err)
+		}
+		entry, err := store.Get(name)
+		if err != nil {
+			return nil, formatToolError(err)
+		}
+		unseen := entry.UnseenEvents
+		if unseen == nil {
+			unseen = []domain.WatchEvent{}
+		}
+		return jsonResourceResult(req.Params.URI, watchDetailResourceOutput{
+			SchemaVersion: domain.SchemaVersion,
+			Watch:         entry.ToInfo(),
+			UnseenEvents:  unseen,
+		})
 	})
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
