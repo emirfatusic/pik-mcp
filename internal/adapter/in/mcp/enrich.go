@@ -12,30 +12,43 @@ import (
 // search cards. The CLI does the same before rendering, so both surfaces
 // return the same schema with the same decision fields. Enrichment is best
 // effort: a taxonomy failure must not turn a successful search into an error.
-func enrichSearchResults(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, categoryID int) []domain.Brand {
-	brands := enrichBrandNames(ctx, gateway, ads, categoryID)
+func enrichSearchResults(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, categoryIDs ...int) []domain.Brand {
+	brands := enrichBrandNames(ctx, gateway, ads, categoryIDs...)
 	enrichCityNames(ctx, gateway, ads)
 	return brands
 }
 
-func enrichBrandNames(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, categoryID int) []domain.Brand {
-	if categoryID <= 0 {
-		return nil
+func enrichBrandNames(ctx context.Context, gateway port.PikGateway, ads []domain.Ad, categoryIDs ...int) []domain.Brand {
+	var allBrands []domain.Brand
+	seenBrand := make(map[int]bool)
+	names := make(map[int]string)
+	for _, categoryID := range categoryIDs {
+		if categoryID <= 0 {
+			continue
+		}
+		brands, _, err := gateway.Brands(ctx, categoryID)
+		if err != nil {
+			continue
+		}
+		for _, b := range brands {
+			if b.ID > 0 && b.Name != "" {
+				names[b.ID] = b.Name
+			}
+			if !seenBrand[b.ID] {
+				seenBrand[b.ID] = true
+				allBrands = append(allBrands, b)
+			}
+		}
 	}
-	brands, _, err := gateway.Brands(ctx, categoryID)
-	if err != nil {
-		return nil
-	}
-	names := make(map[int]string, len(brands))
-	for _, b := range brands {
-		names[b.ID] = b.Name
+	if len(names) == 0 {
+		return allBrands
 	}
 	for i := range ads {
 		if name := names[ads[i].BrandID]; name != "" {
 			ads[i].BrandName = name
 		}
 	}
-	return brands
+	return allBrands
 }
 
 func enrichCityNames(ctx context.Context, gateway port.PikGateway, ads []domain.Ad) {

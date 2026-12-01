@@ -1339,50 +1339,7 @@ func joinInts(ids []int) string {
 }
 
 func splitOrKeywords(keyword string, extra []string) []string {
-	var raw []string
-	if strings.TrimSpace(keyword) != "" {
-		raw = append(raw, keyword)
-	}
-	raw = append(raw, extra...)
-
-	var out []string
-	seen := make(map[string]bool)
-	add := func(s string) {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			return
-		}
-		key := strings.ToLower(s)
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		out = append(out, s)
-	}
-	for _, item := range raw {
-		for _, pipePart := range strings.Split(item, "|") {
-			for _, orPart := range splitWordOR(pipePart) {
-				add(orPart)
-			}
-		}
-	}
-	return out
-}
-
-// splitWordOR splits on uppercase " OR " surrounded by whitespace so normal
-// lowercase words (e.g. "or") are never treated as boolean operators.
-func splitWordOR(s string) []string {
-	var parts []string
-	for {
-		idx := strings.Index(s, " OR ")
-		if idx < 0 {
-			parts = append(parts, s)
-			break
-		}
-		parts = append(parts, s[:idx])
-		s = s[idx+4:]
-	}
-	return parts
+	return domain.SplitOrKeywords(keyword, extra)
 }
 
 func splitList(values []string) []string {

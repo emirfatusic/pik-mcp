@@ -1435,3 +1435,230 @@ func TestRunMCPSearchVehicleShorthandFilters(t *testing.T) {
 		t.Fatalf("expected only ad 20 to match client vehicle filters, got %+v", doc.Items)
 	}
 }
+
+type multiQueryStubGateway struct {
+	stubGateway
+	queries []domain.SearchQuery
+	handler func(q domain.SearchQuery) domain.SearchResult
+}
+
+func (g *multiQueryStubGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	g.queries = append(g.queries, q)
+	if g.handler != nil {
+		return g.handler(q), nil
+	}
+	return g.result, nil
+}
+
+func TestSearchArgsPluralToQuery(t *testing.T) {
+	q := searchArgs{
+		Keyword:   "thinkpad | elitebook",
+		BrandID:   7,
+		BrandIDs:  []int{7, 12, 0, -1},
+		ModelID:   100,
+		ModelIDs:  []int{101, 100},
+		CantonID:  3,
+		CantonIDs: []int{9, 3},
+		CityID:    120,
+		CityIDs:   []int{121, 120},
+	}.toQuery()
+
+	if q.Keyword != "thinkpad" {
+		t.Errorf("keyword = %q, want thinkpad", q.Keyword)
+	}
+	if q.BrandID != nil || len(q.BrandIDs) != 2 || q.BrandIDs[0] != 7 || q.BrandIDs[1] != 12 {
+		t.Errorf("brands = singular:%v plural:%v, want nil and [7 12]", q.BrandID, q.BrandIDs)
+	}
+	if q.ModelID != nil || len(q.ModelIDs) != 2 || q.ModelIDs[0] != 100 || q.ModelIDs[1] != 101 {
+		t.Errorf("models = singular:%v plural:%v, want nil and [100 101]", q.ModelID, q.ModelIDs)
+	}
+	if q.CantonID != nil || len(q.CantonIDs) != 2 || q.CantonIDs[0] != 3 || q.CantonIDs[1] != 9 {
+		t.Errorf("cantons = singular:%v plural:%v, want nil and [3 9]", q.CantonID, q.CantonIDs)
+	}
+	if q.CityID != nil || len(q.CityIDs) != 2 || q.CityIDs[0] != 120 || q.CityIDs[1] != 121 {
+		t.Errorf("cities = singular:%v plural:%v, want nil and [120 121]", q.CityID, q.CityIDs)
+	}
+}
+
+func TestRunMCPSearchMultiCategoryMergeAndDedupe(t *testing.T) {
+	gw := &multiQueryStubGateway{
+		handler: func(q domain.SearchQuery) domain.SearchResult {
+			cat := 0
+			if q.CategoryID != nil {
+				cat = *q.CategoryID
+			}
+			switch cat {
+			case 18:
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 1, Title: "Golf 7 TDI", Price: 18000, UserID: 10, Available: true, Status: "active"},
+						{ID: 2, Title: "Shared Listing", Price: 15000, UserID: 11, Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 20},
+				}
+			case 23:
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 2, Title: "Shared Listing", Price: 15000, UserID: 11, Available: true, Status: "active"},
+						{ID: 3, Title: "Stan Sarajevo 65m2", Price: 190000, UserID: 12, Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 20},
+				}
+			default:
+				return domain.SearchResult{}
+			}
+		},
+	}
+
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryID:  18,
+		CategoryIDs: []int{18, 23},
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch multi-category: %v", err)
+	}
+	if len(gw.queries) != 2 {
+		t.Fatalf("expected 2 category queries, got %d", len(gw.queries))
+	}
+	if len(doc.Items) != 3 {
+		t.Fatalf("expected 3 deduplicated items, got %d: %+v", len(doc.Items), doc.Items)
+	}
+	// Verify category IDs were stamped on each ad from its sub-query.
+	gotCats := map[int]int{}
+	for _, it := range doc.Items {
+		if it.Category != nil {
+			gotCats[it.ID] = it.Category.ID
+		}
+	}
+	if gotCats[1] != 18 || gotCats[2] != 18 || gotCats[3] != 23 {
+		t.Errorf("unexpected stamped category IDs: %+v", gotCats)
+	}
+
+	// Reject attribute filters and model filters when multiple categories are given.
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryIDs: []int{18, 23},
+		Attrs:       []string{"gorivo:dizel"},
+	}); err == nil {
+		t.Errorf("expected error when attrs used with multiple category_ids")
+	}
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryIDs: []int{18, 23},
+		ModelIDs:    []int{101, 102},
+	}); err == nil {
+		t.Errorf("expected error when model_ids used with multiple category_ids")
+	}
+}
+
+func TestRunMCPSearchMultiLocationAndBrands(t *testing.T) {
+	gw := &multiQueryStubGateway{
+		handler: func(q domain.SearchQuery) domain.SearchResult {
+			return domain.SearchResult{
+				Ads:  []domain.Ad{{ID: 50, Title: "Audi A4 Sarajevo", Price: 25000, Available: true, Status: "active"}},
+				Meta: domain.SearchMeta{Total: 1, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			}
+		},
+	}
+
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		CategoryID: 18,
+		BrandID:    9,
+		BrandIDs:   []int{9, 54},
+		ModelIDs:   []int{201, 202},
+		CantonID:   3,
+		CantonIDs:  []int{9},
+		CityID:     100,
+		CityIDs:    []int{120},
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch multi-location/brand: %v", err)
+	}
+	if len(gw.queries) != 1 {
+		t.Fatalf("expected 1 combined server query, got %d", len(gw.queries))
+	}
+	q := gw.queries[0]
+	if len(q.BrandIDs) != 2 || q.BrandIDs[0] != 9 || q.BrandIDs[1] != 54 {
+		t.Errorf("BrandIDs = %v, want [9 54]", q.BrandIDs)
+	}
+	if len(q.ModelIDs) != 2 || q.ModelIDs[0] != 201 || q.ModelIDs[1] != 202 {
+		t.Errorf("ModelIDs = %v, want [201 202]", q.ModelIDs)
+	}
+	if len(q.CantonIDs) != 2 || q.CantonIDs[0] != 3 || q.CantonIDs[1] != 9 {
+		t.Errorf("CantonIDs = %v, want [3 9]", q.CantonIDs)
+	}
+	if len(q.CityIDs) != 2 || q.CityIDs[0] != 100 || q.CityIDs[1] != 120 {
+		t.Errorf("CityIDs = %v, want [100 120]", q.CityIDs)
+	}
+
+	reportVals := map[string]string{}
+	for _, r := range doc.Filters {
+		reportVals[r.Name] = r.Value
+	}
+	if reportVals["brand"] != "9,54" || reportVals["model"] != "201,202" || reportVals["canton"] != "3,9" || reportVals["city"] != "100,120" {
+		t.Errorf("unexpected filter reports: %+v", reportVals)
+	}
+}
+
+func TestRunMCPSearchOrKeywordsMergeAndDedupe(t *testing.T) {
+	gw := &multiQueryStubGateway{
+		handler: func(q domain.SearchQuery) domain.SearchResult {
+			switch q.Keyword {
+			case "thinkpad":
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 101, Title: "Lenovo ThinkPad T14", Price: 1200, UserID: 50, Available: true, Status: "active"},
+						{ID: 102, Title: "Lenovo ThinkPad X1 Carbon", Price: 1800, UserID: 51, Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{Total: 2, LastPage: 3, CurrentPage: q.Page, PerPage: 20},
+				}
+			case "elitebook":
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 102, Title: "Lenovo ThinkPad X1 Carbon", Price: 1800, UserID: 51, Available: true, Status: "active"},
+						{ID: 103, Title: "HP EliteBook 840 G8", Price: 1150, UserID: 52, Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: q.Page, PerPage: 20},
+				}
+			case "latitude":
+				return domain.SearchResult{
+					Ads: []domain.Ad{
+						{ID: 104, Title: "HP EliteBook 840 G8", Price: 1250, UserID: 52, Available: true, Status: "active"},
+						{ID: 105, Title: "Dell Latitude 7420", Price: 1100, UserID: 53, Available: true, Status: "active"},
+					},
+					Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: q.Page, PerPage: 20},
+				}
+			default:
+				return domain.SearchResult{}
+			}
+		},
+	}
+
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		Keyword:    "thinkpad | elitebook",
+		OrKeywords: []string{"elitebook OR latitude"},
+		AllPages:   true,
+		MaxPages:   2,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch or_keywords: %v", err)
+	}
+	// thinkpad has 3 pages (bounded by max_pages=2 -> 2 calls), elitebook 1 call, latitude 1 call = 4 calls total.
+	if len(gw.queries) != 4 {
+		t.Fatalf("expected 4 paged sub-queries, got %d: %+v", len(gw.queries), gw.queries)
+	}
+	if !doc.Meta.HasMore {
+		t.Errorf("expected Meta.HasMore=true because thinkpad had LastPage=3 > max_pages=2")
+	}
+	// Exact duplicate ID 102 is merged; near-duplicate (ID 103 & 104 same seller + title) is deduped -> 4 items (101, 102, 103, 105).
+	if len(doc.Items) != 4 {
+		t.Fatalf("expected 4 deduplicated items, got %d: %+v", len(doc.Items), doc.Items)
+	}
+	foundQ := false
+	for _, r := range doc.Filters {
+		if r.Name == "q" && r.Kind == "text-or" && r.Value == "thinkpad | elitebook | latitude" {
+			foundQ = true
+		}
+	}
+	if !foundQ {
+		t.Errorf("expected text-or filter report 'thinkpad | elitebook | latitude', got %+v", doc.Filters)
+	}
+}

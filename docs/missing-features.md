@@ -22,7 +22,6 @@ The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/p
 Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not yet exposed through the MCP tools (`internal/adapter/in/mcp/`):
 
 ### Search (`search_listings` vs. `pik search`)
-- **Multi-value targeting:** Multiple categories, brands, models, cantons, cities, and `--or` keyword merging (CLI accepts repeatable values; MCP `search_listings` accepts single IDs). → [Task 08](tasks/08-mcp-search-multi-target-and-or.md)
 - **Aggregations & extra filters:** `facets`, `price_stats`, `count`/`fast_count`, `only_discounted`/`min_discount`, `delivery`, `min_photos`, `has_description`, `require`, `title_contains`, and `currency`/`budget_eur`. → [Task 09](tasks/09-mcp-search-aggregations-and-extra-filters.md)
 
 ### Seller Automation

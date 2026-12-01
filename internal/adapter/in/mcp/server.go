@@ -27,17 +27,23 @@ var (
 
 // searchArgs are the inputs of the search_listings tool. Zero means unset.
 type searchArgs struct {
-	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4'. Optional when category_id is set — leave broad or empty in technical categories to avoid missing poorly titled listings"`
-	Query             string   `json:"query,omitempty" jsonschema:"alias for keyword (optional when category_id is set)"`
-	Category          string   `json:"category,omitempty" jsonschema:"category name (e.g. 'Laptopi', 'Automobili'); automatically resolved to category_id when category_id is not set"`
+	Keyword           string   `json:"keyword,omitempty" jsonschema:"search keyword, e.g. 'audi a4' (supports 'a | b' or 'a OR b' for OR-merged queries). Optional when category_id/category_ids is set — leave broad or empty in technical categories to avoid missing poorly titled listings"`
+	Query             string   `json:"query,omitempty" jsonschema:"alias for keyword (optional when category_id/category_ids is set)"`
+	OrKeywords        []string `json:"or_keywords,omitempty" jsonschema:"additional OR search keywords (merged across queries and deduplicated; each entry also supports 'a | b' or 'a OR b')"`
+	Category          string   `json:"category,omitempty" jsonschema:"category name (e.g. 'Laptopi', 'Automobili'); automatically resolved to category_id when category_id and category_ids are not set"`
 	CategoryID        int      `json:"category_id,omitempty" jsonschema:"category ID from list_categories, suggest_category or find_category"`
+	CategoryIDs       []int    `json:"category_ids,omitempty" jsonschema:"multiple category IDs to query and merge (merged with category_id if both are set)"`
 	BrandID           int      `json:"brand_id,omitempty" jsonschema:"brand ID from list_brands"`
+	BrandIDs          []int    `json:"brand_ids,omitempty" jsonschema:"multiple brand IDs from list_brands (merged with brand_id if both are set)"`
 	ModelID           int      `json:"model_id,omitempty" jsonschema:"model ID from list_models"`
+	ModelIDs          []int    `json:"model_ids,omitempty" jsonschema:"multiple model IDs from list_models (merged with model_id if both are set; requires a single category)"`
 	PriceFrom         int      `json:"price_from,omitempty" jsonschema:"minimum price in KM"`
 	PriceTo           int      `json:"price_to,omitempty" jsonschema:"maximum price in KM"`
-	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id"`
+	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id when no explicit city/canton IDs are set"`
 	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
+	CantonIDs         []int    `json:"canton_ids,omitempty" jsonschema:"multiple canton IDs from list_locations (merged with canton_id if both are set)"`
 	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	CityIDs           []int    `json:"city_ids,omitempty" jsonschema:"multiple city IDs from list_cities (merged with city_id if both are set)"`
 	Near              string   `json:"near,omitempty" jsonschema:"centre for distance filtering/sorting: city name (e.g. 'Sarajevo') or 'lat,lon'"`
 	RadiusKM          *float64 `json:"radius_km,omitempty" jsonschema:"radius in km with near (default 50; 0 or sort_by='distance' sorts without radius cutoff)"`
 	SellerType        string   `json:"seller_type,omitempty" jsonschema:"seller type filter: 'all' (default), 'shop' (PIK Shop), or 'private'"`
@@ -185,10 +191,38 @@ type suggestPriceArgs struct {
 	MaxPages      int      `json:"max_pages,omitempty" jsonschema:"max search pages per benchmark query (default 2)"`
 }
 
+func mergePositiveIDs(single int, plural []int) []int {
+	var out []int
+	seen := make(map[int]bool, len(plural)+1)
+	add := func(id int) {
+		if id <= 0 || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	add(single)
+	for _, id := range plural {
+		add(id)
+	}
+	return out
+}
+
+func joinInts(ids []int) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprint(id)
+	}
+	return strings.Join(parts, ",")
+}
+
 func (a searchArgs) toQuery() domain.SearchQuery {
 	kw := strings.TrimSpace(a.Keyword)
 	if kw == "" {
 		kw = strings.TrimSpace(a.Query)
+	}
+	if kws := domain.SplitOrKeywords(kw, a.OrKeywords); len(kws) > 0 {
+		kw = kws[0]
 	}
 	q := domain.SearchQuery{
 		Keyword:     kw,
@@ -200,14 +234,21 @@ func (a searchArgs) toQuery() domain.SearchQuery {
 		PerPage:     a.PerPage,
 		Page:        a.Page,
 	}
-	if a.CategoryID != 0 {
-		q.CategoryID = &a.CategoryID
+	if catIDs := mergePositiveIDs(a.CategoryID, a.CategoryIDs); len(catIDs) == 1 {
+		id := catIDs[0]
+		q.CategoryID = &id
 	}
-	if a.BrandID != 0 {
-		q.BrandID = &a.BrandID
+	if brandIDs := mergePositiveIDs(a.BrandID, a.BrandIDs); len(brandIDs) == 1 {
+		id := brandIDs[0]
+		q.BrandID = &id
+	} else if len(brandIDs) > 1 {
+		q.BrandIDs = brandIDs
 	}
-	if a.ModelID != 0 {
-		q.ModelID = &a.ModelID
+	if modelIDs := mergePositiveIDs(a.ModelID, a.ModelIDs); len(modelIDs) == 1 {
+		id := modelIDs[0]
+		q.ModelID = &id
+	} else if len(modelIDs) > 1 {
+		q.ModelIDs = modelIDs
 	}
 	if a.PriceFrom != 0 {
 		q.PriceFrom = &a.PriceFrom
@@ -215,11 +256,17 @@ func (a searchArgs) toQuery() domain.SearchQuery {
 	if a.PriceTo != 0 {
 		q.PriceTo = &a.PriceTo
 	}
-	if a.CantonID != 0 {
-		q.CantonID = &a.CantonID
+	if cantonIDs := mergePositiveIDs(a.CantonID, a.CantonIDs); len(cantonIDs) == 1 {
+		id := cantonIDs[0]
+		q.CantonID = &id
+	} else if len(cantonIDs) > 1 {
+		q.CantonIDs = cantonIDs
 	}
-	if a.CityID != 0 {
-		q.CityID = &a.CityID
+	if cityIDs := mergePositiveIDs(a.CityID, a.CityIDs); len(cityIDs) == 1 {
+		id := cityIDs[0]
+		q.CityID = &id
+	} else if len(cityIDs) > 1 {
+		q.CityIDs = cityIDs
 	}
 	return q
 }
@@ -364,27 +411,44 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		liveCtx = port.WithNoCache(liveCtx)
 	}
 
+	rawKeyword := strings.TrimSpace(in.Keyword)
+	if rawKeyword == "" {
+		rawKeyword = strings.TrimSpace(in.Query)
+	}
+	keywords := domain.SplitOrKeywords(rawKeyword, in.OrKeywords)
+	categoryIDs := mergePositiveIDs(in.CategoryID, in.CategoryIDs)
+	brandIDs := mergePositiveIDs(in.BrandID, in.BrandIDs)
+	modelIDs := mergePositiveIDs(in.ModelID, in.ModelIDs)
+	cantonIDs := mergePositiveIDs(in.CantonID, in.CantonIDs)
+	cityIDs := mergePositiveIDs(in.CityID, in.CityIDs)
+
 	q := in.toQuery()
 	if q.PerPage <= 0 && !in.AllPages {
 		q.PerPage = 20
 	}
-	if strings.TrimSpace(in.Category) != "" && q.CategoryID == nil {
+	if strings.TrimSpace(in.Category) != "" && len(categoryIDs) == 0 {
 		catID, _, catErr := resolveCategoryName(ctx, gateway, in.Category)
 		if catErr != nil {
 			return domain.SearchDocument{}, catErr
 		}
 		if catID > 0 {
+			categoryIDs = []int{catID}
 			q.CategoryID = &catID
 		}
 	}
-	if strings.TrimSpace(in.Location) != "" && q.CityID == nil && q.CantonID == nil {
+	if len(categoryIDs) > 1 && len(modelIDs) > 0 {
+		return domain.SearchDocument{}, fmt.Errorf("model_id/model_ids require a single category_id")
+	}
+	if strings.TrimSpace(in.Location) != "" && len(cityIDs) == 0 && len(cantonIDs) == 0 {
 		cityID, cantonID, _, locErr := resolveLocationName(ctx, gateway, in.Location)
 		if locErr != nil {
 			return domain.SearchDocument{}, locErr
 		}
 		if cityID > 0 {
+			cityIDs = []int{cityID}
 			q.CityID = &cityID
 		} else if cantonID > 0 {
+			cantonIDs = []int{cantonID}
 			q.CantonID = &cantonID
 		}
 	}
@@ -420,23 +484,25 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		return domain.SearchDocument{}, fmt.Errorf("unsupported seller_type %q (use 'all', 'shop', or 'private')", in.SellerType)
 	}
 	reports := []domain.FilterReport{}
-	if q.Keyword != "" {
-		reports = append(reports, domain.FilterReport{Name: "q", Value: q.Keyword, Kind: "text", Source: domain.FilterServer, Applied: true})
+	if len(keywords) == 1 {
+		reports = append(reports, domain.FilterReport{Name: "q", Value: keywords[0], Kind: "text", Source: domain.FilterServer, Applied: true})
+	} else if len(keywords) > 1 {
+		reports = append(reports, domain.FilterReport{Name: "q", Value: strings.Join(keywords, " | "), Kind: "text-or", Source: domain.FilterServer, Applied: true})
 	}
-	if q.CategoryID != nil {
-		reports = append(reports, domain.FilterReport{Name: "category_id", Value: fmt.Sprint(*q.CategoryID), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if len(categoryIDs) > 0 {
+		reports = append(reports, domain.FilterReport{Name: "category_id", Value: joinInts(categoryIDs), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
-	if q.BrandID != nil {
-		reports = append(reports, domain.FilterReport{Name: "brand", Value: fmt.Sprint(*q.BrandID), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if len(brandIDs) > 0 {
+		reports = append(reports, domain.FilterReport{Name: "brand", Value: joinInts(brandIDs), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
-	if q.ModelID != nil {
-		reports = append(reports, domain.FilterReport{Name: "model", Value: fmt.Sprint(*q.ModelID), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if len(modelIDs) > 0 {
+		reports = append(reports, domain.FilterReport{Name: "model", Value: joinInts(modelIDs), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
-	if q.CantonID != nil {
-		reports = append(reports, domain.FilterReport{Name: "canton", Value: fmt.Sprint(*q.CantonID), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if len(cantonIDs) > 0 {
+		reports = append(reports, domain.FilterReport{Name: "canton", Value: joinInts(cantonIDs), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
-	if q.CityID != nil {
-		reports = append(reports, domain.FilterReport{Name: "city", Value: fmt.Sprint(*q.CityID), Kind: "id", Source: domain.FilterServer, Applied: true})
+	if len(cityIDs) > 0 {
+		reports = append(reports, domain.FilterReport{Name: "city", Value: joinInts(cityIDs), Kind: "id", Source: domain.FilterServer, Applied: true})
 	}
 	if q.PriceFrom != nil {
 		reports = append(reports, domain.FilterReport{Name: "price_from", Value: fmt.Sprint(*q.PriceFrom), Kind: "number", Source: domain.FilterServer, Applied: true})
@@ -473,8 +539,13 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	if strings.TrimSpace(in.Attributes) != "" {
 		specs = append(specs, domain.SplitAttributeSpecs([]string{in.Attributes})...)
 	}
-	if len(specs) > 0 && (q.CategoryID == nil || *q.CategoryID == 0) {
-		return domain.SearchDocument{}, fmt.Errorf("attribute filters require category_id or category so the codes can be validated")
+	if len(specs) > 0 {
+		if len(categoryIDs) == 0 {
+			return domain.SearchDocument{}, fmt.Errorf("attribute filters require category_id or category so the codes can be validated")
+		}
+		if len(categoryIDs) > 1 {
+			return domain.SearchDocument{}, fmt.Errorf("attribute filters require a single category_id")
+		}
 	}
 	catFilters, err := service.ResolveCategoryFilters(ctx, gateway, q.CategoryID, specs, service.DerivedFilterInput{
 		Fuel:         in.Fuel,
@@ -571,55 +642,22 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		maxPages = 50
 	}
 
-	var ads []domain.Ad
-	stats := domain.PageStats{CurrentPage: page, PerPage: q.PerPage}
-	pages := 0
-	for {
-		q.Page = page
-		res, err := gateway.SearchAds(liveCtx, q)
-		if err != nil {
-			return domain.SearchDocument{}, err
-		}
-		ads = append(ads, res.Ads...)
-		pages++
-		if pages == 1 {
-			stats.Total = res.Meta.Total
-			stats.Pages = res.Meta.LastPage
-			stats.PerPage = res.Meta.PerPage
-			if stats.PerPage == 0 {
-				stats.PerPage = q.PerPage
-			}
-		}
-		if !in.AllPages || pages >= maxPages {
-			break
-		}
-		if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage || len(res.Ads) == 0 {
-			break
-		}
-		page++
-	}
-	stats.Fetched = len(ads)
-	stats.PagesFetched = pages
-	if stats.Pages > 0 && page < stats.Pages {
-		stats.HasMore = true
+	ads, stats, err := fetchMCPSearch(liveCtx, gateway, q, categoryIDs, keywords, page, in.AllPages, maxPages)
+	if err != nil {
+		return domain.SearchDocument{}, err
 	}
 
 	categoryID := 0
-	if q.CategoryID != nil {
-		categoryID = *q.CategoryID
-		for i := range ads {
-			if ads[i].CategoryID == 0 {
-				ads[i].CategoryID = categoryID
-			}
-		}
+	if len(categoryIDs) == 1 {
+		categoryID = categoryIDs[0]
 	}
-	categoryBrands := enrichSearchResults(ctx, gateway, ads, categoryID)
+	categoryBrands := enrichSearchResults(ctx, gateway, ads, categoryIDs...)
 
 	exBrandIDs, exBrandNames, err := domain.ResolveBrandExclusions(categoryBrands, categoryID, in.ExcludeBrand)
 	if err != nil {
 		return domain.SearchDocument{}, err
 	}
-	exModelIDs, exModelNames, err := resolveMCPExcludeModels(ctx, gateway, categoryID, in.BrandID, in.ExcludeModel)
+	exModelIDs, exModelNames, err := resolveMCPExcludeModels(ctx, gateway, categoryID, brandIDs, in.ExcludeModel)
 	if err != nil {
 		return domain.SearchDocument{}, err
 	}
@@ -722,8 +760,8 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			Name: "exclude_model", Value: strings.Join(rawModels, ","), Kind: "model", Source: domain.FilterClient, Applied: true,
 		})
 	}
-	if in.StrictCity && q.CityID != nil {
-		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, []int{*q.CityID}, nil)
+	if in.StrictCity && len(cityIDs) > 0 {
+		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, cityIDs, nil)
 	}
 	for i := range ads {
 		ads[i].Enrich()
@@ -865,6 +903,151 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 	}, nil
 }
 
+// fetchMCPSearch fetches one or more (category, keyword) sub-queries, merging
+// results and deduplicating exact listing IDs across sub-queries while
+// preserving bounded max_pages and total request caps.
+func fetchMCPSearch(
+	ctx context.Context,
+	gateway port.PikGateway,
+	base domain.SearchQuery,
+	categoryIDs []int,
+	keywords []string,
+	startPage int,
+	allPages bool,
+	maxPages int,
+) ([]domain.Ad, domain.PageStats, error) {
+	kws := keywords
+	if len(kws) == 0 {
+		kws = []string{base.Keyword}
+	}
+	var cats []*int
+	if len(categoryIDs) == 0 {
+		cats = []*int{base.CategoryID}
+	} else {
+		cats = make([]*int, 0, len(categoryIDs))
+		for _, id := range categoryIDs {
+			v := id
+			cats = append(cats, &v)
+		}
+	}
+
+	fetchOne := func(q domain.SearchQuery, limit int) ([]domain.Ad, domain.PageStats, error) {
+		page := startPage
+		var ads []domain.Ad
+		stats := domain.PageStats{CurrentPage: page, PerPage: q.PerPage}
+		pages := 0
+		for {
+			q.Page = page
+			res, err := gateway.SearchAds(ctx, q)
+			if err != nil {
+				return nil, stats, err
+			}
+			for _, ad := range res.Ads {
+				if q.CategoryID != nil && ad.CategoryID == 0 {
+					ad.CategoryID = *q.CategoryID
+				}
+				ads = append(ads, ad)
+			}
+			pages++
+			if pages == 1 {
+				stats.Total = res.Meta.Total
+				stats.Pages = res.Meta.LastPage
+				stats.PerPage = res.Meta.PerPage
+				if stats.PerPage == 0 {
+					stats.PerPage = q.PerPage
+				}
+			}
+			if !allPages || pages >= limit {
+				break
+			}
+			if res.Meta.LastPage <= 0 || page >= res.Meta.LastPage || len(res.Ads) == 0 {
+				break
+			}
+			page++
+		}
+		stats.CurrentPage = page
+		stats.Fetched = len(ads)
+		stats.PagesFetched = pages
+		if stats.Pages > 0 && page < stats.Pages {
+			stats.HasMore = true
+		}
+		return ads, stats, nil
+	}
+
+	if len(cats) == 1 && len(kws) == 1 {
+		sub := base
+		sub.CategoryID = cats[0]
+		sub.Keyword = kws[0]
+		return fetchOne(sub, maxPages)
+	}
+
+	const maxTotalPages = 50
+	seen := make(map[int]bool)
+	var merged []domain.Ad
+	stats := domain.PageStats{CurrentPage: startPage, Pages: 1, PerPage: base.PerPage}
+	allExhausted := true
+	maxLastPage := 1
+	maxCurPage := startPage
+	totalPagesFetched := 0
+	for _, cat := range cats {
+		for _, kw := range kws {
+			remaining := maxTotalPages - totalPagesFetched
+			if remaining <= 0 {
+				allExhausted = false
+				break
+			}
+			subLimit := maxPages
+			if subLimit > remaining {
+				subLimit = remaining
+			}
+			sub := base
+			sub.CategoryID = cat
+			sub.Keyword = kw
+			ads, subStats, err := fetchOne(sub, subLimit)
+			if err != nil {
+				return nil, stats, err
+			}
+			totalPagesFetched += subStats.PagesFetched
+			stats.Total += subStats.Total
+			if stats.PerPage == 0 && subStats.PerPage > 0 {
+				stats.PerPage = subStats.PerPage
+			}
+			if subStats.Pages > maxLastPage {
+				maxLastPage = subStats.Pages
+			}
+			if subStats.CurrentPage > maxCurPage {
+				maxCurPage = subStats.CurrentPage
+			}
+			if subStats.HasMore || (subStats.Pages > 0 && subStats.Pages > subStats.CurrentPage) {
+				allExhausted = false
+			}
+			for _, ad := range ads {
+				if ad.ID != 0 && seen[ad.ID] {
+					continue
+				}
+				if ad.ID != 0 {
+					seen[ad.ID] = true
+				}
+				merged = append(merged, ad)
+			}
+		}
+	}
+	stats.CurrentPage = maxCurPage
+	stats.PagesFetched = totalPagesFetched
+	if allExhausted {
+		stats.Pages = maxCurPage
+		stats.Total = len(merged)
+	} else {
+		stats.Pages = maxLastPage
+		stats.HasMore = true
+		if len(merged) > stats.Total {
+			stats.Total = len(merged)
+		}
+	}
+	stats.Fetched = len(merged)
+	return merged, stats, nil
+}
+
 func runMCPDeals(ctx context.Context, gateway port.PikGateway, in dealsArgs) (domain.DealsDocument, error) {
 	catIDs := append([]int{}, in.CategoryIDs...)
 	if in.CategoryID != 0 {
@@ -973,7 +1156,7 @@ func runMCPDeals(ctx context.Context, gateway port.PikGateway, in dealsArgs) (do
 	if len(catIDs) == 1 {
 		singleCatID = catIDs[0]
 	}
-	exModelIDs, exModelNames, err := resolveMCPExcludeModels(ctx, gateway, singleCatID, in.BrandID, in.ExcludeModel)
+	exModelIDs, exModelNames, err := resolveMCPExcludeModels(ctx, gateway, singleCatID, brandIDs, in.ExcludeModel)
 	if err != nil {
 		return domain.DealsDocument{}, err
 	}
@@ -1084,15 +1267,22 @@ func runMCPDeals(ctx context.Context, gateway port.PikGateway, in dealsArgs) (do
 	}, nil
 }
 
-func resolveMCPExcludeModels(ctx context.Context, gateway port.PikGateway, categoryID, brandID int, values []string) ([]int, []string, error) {
-	if categoryID <= 0 || brandID <= 0 {
+func resolveMCPExcludeModels(ctx context.Context, gateway port.PikGateway, categoryID int, brandIDs []int, values []string) ([]int, []string, error) {
+	if categoryID <= 0 || len(brandIDs) == 0 {
 		return domain.ResolveModelExclusions(nil, values)
 	}
-	models, err := gateway.Models(ctx, categoryID, brandID)
-	if err != nil {
-		return domain.ResolveModelExclusions(nil, values)
+	var allModels []domain.Model
+	for _, brandID := range brandIDs {
+		if brandID <= 0 {
+			continue
+		}
+		models, err := gateway.Models(ctx, categoryID, brandID)
+		if err != nil {
+			continue
+		}
+		allModels = append(allModels, models...)
 	}
-	return domain.ResolveModelExclusions(models, values)
+	return domain.ResolveModelExclusions(allModels, values)
 }
 
 func runMCPSimilar(ctx context.Context, gateway port.PikGateway, in similarArgs) (service.SimilarDocument, error) {
@@ -1367,7 +1557,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		Title: "Search PIK listings",
 		Description: `Search PIK listings and return a schema-v1 SearchDocument (compact by default: null fields and image URL arrays omitted unless full=true or fields includes 'images'). ` +
 			`For best recall in technical categories (laptops, phones, cars), pass category_id first (from suggest_category, find_category, or list_categories) and leave keyword broad or empty so listings with incomplete titles are not missed. ` +
-			`Supports category name resolution (e.g. category='Laptopi'), location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), exclude_sponsored, exclude_title (fast title filter), exclude_keywords (title+description filter), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
+			`Supports multi-target filters (category_ids, brand_ids, model_ids, canton_ids, city_ids), OR-merged keywords (or_keywords or 'a | b' / 'a OR b' in keyword), category name resolution (e.g. category='Laptopi'), location name resolution (e.g. location='Tuzla'), seller_type ('all'|'shop'|'private'), exclude_sponsored, exclude_title (fast title filter), exclude_keywords (title+description filter), include_snippets=true (adds compact description_snippet), and validated CODE:VALUE specs from list_attributes (e.g. gorivo:benzin;godiste:2008-2013). ` +
 			`Available listings are returned by default (available_only=false includes sold/reserved, flagged in the row). ` +
 			`Default per_page is 20 (40 when all_pages=true, hard cap max_pages=50); dedupe defaults on. ` +
 			`Use fields=['id','title','price','year','km','city','description_snippet'] to project specific fields.`,
