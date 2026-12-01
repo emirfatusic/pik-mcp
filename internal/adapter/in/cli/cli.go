@@ -39,6 +39,8 @@ type CLI struct {
 	Listings   ListingsCmd   `cmd:"" help:"Create, update, publish, manage images, discount, sponsor, or delete your listings."`
 	Messages   MessagesCmd   `cmd:"" help:"List, read, and send OLX.ba direct messages."`
 	Questions  QuestionsCmd  `cmd:"" help:"List, ask, and reply to public listing questions (pitanja)."`
+	Favorites  FavoritesCmd  `cmd:"" help:"List, add, or remove your saved/favorite OLX.ba listings."`
+	Following  FollowingCmd  `cmd:"" help:"List, follow, or unfollow OLX.ba sellers and shops."`
 	Login      LoginCmd      `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
 	Logout     LogoutCmd     `cmd:"" help:"Sign out and remove the saved PIK token."`
 	Auth       AuthCmd       `cmd:"" help:"Inspect PIK authentication status."`
@@ -56,7 +58,7 @@ var commands = map[string]bool{
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
-	"messages": true, "questions": true,
+	"messages": true, "questions": true, "favorites": true, "following": true,
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
 	"version": true, "update": true,

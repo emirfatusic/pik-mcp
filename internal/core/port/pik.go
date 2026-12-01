@@ -315,6 +315,29 @@ func AsQAGateway(gateway PikGateway) (PikQAGateway, bool) {
 	return qg, ok
 }
 
+// PikFavoritesGateway is an optional outbound port covering OLX.ba's native
+// saved/bookmarked listings (spašeni oglasi) and followed sellers (spašeni korisnici).
+type PikFavoritesGateway interface {
+	// SavedListings returns one page of the signed-in user's saved listings via GET /saved-listings.
+	SavedListings(ctx context.Context, page int) (domain.SearchResult, error)
+	// SaveListing bookmarks a listing via POST /listings/:id/save (idempotent).
+	SaveListing(ctx context.Context, listingID int) (domain.FavoriteMutationResult, error)
+	// RemoveSavedListing removes a listing bookmark via POST /listings/:id/delete-save (idempotent).
+	RemoveSavedListing(ctx context.Context, listingID int) (domain.FavoriteMutationResult, error)
+	// FollowedSellers returns one page of followed/saved sellers via GET /saved-users.
+	FollowedSellers(ctx context.Context, page int) (domain.FollowedSellersPage, error)
+	// FollowSeller follows/saves a seller by username or numeric user ID via POST /users/:user/save (idempotent).
+	FollowSeller(ctx context.Context, usernameOrID string) (domain.FavoriteMutationResult, error)
+	// UnfollowSeller unfollows/removes a saved seller by username or numeric user ID via POST /users/:user/delete-save (idempotent).
+	UnfollowSeller(ctx context.Context, usernameOrID string) (domain.FavoriteMutationResult, error)
+}
+
+// AsFavoritesGateway returns gateway as PikFavoritesGateway when supported.
+func AsFavoritesGateway(gateway PikGateway) (PikFavoritesGateway, bool) {
+	fg, ok := gateway.(PikFavoritesGateway)
+	return fg, ok
+}
+
 // Credentials holds user-supplied PIK sign-in credentials from interactive prompts.
 type Credentials struct {
 	Username string
