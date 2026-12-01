@@ -33,9 +33,8 @@ Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not
 
 ## 3. MCP Protocol Capabilities
 
-The MCP server registers 48 tools and 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), leaving several MCP primitives unused:
+The MCP server registers 48 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), and 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), leaving several MCP primitives unused:
 
-- **MCP Prompts (`AddPrompt`):** Built-in prompt templates for common multi-step workflows (e.g., deal hunting in a category, auditing active listings for price adjustments, drafting & validating a new listing). → [Task 14](tasks/14-mcp-prompts.md)
 - **Data Resources & Resource Templates:** Browsable data URIs such as `pik://listing/{id}`, `pik://watches`, `pik://categories`, or `pik://me/overview`. → [Task 15](tasks/15-mcp-data-resources.md)
 - **Progress Notifications:** Emitting `notifications/progress` during long-running operations (`find_deals`, `all_pages` searches, `watch_run --all`, bulk updates). → [Task 16](tasks/16-mcp-progress-notifications.md)
 - **Resource Subscriptions:** Push notifications (`resources/updated`) when saved watches detect new or price-changed listings, instead of pull-only `watch_run`. → [Task 17](tasks/17-mcp-watch-subscriptions.md)

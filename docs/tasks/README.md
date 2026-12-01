@@ -14,7 +14,6 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 | 11 | [MCP Seller Catalog Sync Tool](11-mcp-seller-catalog-sync.md) | CLI/MCP Parity | `todo` |
 | 12 | [MCP Quota-Aware Auto-Refresh Tool](12-mcp-seller-auto-refresh.md) | CLI/MCP Parity | `todo` |
 | 13 | [MCP `watch_prune`, `watch_update` & Alert Configuration](13-mcp-watch-prune-and-edit.md) | CLI/MCP Parity | `todo` |
-| 14 | [Built-in MCP Prompts](14-mcp-prompts.md) | MCP Protocol | `todo` |
 | 15 | [MCP Data Resources & Resource Templates (`pik://`)](15-mcp-data-resources.md) | MCP Protocol | `todo` |
 | 16 | [MCP Progress Notifications for Long-Running Tools](16-mcp-progress-notifications.md) | MCP Protocol | `todo` |
 | 17 | [MCP Resource Subscriptions for Watch Updates](17-mcp-watch-subscriptions.md) | MCP Protocol | `todo` |
