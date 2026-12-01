@@ -6,7 +6,28 @@ This document tracks features not yet implemented in `pik-mcp` (as of `v0.3.0`),
 
 ## 1. OLX.ba / PIK.ba Platform Features
 
-The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/pik/`) now cover all core OLX.ba platform capabilities: search, taxonomy/discovery, public profiles, account quotas, listing CRUD/media/discounts/sponsorships, direct messaging, public listing Q&A (`pitanja`), native favorites/followed sellers, public seller/buyer reviews (`dojmovi`), OLX Delivery (`Brza dostava`) orders, per-listing analytics, and PIK credit transaction history.
+The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/pik/`) cover core OLX.ba platform capabilities: search, taxonomy/discovery, public profiles, account quotas, listing CRUD/media/discounts/sponsorships, direct messaging, public listing Q&A (`pitanja`), native favorites/followed sellers, public seller/buyer reviews (`dojmovi`), OLX Delivery (`Brza dostava`) orders, per-listing analytics, and PIK credit transaction history.
+
+The following high-value platform features are available in the live OLX.ba / PIK.ba web UI (verified via authenticated browser inspection) and are planned for `pik-mcp`:
+
+- **Notifications (`Obavještenja`):** Reading account notifications (`GET /api/notifications`), deleting individual notifications, and clearing read notifications (`Obriši pročitane`). → [Task 21](tasks/21-notifications.md)
+- **Order Shipment Tracking & Filters (`Narudžbe`):** Fetching carrier shipment tracking timelines (`Prati pošiljku`) and filtering/searching active vs. finished orders by courier (`BH Post Express`, `A2B`, `Moja dostava`) and payment method (`Kartično`, `Pri preuzimanju`). → [Task 22](tasks/22-order-tracking-and-filters.md)
+- **Price Offers / Negotiation (`Ponude`):** Sending, accepting, and declining price offers on listings/conversations. → [Task 23](tasks/23-price-offers-negotiation.md)
+- **Promotions History & Scheduling (`Promocije`):** Listing active promotions, scheduled promotions (`GET /api/listings/sponsore/scheduled`), and finished promotion history (`GET /api/user/sponsores/finished`), closing the loop on `SponsorPrice` / `SponsorListing`. → [Task 24](tasks/24-promotions-history-and-scheduling.md)
+- **Extended Messaging Filters & Saved Conversations (`Poruke`):** Filtering by unread (`mode=unread`), Q&A inbox (`mode=questions`), and saving/unsaving conversations (`Spasi razgovor`). → [Task 25](tasks/25-extended-messaging-modes.md)
+- **PIK Shops Directory & Gated Phone Reveal:** Searching verified PIK Shops (`https://olx.ba/shopovi`) and revealing gated seller phone numbers (`Prikaži broj`) on demand. → [Task 26](tasks/26-shops-directory-and-seller-phone.md)
+
+### Deliberately Omitted / Out of Scope
+
+To keep the MCP tool surface focused (already 76 tools) and avoid high-risk, redundant, or UI-only flows, the following OLX.ba web features were inspected and **intentionally excluded** from the roadmap:
+
+- **Native Saved Searches (`Spašene pretrage`) & Custom Bookmark Lists (`Liste spašenih oglasa`):** Redundant with `pik watch` (which already provides richer filtering, price history, and alerts) and `pik favorites`; adding a second saved-search model and folder CRUD would confuse both users and LLMs.
+- **Conversation Tags (`Oznake`):** UI-only chat organization with low value for CLI/MCP workflows.
+- **Shopping Cart (`Korpa`) & Buyer Order Checkout (`Naruči`):** Placing real financial/delivery commitments is safer in the OLX.ba UI where the user visually verifies address, shipping fee, and payment method.
+- **Account Settings, Profile Editing, Addresses & Sessions (`Postavke`):** One-off account administration (editing personal info/avatar, toggling privacy/notification switches, managing saved addresses, revoking device sessions, GDPR export, account deletion, linked accounts) adds tool bloat and can trigger phone/email re-verification.
+- **Blocked Users (`Blokirani korisnici`) & Reporting Listings (`Prijavi oglas`):** Rare moderation actions better performed directly in the UI.
+- **Leaving Reviews (`Dojmovi` write):** Permanent public reputation action best completed manually after delivery (reading seller reviews remains supported via `UserReviews`).
+- **Native `AI pretraga`:** Redundant for `pik-mcp`, since the MCP client LLM already translates natural language into deterministic `search_ads` filters.
 
 ---
 
