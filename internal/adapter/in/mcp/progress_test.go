@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -41,13 +42,21 @@ func (g *progressStubGateway) Listing(ctx context.Context, id int) (domain.Listi
 type progressCollector struct {
 	mu     sync.Mutex
 	events []*mcpsdk.ProgressNotificationParams
+	notify chan struct{}
 }
 
 func (c *progressCollector) handler(_ context.Context, req *mcpsdk.ProgressNotificationClientRequest) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	cp := *req.Params
 	c.events = append(c.events, &cp)
+	ch := c.notify
+	c.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (c *progressCollector) snapshot() []*mcpsdk.ProgressNotificationParams {
@@ -56,6 +65,24 @@ func (c *progressCollector) snapshot() []*mcpsdk.ProgressNotificationParams {
 	out := make([]*mcpsdk.ProgressNotificationParams, len(c.events))
 	copy(out, c.events)
 	return out
+}
+
+// waitForCount waits until at least n notifications have been delivered to the
+// async client handler (or until timeout expires), then returns a snapshot.
+func (c *progressCollector) waitForCount(n int, timeout time.Duration) []*mcpsdk.ProgressNotificationParams {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		out := c.snapshot()
+		if len(out) >= n {
+			return out
+		}
+		select {
+		case <-c.notify:
+		case <-deadline.C:
+			return c.snapshot()
+		}
+	}
 }
 
 func (c *progressCollector) reset() {
@@ -94,7 +121,7 @@ func connectProgressClient(t *testing.T, server *mcpsdk.Server) (*mcpsdk.ClientS
 	}
 	t.Cleanup(func() { _ = ss.Close() })
 
-	collector := &progressCollector{}
+	collector := &progressCollector{notify: make(chan struct{}, 32)}
 	client := mcpsdk.NewClient(
 		&mcpsdk.Implementation{Name: "progress-test-client", Version: "1.0.0"},
 		&mcpsdk.ClientOptions{
@@ -414,7 +441,7 @@ func TestMCPProgressBulkSellerTools(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("refresh_listings_bulk failed: err=%v res=%+v", err, res)
 	}
-	events := collector.snapshot()
+	events := collector.waitForCount(3, 2*time.Second)
 	assertMonotonicProgress(t, events, "tok-bulk-refresh")
 	if len(events) != 3 {
 		t.Fatalf("expected 3 refresh progress notifications, got %d: %+v", len(events), events)
@@ -439,7 +466,7 @@ func TestMCPProgressBulkSellerTools(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("update_prices_bulk failed: err=%v res=%+v", err, res)
 	}
-	events = collector.snapshot()
+	events = collector.waitForCount(3, 2*time.Second)
 	// Numeric progress tokens round-trip through JSON as float64.
 	assertMonotonicProgress(t, events, float64(42))
 	if len(events) != 3 {
