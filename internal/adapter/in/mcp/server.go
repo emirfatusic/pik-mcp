@@ -38,12 +38,24 @@ type searchArgs struct {
 	Location          string   `json:"location,omitempty" jsonschema:"city or canton name (e.g. 'Tuzla', 'Sarajevo', 'Banja Luka'); automatically resolved to city_id or canton_id"`
 	CantonID          int      `json:"canton_id,omitempty" jsonschema:"canton ID from list_locations"`
 	CityID            int      `json:"city_id,omitempty" jsonschema:"city ID from list_cities"`
+	Near              string   `json:"near,omitempty" jsonschema:"centre for distance filtering/sorting: city name (e.g. 'Sarajevo') or 'lat,lon'"`
+	RadiusKM          *float64 `json:"radius_km,omitempty" jsonschema:"radius in km with near (default 50; 0 or sort_by='distance' sorts without radius cutoff)"`
 	SellerType        string   `json:"seller_type,omitempty" jsonschema:"seller type filter: 'all' (default), 'shop' (PIK Shop), or 'private'"`
 	Attributes        string   `json:"attributes,omitempty" jsonschema:"validated attribute filters, semicolon-separated CODE:VALUE, e.g. 'gorivo:benzin;godiste:2008-2013' (requires category_id)"`
 	Attrs             []string `json:"attrs,omitempty" jsonschema:"validated attribute filters as separate CODE:VALUE strings"`
+	MinYear           int      `json:"min_year,omitempty" jsonschema:"minimum vehicle year"`
+	MaxYear           int      `json:"max_year,omitempty" jsonschema:"maximum vehicle year"`
+	MinKM             int      `json:"min_km,omitempty" jsonschema:"minimum vehicle mileage in km"`
+	MaxKM             int      `json:"max_km,omitempty" jsonschema:"maximum vehicle mileage in km"`
+	MinPower          int      `json:"min_power,omitempty" jsonschema:"minimum vehicle power in kW"`
+	MaxPower          int      `json:"max_power,omitempty" jsonschema:"maximum vehicle power in kW"`
+	MinHP             int      `json:"min_hp,omitempty" jsonschema:"minimum vehicle power in HP/KS (converted to kW)"`
+	MaxHP             int      `json:"max_hp,omitempty" jsonschema:"maximum vehicle power in HP/KS (converted to kW)"`
+	Fuel              string   `json:"fuel,omitempty" jsonschema:"vehicle fuel: benzin, dizel, plin, hibrid, mild hibrid, plug in hibrid, elektro (comma-separated for OR)"`
+	Transmission      string   `json:"transmission,omitempty" jsonschema:"vehicle transmission: manual or automatic"`
 	State             string   `json:"state,omitempty" jsonschema:"item condition: 'new' or 'used'"`
 	ListingType       string   `json:"listing_type,omitempty" jsonschema:"listing type: 'sell', 'buy' or 'rent'"`
-	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km' or 'price_per_m2' (default: PIK relevance)"`
+	SortBy            string   `json:"sort_by,omitempty" jsonschema:"sort field: 'relevance', 'price', 'price_asc', 'price_desc', 'date_desc', 'created_at', 'renewed_at', 'year', 'km', 'distance' or 'price_per_m2' (default: PIK relevance)"`
 	SortOrder         string   `json:"sort_order,omitempty" jsonschema:"sort direction: 'asc' or 'desc' (only with sort_by)"`
 	PerPage           int      `json:"per_page,omitempty" jsonschema:"results per page (default 20, 40 when all_pages=true, max 100)"`
 	Page              int      `json:"page,omitempty" jsonschema:"result page, 1-based"`
@@ -439,49 +451,99 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		reports = append(reports, domain.FilterReport{Name: "listing_type", Value: q.ListingType, Kind: "enum", Source: domain.FilterServer, Applied: true})
 	}
 
-	specs := append([]string{}, in.Attrs...)
+	if in.RadiusKM != nil && *in.RadiusKM < 0 {
+		return domain.SearchDocument{}, fmt.Errorf("radius_km must be zero or positive")
+	}
+
+	var docWarnings []string
+	posIntPtr := func(v int) *int {
+		if v <= 0 {
+			return nil
+		}
+		c := v
+		return &c
+	}
+	minYear, maxYear := posIntPtr(in.MinYear), posIntPtr(in.MaxYear)
+	minKM, maxKM := posIntPtr(in.MinKM), posIntPtr(in.MaxKM)
+	minPower, maxPower := domain.ResolvePowerBounds(posIntPtr(in.MinPower), posIntPtr(in.MaxPower), posIntPtr(in.MinHP), posIntPtr(in.MaxHP))
+	minRAMGB, maxRAMGB := posIntPtr(in.MinRAMGB), posIntPtr(in.MaxRAMGB)
+	minSSDGB, minCPUGen := posIntPtr(in.MinSSDGB), posIntPtr(in.MinCPUGen)
+
+	specs := domain.SplitAttributeSpecs(in.Attrs)
 	if strings.TrimSpace(in.Attributes) != "" {
-		specs = append(specs, in.Attributes)
+		specs = append(specs, domain.SplitAttributeSpecs([]string{in.Attributes})...)
 	}
-	if len(domain.SplitAttributeSpecs(specs)) > 0 {
-		if q.CategoryID == nil || *q.CategoryID == 0 {
-			return domain.SearchDocument{}, fmt.Errorf("attribute filters require category_id or category so the codes can be validated")
-		}
-		attrCatID := *q.CategoryID
-		attrs, err := gateway.CategoryAttributes(ctx, attrCatID)
-		if err != nil {
-			return domain.SearchDocument{}, fmt.Errorf("loading attributes of category %d: %w", attrCatID, err)
-		}
-		set := domain.AttributeSetFor(attrCatID, attrs)
-		filters, err := domain.ResolveAttributeSpecs(set, specs)
-		if err != nil {
-			return domain.SearchDocument{}, err
-		}
-		q.ServerAttributes = filters
+	if len(specs) > 0 && (q.CategoryID == nil || *q.CategoryID == 0) {
+		return domain.SearchDocument{}, fmt.Errorf("attribute filters require category_id or category so the codes can be validated")
+	}
+	catFilters, err := service.ResolveCategoryFilters(ctx, gateway, q.CategoryID, specs, service.DerivedFilterInput{
+		Fuel:         in.Fuel,
+		Transmission: in.Transmission,
+		MinYear:      minYear,
+		MaxYear:      maxYear,
+		MinKM:        minKM,
+		MaxKM:        maxKM,
+		MinPower:     minPower,
+		MaxPower:     maxPower,
+		MinRAMGB:     minRAMGB,
+		MaxRAMGB:     maxRAMGB,
+		MinSSDGB:     minSSDGB,
+		CPU:          in.CPU,
+		MinCPUGen:    minCPUGen,
+		RAMType:      in.RAMType,
+	}, func(warn string) {
+		docWarnings = append(docWarnings, warn)
+	})
+	if err != nil {
+		return domain.SearchDocument{}, err
+	}
+	if len(catFilters.ServerAttrs) > 0 {
+		q.ServerAttributes = catFilters.ServerAttrs
 		q.Attributes = "" // validated specs replace the legacy raw string
-		for _, f := range filters {
-			reports = append(reports, domain.FilterReport{
-				Name: f.Descriptor.Code, Value: strings.Join(f.Values, ","), Kind: f.Descriptor.Type,
-				Source: domain.FilterServer, Applied: true,
-			})
-		}
 	}
+	reports = append(reports, catFilters.Reports...)
 
 	sortField := q.SortBy
 	sortOrder := q.SortOrder
 	if sortField != "" {
 		switch sortField {
-		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByPricePerM2:
+		case domain.SortByPrice, domain.SortByCreatedAt, domain.SortByRenewedAt, domain.SortByYear, domain.SortByKM, domain.SortByDistance, domain.SortByPricePerM2:
 		default:
-			return domain.SearchDocument{}, fmt.Errorf("unsupported sort_by %q (use price, created_at, renewed_at, year, km or price_per_m2)", sortField)
+			return domain.SearchDocument{}, fmt.Errorf("unsupported sort_by %q (use price, created_at, renewed_at, year, km, distance or price_per_m2)", sortField)
 		}
+	}
+	if sortField == domain.SortByDistance && strings.TrimSpace(in.Near) == "" {
+		return domain.SearchDocument{}, fmt.Errorf("sort_by 'distance' requires near")
 	}
 	if sortOrder != "" && sortOrder != domain.SortOrderAsc && sortOrder != domain.SortOrderDesc {
 		return domain.SearchDocument{}, fmt.Errorf("sort_order must be asc or desc")
 	}
-	if sortField == domain.SortByPricePerM2 {
+	if sortField == domain.SortByPricePerM2 || sortField == domain.SortByDistance {
 		q.SortBy = ""
 		q.SortOrder = ""
+	}
+
+	var nearPoint *domain.GeoPoint
+	var radiusKM float64
+	if strings.TrimSpace(in.Near) != "" {
+		nearPoint, err = service.ResolveNearPoint(ctx, gateway, in.Near)
+		if err != nil {
+			return domain.SearchDocument{}, err
+		}
+		if in.RadiusKM != nil {
+			radiusKM = *in.RadiusKM
+		} else if sortField == domain.SortByDistance {
+			radiusKM = 0
+		} else {
+			radiusKM = 50
+		}
+		nearVal := strings.TrimSpace(in.Near)
+		if radiusKM == 0 {
+			nearVal = fmt.Sprintf("%s (sort only)", nearVal)
+		}
+		reports = append(reports, domain.FilterReport{
+			Name: "near", Value: nearVal, Kind: "distance", Source: domain.FilterClient, Applied: true,
+		})
 	}
 
 	availableOnly := true
@@ -584,8 +646,23 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		ExcludeModels:    exModelNames,
 		DescContains:     in.DescContains,
 		DescExcludes:     descExcludes,
+		Fuel:             in.Fuel,
+		Transmission:     service.CanonicalTransmission(in.Transmission),
+		MinYear:          minYear,
+		MaxYear:          maxYear,
+		MinKM:            minKM,
+		MaxKM:            maxKM,
+		MinPower:         minPower,
+		MaxPower:         maxPower,
+		MinRAMGB:         minRAMGB,
+		MaxRAMGB:         maxRAMGB,
+		MinSSDGB:         minSSDGB,
 		CPU:              in.CPU,
+		MinCPUGen:        minCPUGen,
 		RAMType:          in.RAMType,
+		AttrChecks:       catFilters.ClientAttrChecks,
+		Near:             nearPoint,
+		RadiusKM:         radiusKM,
 		CreatedSince:     createdSince,
 		RefreshedSince:   refreshedSince,
 		UpdatedSince:     updatedSince,
@@ -645,39 +722,14 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 			Name: "exclude_model", Value: strings.Join(rawModels, ","), Kind: "model", Source: domain.FilterClient, Applied: true,
 		})
 	}
-	if in.MinRAMGB > 0 {
-		v := in.MinRAMGB
-		filters.MinRAMGB = &v
-	}
-	if in.MaxRAMGB > 0 {
-		v := in.MaxRAMGB
-		filters.MaxRAMGB = &v
-	}
-	if in.MinSSDGB > 0 {
-		v := in.MinSSDGB
-		filters.MinSSDGB = &v
-	}
-	if in.MinCPUGen > 0 {
-		v := in.MinCPUGen
-		filters.MinCPUGen = &v
-	}
-	reports = append(reports, (service.DerivedFilterInput{
-		MinRAMGB:  filters.MinRAMGB,
-		MaxRAMGB:  filters.MaxRAMGB,
-		MinSSDGB:  filters.MinSSDGB,
-		CPU:       filters.CPU,
-		MinCPUGen: filters.MinCPUGen,
-		RAMType:   filters.RAMType,
-	}).TechFilterReports()...)
 	if in.StrictCity && q.CityID != nil {
 		filters.TargetCities, filters.OtherCities = service.ResolveStrictCityNames(ctx, gateway, []int{*q.CityID}, nil)
 	}
 	for i := range ads {
 		ads[i].Enrich()
 	}
-	var docWarnings []string
 	var hydrated map[int]*domain.ListingDetail
-	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(descExcludes) > 0
+	needFullDetails := in.VerifyDetails || createdSince != nil || updatedSince != nil || len(in.DescContains) > 0 || len(descExcludes) > 0 || catFilters.NeedDetails
 	needDetails := needFullDetails || in.IncludeSnippets
 	if needDetails {
 		ads = domain.ApplyPreDetailFilters(ads, filters).Ads
@@ -753,7 +805,7 @@ func runMCPSearch(ctx context.Context, gateway port.PikGateway, in searchArgs) (
 		}
 		domain.SortAds(ads, sortField, order)
 		src := domain.FilterSort
-		if sortField == domain.SortByPricePerM2 {
+		if sortField == domain.SortByPricePerM2 || sortField == domain.SortByDistance {
 			src = domain.FilterClient
 		}
 		reports = append(reports, domain.FilterReport{

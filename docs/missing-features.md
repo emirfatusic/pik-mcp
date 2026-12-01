@@ -22,7 +22,6 @@ The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/p
 Several capabilities implemented in the CLI (`internal/adapter/in/cli/`) are not yet exposed through the MCP tools (`internal/adapter/in/mcp/`):
 
 ### Search (`search_listings` vs. `pik search`)
-- **Geospatial & vehicle shorthand filters:** `--near`, `--radius`, `--sort-by distance`, plus `min_year`/`max_year`, `min_km`/`max_km`, `min_power`/`max_power`, `min_hp`/`max_hp`, `fuel`, and `transmission` (available on `find_deals` and `watch_add`, while `search_listings` requires raw `attributes` strings). → [Task 07](tasks/07-mcp-search-geo-and-vehicle-filters.md)
 - **Multi-value targeting:** Multiple categories, brands, models, cantons, cities, and `--or` keyword merging (CLI accepts repeatable values; MCP `search_listings` accepts single IDs). → [Task 08](tasks/08-mcp-search-multi-target-and-or.md)
 - **Aggregations & extra filters:** `facets`, `price_stats`, `count`/`fast_count`, `only_discounted`/`min_discount`, `delivery`, `min_photos`, `has_description`, `require`, `title_contains`, and `currency`/`budget_eur`. → [Task 09](tasks/09-mcp-search-aggregations-and-extra-filters.md)
 

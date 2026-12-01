@@ -1216,3 +1216,222 @@ func TestMCPRateLimitedErrorIncludesRetryAfterSeconds(t *testing.T) {
 		t.Fatalf("expected structured RATE_LIMITED with retry_after_seconds=37, got %q", msg)
 	}
 }
+
+type geoVehicleStubGateway struct {
+	stubGateway
+	lastQuery domain.SearchQuery
+	countries []domain.Country
+	cities    map[int][]domain.City
+	details   map[int]domain.ListingDetail
+}
+
+func (g *geoVehicleStubGateway) SearchAds(_ context.Context, q domain.SearchQuery) (domain.SearchResult, error) {
+	g.lastQuery = q
+	return g.result, nil
+}
+
+func (g *geoVehicleStubGateway) Locations(context.Context) ([]domain.Country, error) {
+	return g.countries, nil
+}
+
+func (g *geoVehicleStubGateway) Cities(_ context.Context, cantonID int) ([]domain.City, error) {
+	return g.cities[cantonID], nil
+}
+
+func (g *geoVehicleStubGateway) Listing(_ context.Context, id int) (domain.ListingDetail, error) {
+	if d, ok := g.details[id]; ok {
+		return d, nil
+	}
+	return domain.ListingDetail{}, nil
+}
+
+func TestRunMCPSearchGeoFilterAndDistanceSort(t *testing.T) {
+	gw := &geoVehicleStubGateway{
+		countries: []domain.Country{{
+			ID: 1,
+			Cantons: []domain.Canton{
+				{ID: 9, Name: "Kanton Sarajevo"},
+				{ID: 3, Name: "Tuzlanski kanton"},
+			},
+		}},
+		cities: map[int][]domain.City{
+			9: {
+				{ID: 100, Name: "Sarajevo", CantonID: 9, Location: domain.Coordinates{Lat: "43.8563", Lon: "18.4131"}},
+				{ID: 101, Name: "Ilidža", CantonID: 9, Location: domain.Coordinates{Lat: "43.8300", Lon: "18.3000"}},
+			},
+			3: {
+				{ID: 200, Name: "Tuzla", CantonID: 3, Location: domain.Coordinates{Lat: "44.5384", Lon: "18.6671"}},
+			},
+		},
+		stubGateway: stubGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 3, Title: "Car Tuzla", Price: 15000, CityID: 200, Available: true, Status: "active"},
+					{ID: 2, Title: "Car Ilidza", Price: 14000, CityID: 101, Available: true, Status: "active"},
+					{ID: 1, Title: "Car Sarajevo", Price: 16000, CityID: 100, Available: true, Status: "active"},
+				},
+				Meta: domain.SearchMeta{Total: 3, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			},
+		},
+	}
+
+	// Radius filter: Sarajevo + Ilidza are within 20 km; Tuzla (~80 km) is excluded.
+	radius20 := 20.0
+	doc, err := runMCPSearch(context.Background(), gw, searchArgs{
+		Near:     "Sarajevo",
+		RadiusKM: &radius20,
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch near+radius: %v", err)
+	}
+	if len(doc.Items) != 2 {
+		t.Fatalf("expected 2 items within 20km of Sarajevo, got %d: %+v", len(doc.Items), doc.Items)
+	}
+	for _, it := range doc.Items {
+		if it.DistanceKM == nil {
+			t.Errorf("item %d missing distance_km", it.ID)
+		} else if *it.DistanceKM > 20 {
+			t.Errorf("item %d distance_km = %.2f, want <= 20", it.ID, *it.DistanceKM)
+		}
+	}
+
+	// sort_by="distance" without explicit radius_km sorts all results nearest-first
+	// without applying the 50 km cutoff, and must not send sort_by=distance to upstream API.
+	doc, err = runMCPSearch(context.Background(), gw, searchArgs{
+		Near:   "43.8563,18.4131",
+		SortBy: "distance",
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch sort_by=distance: %v", err)
+	}
+	if gw.lastQuery.SortBy != "" {
+		t.Errorf("upstream SearchAds SortBy = %q, want empty for client-side distance sort", gw.lastQuery.SortBy)
+	}
+	if len(doc.Items) != 3 {
+		t.Fatalf("expected all 3 items with sort_by=distance, got %d", len(doc.Items))
+	}
+	if doc.Items[0].ID != 1 || doc.Items[1].ID != 2 || doc.Items[2].ID != 3 {
+		t.Errorf("unexpected distance order: [%d, %d, %d], want [1, 2, 3]", doc.Items[0].ID, doc.Items[1].ID, doc.Items[2].ID)
+	}
+	if doc.Items[0].DistanceKM == nil || *doc.Items[0].DistanceKM > 0.1 {
+		t.Errorf("nearest item distance_km = %v, want ~0", doc.Items[0].DistanceKM)
+	}
+	if doc.Items[2].DistanceKM == nil || *doc.Items[2].DistanceKM < 70 {
+		t.Errorf("farthest item (Tuzla) distance_km = %v, want > 70", doc.Items[2].DistanceKM)
+	}
+
+	// sort_by="distance" without near must fail.
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{SortBy: "distance"}); err == nil {
+		t.Error("expected error for sort_by=distance without near")
+	}
+
+	// Negative radius_km must fail.
+	neg := -5.0
+	if _, err := runMCPSearch(context.Background(), gw, searchArgs{Near: "Sarajevo", RadiusKM: &neg}); err == nil {
+		t.Error("expected error for negative radius_km")
+	}
+}
+
+func TestRunMCPSearchVehicleShorthandFilters(t *testing.T) {
+	ip := func(v int) *int { return &v }
+	// 1) With category_id + filterable attributes: vehicle shorthands map to ServerAttributes.
+	gwServer := &geoVehicleStubGateway{
+		stubGateway: stubGateway{
+			attrs: []domain.CategoryAttribute{
+				{ID: 1, Type: "enum", Name: "gorivo", DisplayName: "Gorivo", Options: []string{"Dizel", "Benzin", "Hibrid"}},
+				{ID: 2, Type: "enum", Name: "transmisija", DisplayName: "Transmisija", Options: []string{"Manuelni", "Automatik"}},
+				{ID: 3, Type: "number", Name: "godiste", DisplayName: "Godište"},
+				{ID: 4, Type: "number", Name: "kilometra-a", DisplayName: "Kilometraža"},
+				{ID: 5, Type: "number", Name: "kilovata-kw", DisplayName: "Kilovata (kW)"},
+			},
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{
+						ID: 10, Title: "Audi A4 2.0 TDI 2018 Automatik", Price: 32000, Available: true, Status: "active",
+						Year: ip(2018), KM: ip(145000), Fuel: "Dizel", PowerKW: ip(110), Transmission: "Automatik",
+					},
+					{
+						ID: 11, Title: "VW Golf 2012 Benzin", Price: 12000, Available: true, Status: "active",
+						Year: ip(2012), KM: ip(220000), Fuel: "Benzin", PowerKW: ip(77), Transmission: "Manuelni",
+					},
+				},
+				Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			},
+		},
+	}
+
+	doc, err := runMCPSearch(context.Background(), gwServer, searchArgs{
+		CategoryID:   18,
+		MinYear:      2015,
+		MaxYear:      2020,
+		MinKM:        100000,
+		MaxKM:        180000,
+		MinHP:        140, // ~103 kW
+		MaxHP:        160, // ~118 kW
+		Fuel:         "diesel",
+		Transmission: "automatic",
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch vehicle server filters: %v", err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 10 {
+		t.Fatalf("expected only ad 10 to match vehicle filters, got %+v", doc.Items)
+	}
+	seenServerCodes := map[string]bool{}
+	for _, f := range gwServer.lastQuery.ServerAttributes {
+		seenServerCodes[f.Descriptor.Code] = true
+	}
+	for _, code := range []string{"gorivo", "transmisija", "godiste", "kilometra-a", "kilovata-kw"} {
+		if !seenServerCodes[code] {
+			t.Errorf("expected server attribute %q to be resolved, got %+v", code, gwServer.lastQuery.ServerAttributes)
+		}
+	}
+
+	// 2) Without category_id: vehicle shorthands fall back to client-side filtering
+	// (including detail hydration for power_kw / transmission).
+	gwClient := &geoVehicleStubGateway{
+		details: map[int]domain.ListingDetail{
+			20: {
+				ID: 20, Title: "BMW 320d 2019", Price: 38000, Status: "active",
+				Attributes: []domain.Attribute{
+					{Name: "Godište", Value: "2019"},
+					{Name: "Kilometraža", Value: "130000"},
+					{Name: "Gorivo", Value: "Dizel"},
+					{Name: "Kilovata (kW)", Value: "140"},
+					{Name: "Transmisija", Value: "Automatik"},
+				},
+			},
+			21: {
+				ID: 21, Title: "BMW 316d 2019", Price: 30000, Status: "active",
+				Attributes: []domain.Attribute{
+					{Name: "Godište", Value: "2019"},
+					{Name: "Kilometraža", Value: "130000"},
+					{Name: "Gorivo", Value: "Dizel"},
+					{Name: "Kilovata (kW)", Value: "85"},
+					{Name: "Transmisija", Value: "Manuelni"},
+				},
+			},
+		},
+		stubGateway: stubGateway{
+			result: domain.SearchResult{
+				Ads: []domain.Ad{
+					{ID: 20, Title: "BMW 320d 2019", Price: 38000, Available: true, Status: "active", Year: ip(2019), KM: ip(130000), Fuel: "Dizel"},
+					{ID: 21, Title: "BMW 316d 2019", Price: 30000, Available: true, Status: "active", Year: ip(2019), KM: ip(130000), Fuel: "Dizel"},
+				},
+				Meta: domain.SearchMeta{Total: 2, LastPage: 1, CurrentPage: 1, PerPage: 20},
+			},
+		},
+	}
+
+	doc, err = runMCPSearch(context.Background(), gwClient, searchArgs{
+		MinPower:     120,
+		MaxPower:     160,
+		Transmission: "automatic",
+	})
+	if err != nil {
+		t.Fatalf("runMCPSearch vehicle client fallback: %v", err)
+	}
+	if len(doc.Items) != 1 || doc.Items[0].ID != 20 {
+		t.Fatalf("expected only ad 20 to match client vehicle filters, got %+v", doc.Items)
+	}
+}
