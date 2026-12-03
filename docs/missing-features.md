@@ -16,6 +16,7 @@ The following high-value platform features are available in the live OLX.ba / PI
 - **Promotions History & Scheduling (`Promocije`):** Listing active promotions, scheduled promotions (`GET /api/listings/sponsore/scheduled`), and finished promotion history (`GET /api/user/sponsores/finished`), closing the loop on `SponsorPrice` / `SponsorListing`. → [Task 24](tasks/24-promotions-history-and-scheduling.md)
 - **Extended Messaging Filters & Saved Conversations (`Poruke`):** Filtering by unread (`mode=unread`), Q&A inbox (`mode=questions`), and saving/unsaving conversations (`Spasi razgovor`). → [Task 25](tasks/25-extended-messaging-modes.md)
 - **PIK Shops Directory & Gated Phone Reveal:** Searching verified PIK Shops (`https://olx.ba/shopovi`) and revealing gated seller phone numbers (`Prikaži broj`) on demand. → [Task 26](tasks/26-shops-directory-and-seller-phone.md)
+- **BH Post Express Local Shipment Tracking (`posta.ba`):** Direct UPU S10 shipment tracking (e.g. `EE648027661BA`) via `posta.ba` for granular local post-office scan events, enriched with OLX.ba order metadata, OLX status fallback, optional multi-carrier backup (17TRACK/TrackingMore), caching, and new-scan alerts. → [Task 27](tasks/27-bh-post-express-shipment-tracking.md)
 
 ### Deliberately Omitted / Out of Scope
 
