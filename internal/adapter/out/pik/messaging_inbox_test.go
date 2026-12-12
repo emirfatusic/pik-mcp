@@ -136,7 +136,7 @@ func TestListConversationsUnreadAndQuestions(t *testing.T) {
 type saveServer struct {
 	mu        sync.Mutex
 	saved     bool
-	toggle    bool // POST toggles instead of honouring the body
+	lastPath  string
 	ignore    bool // POST changes nothing
 	noMeta    bool
 	posts     int
@@ -155,8 +155,9 @@ func (s *saveServer) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprintf(w, `{"data":[],"meta":{"saved":%t,"current_page":1,"last_page":1}}`, s.saved)
-	case r.Method == http.MethodPost && r.URL.Path == "/conversations/42/save":
+	case r.Method == http.MethodPost && (r.URL.Path == "/conversations/42/save" || r.URL.Path == "/conversations/42/delete-save"):
 		s.posts++
+		s.lastPath = r.URL.Path
 		b, _ := io.ReadAll(r.Body)
 		s.lastBody = string(b)
 		if s.failPostS != 0 {
@@ -164,16 +165,10 @@ func (s *saveServer) handler(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"message":"Razgovor ne postoji."}`))
 			return
 		}
-		switch {
-		case s.ignore:
-		case s.toggle:
-			s.saved = !s.saved
-		default:
-			var body struct {
-				Saved bool `json:"saved"`
-			}
-			_ = json.Unmarshal(b, &body)
-			s.saved = body.Saved
+		// Live behaviour (2026-12-12): .../save always saves, whatever the
+		// body; .../delete-save unsaves.
+		if !s.ignore {
+			s.saved = r.URL.Path == "/conversations/42/save"
 		}
 		_, _ = w.Write([]byte(`{"message":"ok"}`))
 	default:
@@ -194,22 +189,22 @@ func TestSetConversationSaved(t *testing.T) {
 		return client.SetConversationSaved(ctx, 42, saved)
 	}
 
-	// Body-honouring save.
+	// Save posts to .../save.
 	s := &saveServer{}
 	res, err := run(s, true)
-	if err != nil || !res.Changed || res.Saved == nil || !*res.Saved || res.Action != "save" || s.lastBody != `{"saved":true}` {
-		t.Fatalf("save: res=%+v err=%v body=%s", res, err, s.lastBody)
+	if err != nil || !res.Changed || res.Saved == nil || !*res.Saved || res.Action != "save" || s.lastPath != "/conversations/42/save" {
+		t.Fatalf("save: res=%+v err=%v path=%s", res, err, s.lastPath)
 	}
 
-	// Toggle semantics still end in the requested state.
-	s = &saveServer{saved: true, toggle: true}
+	// Unsave posts to .../delete-save.
+	s = &saveServer{saved: true}
 	res, err = run(s, false)
-	if err != nil || !res.Changed || *res.Saved || res.Action != "unsave" || s.posts != 1 {
-		t.Fatalf("toggle unsave: res=%+v err=%v posts=%d", res, err, s.posts)
+	if err != nil || !res.Changed || *res.Saved || res.Action != "unsave" || s.posts != 1 || s.lastPath != "/conversations/42/delete-save" {
+		t.Fatalf("unsave: res=%+v err=%v posts=%d path=%s", res, err, s.posts, s.lastPath)
 	}
 
 	// Already in the requested state: no POST at all.
-	s = &saveServer{saved: true, toggle: true}
+	s = &saveServer{saved: true}
 	res, err = run(s, true)
 	if err != nil || res.Changed || s.posts != 0 || !*res.Saved {
 		t.Fatalf("idempotent save: res=%+v err=%v posts=%d", res, err, s.posts)

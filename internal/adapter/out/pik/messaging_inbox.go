@@ -7,15 +7,17 @@ package pik
 //
 //	GET  /user/questions?page=N        401: route exists. Q&A inbox
 //	                                   (questions on the user's listings).
-//	POST /conversations/:id/save       405 to GET, "Supported methods: POST".
+//	POST /conversations/:id/save       Saves. Verified live 2026-12-12: it
+//	                                   always saves, whatever the body.
+//	POST /conversations/:id/delete-save
+//	                                   Unsaves (the web app's route; verified
+//	                                   live 2026-12-12).
 //	GET  /conversations/:id/messages   meta.saved tells whether a
 //	                                   conversation is saved (already decoded
 //	                                   by ListMessages).
 //
-// /conversations/:id/unsave and /conversations/saved/:id answer 404, so
-// there is no separate unsave route. UNVERIFIED: POST .../save is assumed
-// to either honour a {"saved": bool} body or toggle; SetConversationSaved
-// reads meta.saved before and after, so both behave correctly.
+// SetConversationSaved reads meta.saved before and after the POST and fails
+// if the state did not change.
 
 import (
 	"context"
@@ -156,9 +158,15 @@ func (c *Client) SetConversationSaved(ctx context.Context, conversationID int, s
 		return result, nil
 	}
 
-	payload, _ := json.Marshal(map[string]bool{"saved": saved})
-	endpoint := fmt.Sprintf("%s/conversations/%d/save", c.baseURL(), conversationID)
-	if _, err := c.doAuthed(ctx, http.MethodPost, endpoint, payload, true, true); err != nil {
+	// Live check (2026-12-12): POST .../save always saves, whatever the
+	// body; the web app unsaves with POST .../delete-save, the same pair the
+	// listing and user favorites use.
+	route := "save"
+	if !saved {
+		route = "delete-save"
+	}
+	endpoint := fmt.Sprintf("%s/conversations/%d/%s", c.baseURL(), conversationID, route)
+	if _, err := c.doAuthed(ctx, http.MethodPost, endpoint, []byte("{}"), true, true); err != nil {
 		return domain.ConversationSaveResult{}, fmt.Errorf("%s conversation %d: %w", action, conversationID, err)
 	}
 
