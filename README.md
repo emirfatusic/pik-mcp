@@ -203,7 +203,9 @@ pik favorites list                                       # add/rm: pik favorites
 pik following list                                       # add/rm: pik following add|rm <username>
 pik notifications list                                   # delete <id> --yes | clear-read --yes | --json
 pik orders list --role buying                            # all | buying | selling
+pik orders list --state active --courier bhp -q lenovo   # --payment card|cod
 pik orders show <order-id>
+pik orders track <order-id>                              # stage, courier, tracking number, milestones
 pik orders accept <order-id> --yes                       # or: pik orders cancel <order-id> --yes
 pik listings stats 79571154                              # --json | --csv
 pik credits history                                      # --json | --jsonl | --csv

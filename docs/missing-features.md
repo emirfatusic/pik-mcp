@@ -6,6 +6,11 @@ This document tracks features not yet implemented in `pik-mcp` (as of `v0.3.0`),
 
 ## 1. OLX.ba / PIK.ba Platform Features
 
+The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/pik/`) cover core OLX.ba platform capabilities: search, taxonomy/discovery, public profiles, account quotas, listing CRUD/media/discounts/sponsorships, direct messaging, public listing Q&A (`pitanja`), native favorites/followed sellers, public seller/buyer reviews (`dojmovi`), OLX Delivery (`Brza dostava`) orders with shipment tracking and active/finished/courier/payment/search filters, per-listing analytics, and PIK credit transaction history.
+
+The following high-value platform features are available in the live OLX.ba / PIK.ba web UI (verified via authenticated browser inspection) and are planned for `pik-mcp`:
+
+- **Notifications (`Obavještenja`):** Reading account notifications (`GET /api/notifications`), deleting individual notifications, and clearing read notifications (`Obriši pročitane`). → [Task 21](tasks/21-notifications.md)
 The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/pik/`) cover core OLX.ba platform capabilities: search, taxonomy/discovery, public profiles, account quotas, listing CRUD/media/discounts/sponsorships, direct messaging, public listing Q&A (`pitanja`), native favorites/followed sellers, account notifications (`Obavještenja`), public seller/buyer reviews (`dojmovi`), OLX Delivery (`Brza dostava`) orders, per-listing analytics, and PIK credit transaction history.
 
 The following high-value platform features are available in the live OLX.ba / PIK.ba web UI (verified via authenticated browser inspection) and are planned for `pik-mcp`:
