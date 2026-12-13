@@ -49,7 +49,7 @@ type CLI struct {
 	Credits       CreditsCmd       `cmd:"" help:"Inspect PIK credit transaction history."`
 	Promotions    PromotionsCmd    `cmd:"" help:"List your active, scheduled, or finished promotions (sponsorships)."`
 	Notifications NotificationsCmd `cmd:"" help:"List, delete, or clear read OLX.ba account notifications (obavještenja)."`
-	Login         LoginCmd         `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
+	Login         LoginCmd         `cmd:"" help:"Sign in to PIK interactively (password, or --token for Google/Facebook accounts) and save the token to auth.json."`
 	Logout        LogoutCmd        `cmd:"" help:"Sign out and remove the saved PIK token."`
 	Auth          AuthCmd          `cmd:"" help:"Inspect PIK authentication status."`
 	Completion    CompletionCmd    `cmd:"" help:"Generate shell completion scripts (bash, zsh, fish, powershell)."`

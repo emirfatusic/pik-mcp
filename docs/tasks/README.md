@@ -4,4 +4,5 @@ Self-contained implementation tasks derived from [Missing Features & Roadmap Gap
 
 | # | Task | Area | Status |
 | :--- | :--- | :--- | :--- |
-| 20 | [Social-Login (Google/Facebook) Guided Auth Flow](20-social-login-auth-flow.md) | Platform & Ops | `todo` |
+
+_All planned tasks have been completed._

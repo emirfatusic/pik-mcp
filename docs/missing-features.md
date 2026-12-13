@@ -39,4 +39,4 @@ All core MCP protocol primitives are now implemented: 90 tools, 4 built-in promp
 
 ## 4. Platform & Operational Gaps
 
-- **Social-login auth flow:** Google/Facebook-registered PIK accounts cannot sign in directly via OAuth and must manually supply a PIK bearer token. → [Task 20](tasks/20-social-login-auth-flow.md)
+All planned platform & operational tasks are now implemented (Windows watch service & PowerShell completions, opt-in server-side multi-user MCP watch scheduler, and `pik login --token` / guided social-login token auth).
