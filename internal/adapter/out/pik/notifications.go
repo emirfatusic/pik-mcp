@@ -120,13 +120,6 @@ func resolveNotificationURL(raw string) (abs string, external bool, listingID in
 	return abs, false, listingID
 }
 
-var sarajevoLocation = func() *time.Location {
-	if loc, err := time.LoadLocation("Europe/Sarajevo"); err == nil {
-		return loc
-	}
-	return time.FixedZone("CET", 3600)
-}()
-
 // parseNotificationTime normalizes created_at to UTC RFC3339. It accepts
 // RFC3339 strings, "2006-01-02 15:04:05" in Europe/Sarajevo time, and Unix
 // seconds or milliseconds. Anything else non-empty is returned as-is.

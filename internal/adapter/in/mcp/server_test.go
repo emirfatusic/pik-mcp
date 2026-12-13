@@ -438,8 +438,8 @@ func TestMCPServerProtocolAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(toolsRes.Tools) != 47 {
-		t.Fatalf("expected 47 default tools (40 read-only + 7 watch tools), got %d", len(toolsRes.Tools))
+	if len(toolsRes.Tools) != 48 {
+		t.Fatalf("expected 48 default tools (41 read-only + 7 watch tools), got %d", len(toolsRes.Tools))
 	}
 	for _, tool := range toolsRes.Tools {
 		if len(tool.Description) <= 20 {
@@ -718,8 +718,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stdio ListTools: %v", err)
 		}
-		if len(toolsRes.Tools) != 47 {
-			t.Fatalf("expected 47 tools over stdio, got %d", len(toolsRes.Tools))
+		if len(toolsRes.Tools) != 48 {
+			t.Fatalf("expected 48 tools over stdio, got %d", len(toolsRes.Tools))
 		}
 
 		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
@@ -787,8 +787,8 @@ func TestMCPStdioSubprocess(t *testing.T) {
 				if err != nil {
 					t.Fatalf("stdio ListTools (%s): %v", tc.name, err)
 				}
-				if len(toolsRes.Tools) != 84 {
-					t.Fatalf("expected 84 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
+				if len(toolsRes.Tools) != 85 {
+					t.Fatalf("expected 85 tools with writes enabled (%s), got %d", tc.name, len(toolsRes.Tools))
 				}
 
 				res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{

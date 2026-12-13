@@ -45,6 +45,7 @@ type CLI struct {
 	Orders        OrdersCmd        `cmd:"" help:"List, inspect, accept, or cancel OLX Delivery (Brza dostava) orders."`
 	Offers        OffersCmd        `cmd:"" help:"List, send, accept, or decline price offers (Ponude) in a conversation."`
 	Credits       CreditsCmd       `cmd:"" help:"Inspect PIK credit transaction history."`
+	Promotions    PromotionsCmd    `cmd:"" help:"List your active, scheduled, or finished promotions (sponsorships)."`
 	Notifications NotificationsCmd `cmd:"" help:"List, delete, or clear read OLX.ba account notifications (obavještenja)."`
 	Login         LoginCmd         `cmd:"" help:"Sign in to PIK interactively and save token to auth.json."`
 	Logout        LogoutCmd        `cmd:"" help:"Sign out and remove the saved PIK token."`
@@ -63,7 +64,7 @@ var commands = map[string]bool{
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
-	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "offers": true, "credits": true, "notifications": true,
+	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "offers": true, "credits": true, "promotions": true, "notifications": true,
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
 	"version": true, "update": true,
