@@ -113,7 +113,7 @@ func carrierFallbackWarning(err error) string {
 
 func findOrderByTracking(ctx context.Context, og port.PikOrdersGateway, number string) (domain.DeliveryOrder, bool, bool, error) {
 	for page := 1; page <= MaxShipmentOrderScanPages; page++ {
-		res, err := og.ListOrders(ctx, "", page)
+		res, err := og.ListOrders(ctx, domain.OrderListQuery{Page: page})
 		if err != nil {
 			return domain.DeliveryOrder{}, false, false, err
 		}

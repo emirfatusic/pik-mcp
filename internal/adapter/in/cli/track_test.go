@@ -19,8 +19,12 @@ type trackCLIStub struct {
 	asked      string
 }
 
-func (g *trackCLIStub) ListOrders(context.Context, string, int) (domain.OrdersPage, error) {
+func (g *trackCLIStub) ListOrders(context.Context, domain.OrderListQuery) (domain.OrdersPage, error) {
 	return domain.OrdersPage{Orders: []domain.DeliveryOrder{g.order}, Page: 1, LastPage: 1}, nil
+}
+
+func (g *trackCLIStub) TrackOrder(context.Context, int) (domain.OrderTracking, error) {
+	return domain.OrderTracking{}, nil
 }
 
 func (g *trackCLIStub) GetOrder(_ context.Context, id int) (domain.DeliveryOrder, error) {

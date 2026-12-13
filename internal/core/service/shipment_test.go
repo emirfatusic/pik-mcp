@@ -21,7 +21,11 @@ type shipmentStub struct {
 	carrierHits int
 }
 
-func (s *shipmentStub) ListOrders(_ context.Context, _ string, page int) (domain.OrdersPage, error) {
+func (s *shipmentStub) ListOrders(_ context.Context, q domain.OrderListQuery) (domain.OrdersPage, error) {
+	page := q.Page
+	if page <= 0 {
+		page = 1
+	}
 	s.listCalls++
 	if s.listErr != nil {
 		return domain.OrdersPage{}, s.listErr
@@ -43,6 +47,10 @@ func (s *shipmentStub) ListOrders(_ context.Context, _ string, page int) (domain
 		end = len(s.orders)
 	}
 	return domain.OrdersPage{Orders: s.orders[start:end], Page: page, LastPage: last, PerPage: per, Total: len(s.orders)}, nil
+}
+
+func (s *shipmentStub) TrackOrder(context.Context, int) (domain.OrderTracking, error) {
+	return domain.OrderTracking{}, nil
 }
 
 func (s *shipmentStub) GetOrder(_ context.Context, id int) (domain.DeliveryOrder, error) {

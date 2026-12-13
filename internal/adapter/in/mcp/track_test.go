@@ -20,9 +20,13 @@ type trackMCPStub struct {
 	orderHit int
 }
 
-func (g *trackMCPStub) ListOrders(context.Context, string, int) (domain.OrdersPage, error) {
+func (g *trackMCPStub) ListOrders(context.Context, domain.OrderListQuery) (domain.OrdersPage, error) {
 	g.orderHit++
 	return domain.OrdersPage{Orders: []domain.DeliveryOrder{g.order}, Page: 1, LastPage: 1}, nil
+}
+
+func (g *trackMCPStub) TrackOrder(context.Context, int) (domain.OrderTracking, error) {
+	return domain.OrderTracking{}, nil
 }
 
 func (g *trackMCPStub) GetOrder(_ context.Context, id int) (domain.DeliveryOrder, error) {

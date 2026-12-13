@@ -87,6 +87,17 @@ pik show --compact 80511083 80511901
 pik show --show-undeclared 80511083
 ```
 
+### PIK Shops & Seller Phone
+
+```bash
+pik shops search alati                             # PIK Shops whose name matches 'alati' (40 per page)
+pik shops search auto --city Bijeljina --page 2    # narrow a name search to one city (name or ID)
+pik shops                                          # unfiltered directory; its order changes between calls
+pik show 80511083 --phone                          # seller's phone (login); 'hidden' when the seller turned it off
+```
+
+PIK only filters shops by name and city; there is no canton or category filter.
+
 ### Side-by-Side Comparison
 
 ```bash
@@ -185,6 +196,23 @@ pik listings auto-refresh --interval 4h --min-age 48h --window 08:00-21:00 --web
 
 ---
 
+## OLX Delivery Orders (`Narudžbe`)
+
+```bash
+# List orders; filters combine (AND)
+pik orders list --role selling                 # all | buying (outgoing) | selling (incoming)
+pik orders list --state active                 # all | active | finished (delivered, returned, cancelled)
+pik orders list --courier bhp                  # all | bhp (BH Post Express) | a2b | flex (Moja dostava)
+pik orders list --payment cod                  # all | card | cod (cash on delivery)
+pik orders list -q EE648027661BA               # order ID, code, tracking number, listing title, buyer/seller (max 100 chars)
+
+# Follow a shipment (Prati pošiljku): stage, courier, tracking number, courier link, milestones
+pik orders track <order-id>                    # --json
+pik orders show <order-id>
+```
+
+`--state`, `--courier`, `--payment` and `-q` are applied client-side: `pik` reads pages of orders (`GET /delivery`) one by one and pages the matches itself (20 per page, `--page` up to 10000). It stops at the last page, after 20 pages, or once it has enough matches for the requested page, so a filtered list costs up to 20 requests. When it stops early the output says so (`"truncated": true` in JSON, a note on stderr with `--jsonl`) and the total and page count are lower bounds. `show` and `track` look orders up in the same first 20 pages. An order with no courier or no known payment method never matches those filters. Courier labels other than `bhp` and the payment fields are not yet confirmed from real orders, so the courier filter also matches the carrier name. `track` only prints the courier link when it is an `http(s)` URL; detailed courier scan events are not included.
+
 ## Shipment Tracking (`pik track`)
 
 ```bash
@@ -193,6 +221,52 @@ pik track EE123456785BA --json                 # by BH Post Express (UPU S10) nu
 ```
 
 The result's `source` is `posta.ba` (carrier scans) or `olx_order` (the order's own status history). posta.ba scans are off unless `PIK_BHPOSTA_TRACKING=1` is set, and posta.ba currently shows a reCAPTCHA check, so expect `olx_order` with a `warning` saying why. A bare tracking number scans at most 5 pages of your orders. Successful posta.ba lookups are reused for 15 minutes.
+
+## Account Notifications
+
+List the notifications (obavještenja) shown under the bell icon on OLX.ba, delete one, or clear every read one. Requires sign-in (`pik login`). Viewing the list does not mark anything read.
+
+```bash
+pik notifications                                        # same as: pik notifications list
+pik notifications list --json                            # {"notifications":[…],"unread":1,"next_cursor":"…","per_page":20}
+pik notifications list --cursor <next_cursor>           # older page; the cursor is printed under each page
+pik notifications list --jsonl | jq -r 'select(.read|not) | .title'
+pik notifications delete <notification-uuid> --yes       # IDs come from the list output; asks first without --yes
+pik notifications clear-read --yes                       # permanently delete all read notifications
+```
+
+Each item has `id`, `category` (the raw event, e.g. `new_user`), `title`, `message`, `action`, an absolute `url` (http/https only; other link types are dropped), `external: true` when that link leaves olx.ba/pik.ba, `listing_id` when the link points to a listing, `read`, and `created_at` (UTC RFC3339). `unread` and `deleted` are `null` when the API does not report them.
+
+## Price Offers (`Ponude`)
+
+OLX.ba attaches price offers to a buyer-seller conversation, so every command takes a conversation ID (find it with `pik messages list`). Sending, accepting, and declining are binding toward the other user and require `--yes`.
+
+```bash
+pik offers list <conversation-id>                 # --json / --jsonl; status is pending|accepted|declined|expired|cancelled|unknown
+pik offers send <conversation-id> --price 120 --yes
+pik offers accept <conversation-id> --yes
+pik offers decline <conversation-id> --yes        # alias: pik offers reject
+```
+
+## Promotion History (`Promocije`)
+
+Read-only view of sponsorships you already bought; it never buys, renews, or cancels anything (use `pik listings sponsor` for that).
+
+```bash
+pik promotions list                                # active promotions (default state)
+pik promotions list --state scheduled              # bought, not started yet
+pik promotions list --state finished --page 2      # history; --json / --jsonl
+```
+
+## Conversation Filters & Saved Conversations (`Poruke`)
+
+```bash
+pik messages list --filter unread       # unread conversations from up to 10 inbox pages; continue with the printed --page
+pik messages list --filter questions    # Q&A inbox: public questions on your listings (--json / --jsonl)
+pik messages list --filter saved        # same as --saved
+pik messages save <conversation-id>     # idempotent; reads the saved state before and after
+pik messages unsave <conversation-id>
+```
 
 ---
 
