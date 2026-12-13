@@ -4,8 +4,8 @@ Search, track, compare, and manage [PIK](https://pik.ba) listings from a plain s
 
 ## Features
 
-- **Plain scripting CLI (`pik <command>`):** Unauthenticated search, discovery, public reviews (`dojmovi`), public listing Q&A (`pitanja`), side-by-side comparison, deal hunting, derived car/real-estate/tech filters, saved watches with price history & background service, direct messaging, native favorites & followed sellers, account notifications, OLX Delivery (`Brza dostava`) orders, price offers (`Ponude`), promotion history (`Promocije`), per-listing analytics, credit history, and full seller management (CRUD, bulk ops, CSV/JSON catalog sync, quota-aware auto-refresh).
-- **MCP Server (`pik mcp`):** 48 read/discovery/watch/account tools enabled by default + 39 write/mutation tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
+- **Plain scripting CLI (`pik <command>`):** Unauthenticated search, discovery, public reviews (`dojmovi`), PIK Shops directory search, seller phone reveal (`Prikaži broj`), public listing Q&A (`pitanja`), side-by-side comparison, deal hunting, derived car/real-estate/tech filters, saved watches with price history & background service, direct messaging, native favorites & followed sellers, account notifications, OLX Delivery (`Brza dostava`) orders, price offers (`Ponude`), promotion history (`Promocije`), per-listing analytics, credit history, and full seller management (CRUD, bulk ops, CSV/JSON catalog sync, quota-aware auto-refresh).
+- **MCP Server (`pik mcp`):** 50 read/discovery/watch/account tools enabled by default + 39 write/mutation tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
 - **Machine-first output:** Every command supports `--json` (schema v1, stable field names, unformatted numbers), `--jsonl`, CSV/TSV export (`--out`), and `--fields` projection. Diagnostics go to `stderr` so `stdout` stays clean.
 
 ---
@@ -57,7 +57,7 @@ After installing `pik`, register it as a local `stdio` MCP server in one command
 ### Claude Code
 
 ```bash
-# Read-only (default — 45 search, analytics, discovery, watch & account read tools)
+# Read-only (default — 50 search, analytics, discovery, watch & account read tools)
 claude mcp add -s user pik -- pik mcp
 
 # Optional: also enable 39 write/mutation tools (listings CRUD/bulk/sync, messaging, Q&A, favorites, follows, notifications, orders, price offers)
@@ -128,6 +128,8 @@ pik show 80511083
 pik similar https://olx.ba/artikal/79571154 --limit 20
 pik seller <username> --all-pages
 pik reviews <username> --rating positive
+pik shops search alati --city Bijeljina           # PIK Shops directory by name (+ city)
+pik show 80511083 --phone                          # seller's phone number (login; like 'Prikaži broj')
 pik questions list 79571154
 
 # Category & location discovery
@@ -223,7 +225,7 @@ pik credits history                                      # --json | --jsonl | --
 Expose PIK to Claude Code, Claude Desktop, Codex, Cursor, ChatGPT, and other MCP clients. See [Add to Claude & Codex (MCP)](#add-to-claude--codex-mcp) above for quick local setup and [docs/mcp-server.md](docs/mcp-server.md) for OAuth setup, remote tunnels, and the complete tool catalog.
 
 ```bash
-# Local stdio transport (default — 45 read/discovery/watch/account tools)
+# Local stdio transport (default — 50 read/discovery/watch/account tools)
 pik mcp
 
 # Enable 34 write/mutation tools (opt-in)
@@ -233,7 +235,7 @@ pik mcp --enable-writes
 pik mcp --http :8080 --tunnel --oauth
 ```
 
-- **Default tools (48):** Search & analytics (`search_listings`, `get_listing`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price`), discovery & taxonomy (15 tools including `get_user_profile`, `list_user_reviews`, `list_listing_questions`, and `validate_listing_draft`), saved watches & price history (`watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune`), and authenticated account reads (18 tools: `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price`, `get_account_overview`, `list_conversations`, `read_conversation`, `list_favorites`, `list_followed_sellers`, `list_notifications`, `list_orders`, `get_order`, `track_order`, `list_offers`, `list_promotions`, `get_listing_stats`, `list_credit_transactions`).
+- **Default tools (50):** Search & analytics (`search_listings`, `get_listing`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price`), discovery & taxonomy (16 tools including `get_user_profile`, `list_user_reviews`, `list_listing_questions`, `search_shops`, and `validate_listing_draft`), saved watches & price history (`watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune`), and authenticated account reads (19 tools: `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price`, `get_account_overview`, `list_conversations`, `read_conversation`, `list_favorites`, `list_followed_sellers`, `list_notifications`, `list_orders`, `get_order`, `track_order`, `list_offers`, `list_promotions`, `get_listing_stats`, `list_credit_transactions`, `reveal_listing_phone`).
 - **Write tools (39, opt-in via `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1`):** Listing CRUD, cloning (`clone_listing`), one-step relisting (`relist_listing`), lifecycle, bulk lifecycle (`bulk_lifecycle_listings`), bulk discounts (`set_discounts_bulk`), bulk refresh, quota-aware auto-refresh (`auto_refresh_listings`), SKU catalog sync (`sync_listings_catalog`), price updates, images, discounts, sponsorships, direct messaging (`send_message`, `mark_conversation_seen`, `save_conversation`, `unsave_conversation`), public Q&A (`ask_listing_question`, `reply_listing_question`), favorites & follows (`save_favorite`, `remove_favorite`, `follow_seller`, `unfollow_seller`), account notifications (`delete_notification`, `clear_read_notifications`), OLX Delivery orders (`accept_order`, `cancel_order`), and price offers (`send_offer`, `accept_offer`, `decline_offer`). Paid/destructive actions, notification deletes, state-changing order actions, and binding offer actions require `confirm=true`, are gated by OAuth `read write` scope, and are logged to `~/.config/pik/audit.jsonl` (`0600`).
 
 ---
