@@ -175,6 +175,7 @@ Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope 
 - **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
 - **Discounts & Sponsorships:** `set_discount` (`confirm=true`), `finish_discount`, `sponsor_listing` (`confirm=true` + live price check)
 - **Price Offers (`Ponude`):** `send_offer` (binding, `confirm=true`), `accept_offer` (binding, `confirm=true`), `decline_offer` (destructive, `confirm=true`); keyed by `conversation_id` and audited with `target: "conversation:<id>"`
+- **Saved Conversations (`Spasi razgovor`):** `save_conversation`, `unsave_conversation` (idempotent; read the saved state before and after, audited with `target: "conversation:<id>"`). `list_conversations` also takes `filter: "unread"` (scans up to 10 inbox pages) and `filter: "questions"` (Q&A inbox in `questions[]`).
 
 ---
 

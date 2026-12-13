@@ -238,6 +238,16 @@ pik promotions list --state scheduled              # bought, not started yet
 pik promotions list --state finished --page 2      # history; --json / --jsonl
 ```
 
+## Conversation Filters & Saved Conversations (`Poruke`)
+
+```bash
+pik messages list --filter unread       # unread conversations from up to 10 inbox pages; continue with the printed --page
+pik messages list --filter questions    # Q&A inbox: public questions on your listings (--json / --jsonl)
+pik messages list --filter saved        # same as --saved
+pik messages save <conversation-id>     # idempotent; reads the saved state before and after
+pik messages unsave <conversation-id>
+```
+
 ---
 
 ## Multi-Account Profiles
