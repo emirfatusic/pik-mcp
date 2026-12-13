@@ -16,7 +16,6 @@ The outbound gateway ports (`internal/core/port/pik.go`, `internal/adapter/out/p
 The following high-value platform features are available in the live OLX.ba / PIK.ba web UI (verified via authenticated browser inspection) and are planned for `pik-mcp`:
 
 - **Order Shipment Tracking & Filters (`Narudžbe`):** Fetching carrier shipment tracking timelines (`Prati pošiljku`) and filtering/searching active vs. finished orders by courier (`BH Post Express`, `A2B`, `Moja dostava`) and payment method (`Kartično`, `Pri preuzimanju`). → [Task 22](tasks/22-order-tracking-and-filters.md)
-- **Price Offers / Negotiation (`Ponude`):** Sending, accepting, and declining price offers on listings/conversations. → [Task 23](tasks/23-price-offers-negotiation.md)
 - **Promotions History & Scheduling (`Promocije`):** Listing active promotions, scheduled promotions (`GET /api/listings/sponsore/scheduled`), and finished promotion history (`GET /api/user/sponsores/finished`), closing the loop on `SponsorPrice` / `SponsorListing`. → [Task 24](tasks/24-promotions-history-and-scheduling.md)
 - **Extended Messaging Filters & Saved Conversations (`Poruke`):** Filtering by unread (`mode=unread`), Q&A inbox (`mode=questions`), and saving/unsaving conversations (`Spasi razgovor`). → [Task 25](tasks/25-extended-messaging-modes.md)
 - **PIK Shops Directory & Gated Phone Reveal:** Searching verified PIK Shops (`https://olx.ba/shopovi`) and revealing gated seller phone numbers (`Prikaži broj`) on demand. → [Task 26](tasks/26-shops-directory-and-seller-phone.md)
@@ -24,7 +23,7 @@ The following high-value platform features are available in the live OLX.ba / PI
 
 ### Deliberately Omitted / Out of Scope
 
-To keep the MCP tool surface focused (already 79 tools) and avoid high-risk, redundant, or UI-only flows, the following OLX.ba web features were inspected and **intentionally excluded** from the roadmap:
+To keep the MCP tool surface focused (already 84 tools) and avoid high-risk, redundant, or UI-only flows, the following OLX.ba web features were inspected and **intentionally excluded** from the roadmap:
 
 - **Native Saved Searches (`Spašene pretrage`) & Custom Bookmark Lists (`Liste spašenih oglasa`):** Redundant with `pik watch` (which already provides richer filtering, price history, and alerts) and `pik favorites`; adding a second saved-search model and folder CRUD would confuse both users and LLMs.
 - **Conversation Tags (`Oznake`):** UI-only chat organization with low value for CLI/MCP workflows.
@@ -44,7 +43,7 @@ All core CLI capabilities now have MCP tool parity across search, discovery, wat
 
 ## 3. MCP Protocol Capabilities
 
-All core MCP protocol primitives are now implemented: 79 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
+All core MCP protocol primitives are now implemented: 84 tools, 4 built-in prompts (`internal/adapter/in/mcp/prompts.go`), 4 `pik://` data resources plus the `pik://listing/{id}` and `pik://watches/{name}` templates (`internal/adapter/in/mcp/resources.go`), 2 `ui://` photo-gallery resources (`internal/adapter/in/mcp/ui.go`), `notifications/progress` updates (`internal/adapter/in/mcp/progress.go`), and per-user watch resource subscriptions (`resources/subscribe`, `resources/unsubscribe`, `notifications/resources/updated` in `internal/adapter/in/mcp/subscriptions.go`).
 
 ---
 
