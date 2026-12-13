@@ -213,6 +213,15 @@ pik orders show <order-id>
 
 `--state`, `--courier`, `--payment` and `-q` are applied client-side: `pik` reads pages of orders (`GET /delivery`) one by one and pages the matches itself (20 per page, `--page` up to 10000). It stops at the last page, after 20 pages, or once it has enough matches for the requested page, so a filtered list costs up to 20 requests. When it stops early the output says so (`"truncated": true` in JSON, a note on stderr with `--jsonl`) and the total and page count are lower bounds. `show` and `track` look orders up in the same first 20 pages. An order with no courier or no known payment method never matches those filters. Courier labels other than `bhp` and the payment fields are not yet confirmed from real orders, so the courier filter also matches the carrier name. `track` only prints the courier link when it is an `http(s)` URL; detailed courier scan events are not included.
 
+## Shipment Tracking (`pik track`)
+
+```bash
+pik track 901                                  # by OLX.ba order ID (login)
+pik track EE123456785BA --json                 # by BH Post Express (UPU S10) number
+```
+
+The result's `source` is `posta.ba` (carrier scans) or `olx_order` (the order's own status history). posta.ba scans are off unless `PIK_BHPOSTA_TRACKING=1` is set, and posta.ba currently shows a reCAPTCHA check, so expect `olx_order` with a `warning` saying why. A bare tracking number scans at most 5 pages of your orders. Successful posta.ba lookups are reused for 15 minutes.
+
 ## Account Notifications
 
 List the notifications (obavještenja) shown under the bell icon on OLX.ba, delete one, or clear every read one. Requires sign-in (`pik login`). Viewing the list does not mark anything read.

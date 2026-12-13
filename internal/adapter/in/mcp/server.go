@@ -1756,6 +1756,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 		"- Market analysis: compare_listings compares 2-10 listings side by side with diff flags and best-value callouts; find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings; suggest_listing_price recommends competitive and fast-sale asking prices for a draft/active listing ID or title+category+attrs.\n" +
 		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking and HTTPS webhooks), watch_update (in-place filter/threshold/webhook edits preserving seen state and history), watch_run (by name or all=true), watch_history (recorded listing price trajectory or watch market trend), watch_prune (compact old history with optional dry_run), and watch_remove.\n" +
 		"- Authenticated account inspection: get_me (profile + PIK credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, list_notifications (account notifications; cursor-paginated via next_cursor), and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n" +
+		"- Shipments: track_shipment by order_id or BH Post Express tracking_number; source 'olx_order' means posta.ba scans were unavailable and the OLX.ba order status is shown instead.\n" +
 		"- Price offers (Ponude): OLX.ba attaches offers to a conversation; find the conversation_id with list_conversations, then list_offers.\n" +
 		"- Promotion history: list_promotions (state active|scheduled|finished) shows sponsorships already bought; it is read-only and spends no credits.\n"
 	if opts.EnableWrites {
@@ -2215,6 +2216,7 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	registerReviewsReadTools(server, gateway)
 	registerShopsReadTools(server, gateway)
 	registerOrdersReadTools(server, gateway)
+	registerTrackingReadTools(server, gateway)
 	registerOffersReadTools(server, gateway)
 	registerAnalyticsReadTools(server, gateway)
 	registerPromotionsReadTools(server, gateway)

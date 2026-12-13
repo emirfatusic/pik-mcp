@@ -44,6 +44,7 @@ type CLI struct {
 	Following     FollowingCmd     `cmd:"" help:"List, follow, or unfollow OLX.ba sellers and shops."`
 	Reviews       ReviewsCmd       `cmd:"" help:"List public seller and buyer reviews (dojmovi) for a PIK username."`
 	Orders        OrdersCmd        `cmd:"" help:"List, inspect, accept, or cancel OLX Delivery (Brza dostava) orders."`
+	Track         TrackCmd         `cmd:"" aliases:"shipment" help:"Track a shipment by OLX.ba order ID or BH Post Express tracking number."`
 	Offers        OffersCmd        `cmd:"" help:"List, send, accept, or decline price offers (Ponude) in a conversation."`
 	Credits       CreditsCmd       `cmd:"" help:"Inspect PIK credit transaction history."`
 	Promotions    PromotionsCmd    `cmd:"" help:"List your active, scheduled, or finished promotions (sponsorships)."`
@@ -65,7 +66,7 @@ var commands = map[string]bool{
 	"categories": true, "locations": true,
 	"cities": true, "brands": true, "models": true, "seller": true, "shops": true,
 	"me": true, "my-listings": true, "limits": true, "listings": true,
-	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "offers": true, "credits": true, "promotions": true, "notifications": true,
+	"messages": true, "questions": true, "favorites": true, "following": true, "reviews": true, "orders": true, "track": true, "shipment": true, "offers": true, "credits": true, "promotions": true, "notifications": true,
 	"login": true, "logout": true, "auth": true,
 	"completion": true, "__complete": true,
 	"version": true, "update": true,
