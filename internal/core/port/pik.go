@@ -295,7 +295,8 @@ func AsWriteGateway(gateway PikGateway) (PikWriteGateway, bool) {
 // buyer-seller direct message conversations.
 type PikMessagingGateway interface {
 	// ListConversations returns one page of direct message conversations.
-	// filter may be "" / "inbox" (GET /conversations) or "saved" (GET /conversations/saved).
+	// filter may be "" / "inbox" (GET /conversations), "saved" (GET /conversations/saved),
+	// "unread" (inbox pages filtered client-side) or "questions" (Q&A inbox, GET /user/questions).
 	// When query is non-empty, searches conversations via GET /conversations/search?q=.
 	ListConversations(ctx context.Context, filter string, query string, page int) (domain.ConversationList, error)
 	// ListMessages returns one page of messages in a conversation via GET /conversations/:id/messages.
@@ -304,6 +305,20 @@ type PikMessagingGateway interface {
 	SendMessage(ctx context.Context, input domain.SendMessageInput) (domain.DirectMessage, error)
 	// MarkConversationSeen marks a conversation as read via POST /conversations/:id/seen.
 	MarkConversationSeen(ctx context.Context, conversationID int) error
+}
+
+// PikConversationSaveGateway is an optional outbound port for saving and
+// unsaving direct message conversations ("Spasi razgovor").
+type PikConversationSaveGateway interface {
+	// SetConversationSaved saves (saved=true) or unsaves a conversation and
+	// reports the state read back afterwards. It is idempotent.
+	SetConversationSaved(ctx context.Context, conversationID int, saved bool) (domain.ConversationSaveResult, error)
+}
+
+// AsConversationSaveGateway returns gateway as PikConversationSaveGateway when supported.
+func AsConversationSaveGateway(gateway PikGateway) (PikConversationSaveGateway, bool) {
+	sg, ok := gateway.(PikConversationSaveGateway)
+	return sg, ok
 }
 
 // AsMessagingGateway returns gateway as PikMessagingGateway when supported.
@@ -352,6 +367,24 @@ func AsFavoritesGateway(gateway PikGateway) (PikFavoritesGateway, bool) {
 	return fg, ok
 }
 
+// PikNotificationsGateway is an optional outbound port covering the signed-in
+// user's OLX.ba account notifications (obavještenja).
+type PikNotificationsGateway interface {
+	// ListNotifications returns one page via GET /notifications. cursor is a
+	// previous page's NextCursor; "" returns the newest page.
+	ListNotifications(ctx context.Context, cursor string) (domain.NotificationsPage, error)
+	// DeleteNotification deletes one notification by UUID via POST /notifications/delete.
+	DeleteNotification(ctx context.Context, id string) (domain.NotificationMutationResult, error)
+	// ClearReadNotifications deletes every read notification via POST /notifications/delete-read.
+	ClearReadNotifications(ctx context.Context) (domain.NotificationMutationResult, error)
+}
+
+// AsNotificationsGateway returns gateway as PikNotificationsGateway when supported.
+func AsNotificationsGateway(gateway PikGateway) (PikNotificationsGateway, bool) {
+	ng, ok := gateway.(PikNotificationsGateway)
+	return ng, ok
+}
+
 // PikReviewsGateway is an optional outbound port covering public seller and
 // buyer review history (dojmovi).
 type PikReviewsGateway interface {
@@ -371,10 +404,15 @@ func AsReviewsGateway(gateway PikGateway) (PikReviewsGateway, bool) {
 // (Brza dostava) orders, tracking status, and order confirmation/cancellation.
 type PikOrdersGateway interface {
 	// ListOrders returns one page of OLX Delivery orders via GET /delivery.
-	// role may be "" (all), "buying" (outgoing), or "selling" (incoming).
-	ListOrders(ctx context.Context, role string, page int) (domain.OrdersPage, error)
+	// q.Role ("", "buying", "selling") is sent to the API; State, Courier,
+	// Payment and Query are applied client-side over the scanned pages.
+	ListOrders(ctx context.Context, q domain.OrderListQuery) (domain.OrdersPage, error)
 	// GetOrder fetches a single delivery order by ID.
 	GetOrder(ctx context.Context, orderID int) (domain.DeliveryOrder, error)
+	// TrackOrder returns the shipment view (`Prati pošiljku`) of an order,
+	// built from PIK's own order status history. It is the seam for richer
+	// courier scan sources (roadmap task 27).
+	TrackOrder(ctx context.Context, orderID int) (domain.OrderTracking, error)
 	// ConfirmOrder accepts/confirms an incoming order via POST /delivery/:id/confirm.
 	ConfirmOrder(ctx context.Context, orderID int) (domain.OrderMutationResult, error)
 	// CancelOrder cancels an order via POST /delivery/:id/cancel.
@@ -385,6 +423,42 @@ type PikOrdersGateway interface {
 func AsOrdersGateway(gateway PikGateway) (PikOrdersGateway, bool) {
 	og, ok := gateway.(PikOrdersGateway)
 	return og, ok
+}
+
+// PikOffersGateway is an optional outbound port covering OLX.ba price offers
+// ("Ponude"). OLX scopes offers to a buyer-seller conversation, so every call
+// is keyed by conversation ID.
+type PikOffersGateway interface {
+	// ListOffers returns the offers known for one conversation via
+	// GET /conversations/:id/offer.
+	ListOffers(ctx context.Context, conversationID int) (domain.ConversationOffers, error)
+	// SendOffer submits a binding price offer inside a conversation.
+	SendOffer(ctx context.Context, input domain.CreateOfferInput) (domain.OfferMutationResult, error)
+	// AcceptOffer accepts the pending offer of a conversation.
+	AcceptOffer(ctx context.Context, conversationID int) (domain.OfferMutationResult, error)
+	// DeclineOffer declines the pending offer of a conversation.
+	DeclineOffer(ctx context.Context, conversationID int) (domain.OfferMutationResult, error)
+}
+
+// AsOffersGateway returns gateway as PikOffersGateway when supported.
+func AsOffersGateway(gateway PikGateway) (PikOffersGateway, bool) {
+	og, ok := gateway.(PikOffersGateway)
+	return og, ok
+}
+
+// PikPromotionsGateway is an optional outbound port covering the
+// authenticated user's sponsorships ("Promocije"): active, scheduled, and
+// finished. It is read-only; buying a sponsorship stays on PikWriteGateway.
+type PikPromotionsGateway interface {
+	// ListPromotions returns one page of promotions in state "active",
+	// "scheduled", or "finished".
+	ListPromotions(ctx context.Context, state string, page int) (domain.PromotionsPage, error)
+}
+
+// AsPromotionsGateway returns gateway as PikPromotionsGateway when supported.
+func AsPromotionsGateway(gateway PikGateway) (PikPromotionsGateway, bool) {
+	pg, ok := gateway.(PikPromotionsGateway)
+	return pg, ok
 }
 
 // PikAnalyticsGateway is an optional outbound port covering authenticated
@@ -400,6 +474,35 @@ type PikAnalyticsGateway interface {
 func AsAnalyticsGateway(gateway PikGateway) (PikAnalyticsGateway, bool) {
 	ag, ok := gateway.(PikAnalyticsGateway)
 	return ag, ok
+}
+
+// PikShopsGateway is an optional outbound port covering the public PIK
+// Shops directory and shop-name search.
+type PikShopsGateway interface {
+	// SearchShops returns one page of PIK Shops: a name search via
+	// GET /shops/search?q=&city_id=&page= when q.Query is set, otherwise the
+	// unfiltered directory via GET /shops?page=.
+	SearchShops(ctx context.Context, q domain.ShopSearchQuery) (domain.ShopsPage, error)
+}
+
+// AsShopsGateway returns gateway as PikShopsGateway when supported.
+func AsShopsGateway(gateway PikGateway) (PikShopsGateway, bool) {
+	sg, ok := gateway.(PikShopsGateway)
+	return sg, ok
+}
+
+// PikPhoneGateway is an optional outbound port for the gated seller phone
+// number shown behind OLX.ba's "Prikaži broj" button.
+type PikPhoneGateway interface {
+	// RevealListingPhone returns the phone number of a listing's seller, or
+	// a status explaining why none is shown. Requires login.
+	RevealListingPhone(ctx context.Context, listingID int) (domain.ListingPhone, error)
+}
+
+// AsPhoneGateway returns gateway as PikPhoneGateway when supported.
+func AsPhoneGateway(gateway PikGateway) (PikPhoneGateway, bool) {
+	pg, ok := gateway.(PikPhoneGateway)
+	return pg, ok
 }
 
 // Credentials holds user-supplied PIK sign-in credentials from interactive prompts.

@@ -1748,18 +1748,29 @@ func NewServer(gateway port.PikGateway) *mcpsdk.Server {
 
 // NewServerWithOptions builds an MCP server configured by opts.
 func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.Server {
+	server, _ := newServerWithHub(gateway, opts)
+	return server
+}
+
+// newServerWithHub builds the server and also returns its watch subscription
+// hub, so the background watch scheduler can notify subscribed sessions.
+func newServerWithHub(gateway port.PikGateway, opts ServerOptions) (*mcpsdk.Server, *watchSubscriptionHub) {
 	instructions := "Tools for searching, analyzing, and inspecting accounts on PIK marketplace.\n\n" +
 		"Typical flows:\n" +
 		"- Discover category IDs: start with suggest_category or find_category, or browse incrementally with list_categories(parent_id, max_depth) and inspect posting/filter rules via get_category.\n" +
 		"- Discover brands/models/attributes & locations: list_brands / list_models / list_attributes, and list_locations / list_cities / get_city / list_countries.\n" +
-		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; get_listing (accepts numeric ID or full PIK URL) for one listing; get_listings_batch to inspect up to 10 listings in parallel.\n" +
+		"- Search & browse: search_listings with category_id (leave keyword broad or empty in technical categories so poorly titled listings are not missed), location (city/canton name), seller_type ('shop'|'private'), and validated CODE:VALUE filters from list_attributes (e.g. 'gorivo:benzin;godiste:2008-2013'); list_user_listings for a seller's shop/profile; search_shops to find PIK Shops by name (and city); reveal_listing_phone (login) for one seller's phone number when the user wants to call; get_listing (accepts numeric ID or full PIK URL) for one listing; get_listings_batch to inspect up to 10 listings in parallel.\n" +
 		"- Market analysis: compare_listings compares 2-10 listings side by side with diff flags and best-value callouts; find_deals benchmarks listings against category/condition medians (KM/m2 on real estate); find_similar locates comparable listings; suggest_listing_price recommends competitive and fast-sale asking prices for a draft/active listing ID or title+category+attrs.\n" +
 		"- Saved watches: watch_list, watch_add (with optional min_discount % deal benchmarking and HTTPS webhooks), watch_update (in-place filter/threshold/webhook edits preserving seen state and history), watch_run (by name or all=true), watch_history (recorded listing price trajectory or watch market trend), watch_prune (compact old history with optional dry_run), and watch_remove.\n" +
-		"- Authenticated account inspection: get_me (profile + PIK credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n"
+		"- Authenticated account inspection: get_me (profile + PIK credit balance), list_my_listings (states: active, finished, inactive, expired, hidden), get_listing_limits, get_refresh_limits, list_notifications (account notifications; cursor-paginated via next_cursor), and get_sponsor_price (dry-run cost breakdown; triggers interactive MCP elicitation if supported, or uses auth.json / env credentials).\n" +
+		"- Shipments: track_shipment by order_id or BH Post Express tracking_number; source 'olx_order' means posta.ba scans were unavailable and the OLX.ba order status is shown instead.\n" +
+		"- Price offers (Ponude): OLX.ba attaches offers to a conversation; find the conversation_id with list_conversations, then list_offers.\n" +
+		"- Promotion history: list_promotions (state active|scheduled|finished) shows sponsorships already bought; it is read-only and spends no credits.\n"
 	if opts.EnableWrites {
 		instructions += "- Seller write flows (--enable-writes active): create_listing (starts in DRAFT) -> upload_listing_images -> publish_listing; lifecycle actions (finish_listing, hide_listing, unhide_listing, refresh_listing, delete_listing); discounts (set_discount where price is the NEW final price in KM for 3/7/30 days, finish_discount); sponsorship (always run get_sponsor_price first, then sponsor_listing with confirm=true).\n" +
 			"- CRITICAL PIK API QUIRK: the first update_listing (PUT /listings/:id) on a DRAFT listing automatically publishes it to active (same as publish_listing). Warn the user before updating a draft!\n" +
-			"- Safety guards: delete_listing, delete_listing_image, and sponsor_listing (spends real PIK credits) are destructive and require confirm=true.\n"
+			"- Safety guards: delete_listing, delete_listing_image, delete_notification, clear_read_notifications, and sponsor_listing (spends real PIK credits) are destructive and require confirm=true.\n" +
+			"- Price offers: send_offer, accept_offer, and decline_offer are binding toward another OLX user and require confirm=true; always run list_offers first.\n"
 	} else {
 		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or PIK_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, and sponsorship.\n"
 	}
@@ -2208,15 +2219,23 @@ func NewServerWithOptions(gateway port.PikGateway, opts ServerOptions) *mcpsdk.S
 	registerAccountReadTools(server, gateway)
 	registerMessagingReadTools(server, gateway)
 	registerFavoritesReadTools(server, gateway)
+	registerNotificationsReadTools(server, gateway)
 	registerReviewsReadTools(server, gateway)
+	registerShopsReadTools(server, gateway)
 	registerOrdersReadTools(server, gateway)
+	registerTrackingReadTools(server, gateway)
+	registerOffersReadTools(server, gateway)
 	registerAnalyticsReadTools(server, gateway)
+	registerPromotionsReadTools(server, gateway)
 	if opts.EnableWrites {
 		registerSellerWriteTools(server, gateway)
 		registerMessagingWriteTools(server, gateway)
+		registerConversationSaveWriteTools(server, gateway)
 		registerFavoritesWriteTools(server, gateway)
+		registerNotificationsWriteTools(server, gateway)
 		registerOrdersWriteTools(server, gateway)
+		registerOffersWriteTools(server, gateway)
 	}
 
-	return server
+	return server, subs
 }
