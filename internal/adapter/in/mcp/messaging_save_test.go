@@ -54,7 +54,11 @@ func TestMCPConversationFiltersAndSave(t *testing.T) {
 			fmt.Fprintf(w, `{"data":[],"meta":{"saved":%t}}`, saved)
 		case r.Method == http.MethodPost && r.URL.Path == "/conversations/9/save":
 			posts++
-			saved = !saved
+			saved = true
+			_, _ = w.Write([]byte(`{"message":"ok"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/conversations/9/delete-save":
+			posts++
+			saved = false
 			_, _ = w.Write([]byte(`{"message":"ok"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
