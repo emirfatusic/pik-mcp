@@ -235,6 +235,9 @@ pik mcp --enable-writes
 
 # Remote streamable HTTP with Cloudflare tunnel + OAuth 2.0 PKCE
 pik mcp --http :8080 --tunnel --oauth
+
+# ...and run every user's saved watches every 15 minutes (opt-in, minimum 5m)
+pik mcp --http :8080 --tunnel --oauth --watch-interval 15m
 ```
 
 - **Default tools (51):** Search & analytics (`search_listings`, `get_listing`, `get_listings_batch`, `compare_listings`, `find_deals`, `find_similar`, `suggest_listing_price`), discovery & taxonomy (16 tools including `get_user_profile`, `list_user_reviews`, `list_listing_questions`, `search_shops`, and `validate_listing_draft`), saved watches & price history (`watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune`), and authenticated account reads (20 tools: `get_me`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price`, `get_account_overview`, `list_conversations`, `read_conversation`, `list_favorites`, `list_followed_sellers`, `list_notifications`, `list_orders`, `get_order`, `track_order`, `track_shipment`, `list_offers`, `list_promotions`, `get_listing_stats`, `list_credit_transactions`, `reveal_listing_phone`).

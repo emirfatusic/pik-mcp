@@ -39,5 +39,4 @@ All core MCP protocol primitives are now implemented: 90 tools, 4 built-in promp
 
 ## 4. Platform & Operational Gaps
 
-- **Background watch runner for remote multi-user MCP:** Remote OAuth users get isolated watch storage under `~/.config/pik/users/<user-id>/`, but there is no server-side scheduler to evaluate their watches and deliver alerts automatically. → [Task 19](tasks/19-remote-mcp-watch-scheduler.md)
 - **Social-login auth flow:** Google/Facebook-registered PIK accounts cannot sign in directly via OAuth and must manually supply a PIK bearer token. → [Task 20](tasks/20-social-login-auth-flow.md)
