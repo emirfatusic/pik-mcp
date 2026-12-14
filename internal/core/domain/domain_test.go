@@ -1293,3 +1293,27 @@ func TestIsSponsoredExcludeSponsoredAndSellerPhoneVerified(t *testing.T) {
 		t.Fatalf("expected SearchItem.Seller.PhoneVerified=true, got %v", item.Seller.PhoneVerified)
 	}
 }
+
+func TestAdEnrichPowerKWRestrictedToVehicles(t *testing.T) {
+	psu := Ad{
+		ID:         77728165,
+		Title:      "Cooler Master V850 neispravan",
+		CategoryID: 147,
+		Special:    []SpecialLabel{{Label: "Snaga", Value: "850"}},
+	}
+	psu.Enrich()
+	if psu.PowerKW != nil {
+		t.Fatalf("expected nil PowerKW for non-vehicle PSU listing, got %d", *psu.PowerKW)
+	}
+
+	car := Ad{
+		ID:         100,
+		Title:      "VW Golf 7 2.0 TDI",
+		CategoryID: 18,
+		Special:    []SpecialLabel{{Label: "Snaga", Value: "110"}},
+	}
+	car.Enrich()
+	if car.PowerKW == nil || *car.PowerKW != 110 {
+		t.Fatalf("expected PowerKW=110 for vehicle listing, got %v", car.PowerKW)
+	}
+}

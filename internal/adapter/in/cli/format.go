@@ -48,6 +48,9 @@ var fieldHeaders = map[string]string{
 
 func hasVehicleFields(items []domain.SearchItem) bool {
 	for _, it := range items {
+		if it.Category != nil && it.Category.ID != 0 && !domain.IsVehicleCategory(it.Category.ID) {
+			continue
+		}
 		if it.Year != nil || it.KM != nil || it.Fuel != nil || it.EngineCC != nil || it.PowerKW != nil || it.RegisteredUntil != nil {
 			return true
 		}
@@ -175,13 +178,17 @@ func printPagination(w io.Writer, stats domain.PageStats, cmdLine string) {
 		startPage = max(1, stats.CurrentPage-stats.PagesFetched+1)
 	}
 	if stats.Pages > 0 {
+		resultWord := "results"
+		if stats.Total == 1 {
+			resultWord = "result"
+		}
 		switch {
 		case stats.PagesFetched > 1 && startPage == 1 && stats.CurrentPage >= stats.Pages:
-			fmt.Fprintf(w, "\nall %d pages — %d results", stats.Pages, stats.Total)
+			fmt.Fprintf(w, "\nall %d pages — %d %s", stats.Pages, stats.Total, resultWord)
 		case stats.PagesFetched > 1:
-			fmt.Fprintf(w, "\npages %d–%d/%d — %d results", startPage, stats.CurrentPage, stats.Pages, stats.Total)
+			fmt.Fprintf(w, "\npages %d–%d/%d — %d %s", startPage, stats.CurrentPage, stats.Pages, stats.Total, resultWord)
 		default:
-			fmt.Fprintf(w, "\npage %d/%d — %d results", stats.CurrentPage, stats.Pages, stats.Total)
+			fmt.Fprintf(w, "\npage %d/%d — %d %s", stats.CurrentPage, stats.Pages, stats.Total, resultWord)
 		}
 		hasFiltered := !stats.Limited && stats.Matched > 0 && stats.Fetched > 0 && stats.Matched < stats.Fetched
 		if stats.Fetched > 0 && stats.Fetched != stats.Total {

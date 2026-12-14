@@ -153,7 +153,7 @@ func (a *Ad) Enrich() {
 				a.Fuel = strings.ToLower(fmt.Sprint(l.Value))
 			}
 		case "snaga", "snaga motora", "kw":
-			if a.PowerKW == nil {
+			if a.PowerKW == nil && shouldExtractVehiclePowerKW(a.CategoryID) {
 				a.PowerKW = parseIntAny(l.Value)
 			}
 		case "kubikaza", "cc":
@@ -202,6 +202,35 @@ func (a *Ad) Enrich() {
 	if a.Tech == nil && IsTechCategory(a.CategoryID) {
 		a.Tech = ExtractTechSpecs(*a, nil)
 	}
+}
+
+// vehicleCategoryIDs covers PIK category 1 ("Vozila") and its vehicle
+// subcategories where "Snaga" / "KW" special labels represent engine power.
+var vehicleCategoryIDs = map[int]bool{
+	1:    true, // Vozila
+	18:   true, // Automobili
+	20:   true, // Teretna vozila
+	21:   true, // Motocikli
+	22:   true, // Bicikli
+	426:  true, // Nautika
+	883:  true, // Kamperi
+	884:  true, // Prikolice
+	1040: true, // Autobusi i minibusi
+	2127: true, // Motorne sanke
+	2457: true, // ATV / UTV / Quad
+}
+
+// IsVehicleCategory reports whether categoryID belongs to PIK vehicles.
+func IsVehicleCategory(categoryID int) bool {
+	return vehicleCategoryIDs[categoryID]
+}
+
+// shouldExtractVehiclePowerKW restricts "Snaga" / "KW" special-label extraction
+// to vehicle categories and uncategorized test fixtures (categoryID == 0), so
+// non-vehicle listings like PC power supplies ("Snaga: 850" W) are not treated
+// as 850 kW vehicles.
+func shouldExtractVehiclePowerKW(categoryID int) bool {
+	return categoryID == 0 || IsVehicleCategory(categoryID)
 }
 
 func normaliseLabel(s string) string {

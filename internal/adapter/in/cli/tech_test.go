@@ -262,4 +262,39 @@ func TestPrintPaginationShowsMatchedCountWhenFiltered(t *testing.T) {
 	if got := multiBuf.String(); !strings.Contains(got, "pages 1–2/5 — 200 results (80 fetched, 35 matched)") {
 		t.Errorf("expected '(80 fetched, 35 matched)' on filtered multi-page footer, got:\n%s", got)
 	}
+
+	var singularBuf bytes.Buffer
+	printPagination(&singularBuf, domain.PageStats{
+		Total: 1, Pages: 1, CurrentPage: 1, Fetched: 1, Matched: 1, Returned: 1,
+	}, "pik search Ps2 -c 292")
+	if got := singularBuf.String(); !strings.Contains(got, "page 1/1 — 1 result\n") {
+		t.Errorf("expected singular '1 result' on single-result footer, got:\n%s", got)
+	}
+}
+
+func TestHasVehicleFieldsIgnoresNonVehicleCategories(t *testing.T) {
+	kw := 850
+	items := []domain.SearchItem{
+		{
+			ID:       77728165,
+			Title:    "Cooler Master V850 neispravan",
+			Category: &domain.Ref{ID: 147, Name: "Napojne jedinice"},
+			PowerKW:  &kw,
+		},
+	}
+	if hasVehicleFields(items) {
+		t.Fatal("non-vehicle category item should not trigger vehicle table columns")
+	}
+
+	carItems := []domain.SearchItem{
+		{
+			ID:       1,
+			Title:    "VW Golf 7",
+			Category: &domain.Ref{ID: 18, Name: "Automobili"},
+			PowerKW:  &kw,
+		},
+	}
+	if !hasVehicleFields(carItems) {
+		t.Fatal("vehicle category item with PowerKW should trigger vehicle table columns")
+	}
 }

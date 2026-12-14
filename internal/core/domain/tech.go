@@ -143,11 +143,11 @@ var validRAMCapacities = map[int]bool{
 }
 
 var validSlashRAM = map[int]bool{
-	4: true, 6: true, 8: true, 12: true, 16: true, 20: true, 24: true, 32: true, 48: true, 64: true,
+	2: true, 3: true, 4: true, 6: true, 8: true, 12: true, 16: true, 20: true, 24: true, 32: true, 48: true, 64: true,
 }
 
 var validSlashSSD = map[int]bool{
-	64: true, 120: true, 128: true, 240: true, 250: true, 256: true, 480: true, 500: true, 512: true, 1000: true, 1024: true, 2000: true, 2048: true, 4000: true, 4096: true,
+	32: true, 64: true, 120: true, 128: true, 240: true, 250: true, 256: true, 480: true, 500: true, 512: true, 1000: true, 1024: true, 2000: true, 2048: true, 4000: true, 4096: true,
 }
 
 var validUnitlessSSDGB = map[int]bool{
@@ -549,7 +549,8 @@ func extractRAMAndStorage(out *TechSpecs, text string) {
 			}
 			ram, err1 := strconv.Atoi(m[1])
 			ssd, err2 := strconv.Atoi(m[2])
-			if err1 == nil && err2 == nil && validSlashRAM[ram] && validSlashSSD[ssd] {
+			validStorage := validSlashSSD[ssd] || (ssd == 16 && ram < ssd && strings.Contains(strings.ToLower(m[0]), "gb"))
+			if err1 == nil && err2 == nil && validSlashRAM[ram] && validStorage {
 				if out.RAMGB == nil {
 					out.RAMGB = &ram
 				}

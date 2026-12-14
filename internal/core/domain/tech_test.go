@@ -120,6 +120,16 @@ func TestExtractTechSpecs_RealPikTitles(t *testing.T) {
 			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUModel: "i5-1235U", CPUGen: intP(12), RAMGB: intP(16), SSDGB: intP(512), DisplayInch: fltP(15.6), Resolution: "fhd"},
 		},
 		{
+			name:  "phone_slash_3_32gb",
+			title: `Samsung Galaxy A20e (3/32 GB) - Neispravan ekran`,
+			want:  TechSpecs{RAMGB: intP(3), SSDGB: intP(32)},
+		},
+		{
+			name:  "phone_slash_2_16gb",
+			title: `Xiaomi Redmi 6A 2/16 GB neispravan`,
+			want:  TechSpecs{RAMGB: intP(2), SSDGB: intP(16)},
+		},
+		{
 			name:  "bosnian_i5_11gen",
 			title: `HP ProBook 450 G8 i5 11gen 16GB RAM 512GB NVMe 15,6" Full HD`,
 			want:  TechSpecs{CPUVendor: "intel", CPUTier: "i5", CPUGen: intP(11), RAMGB: intP(16), SSDGB: intP(512), StorageType: "nvme", DisplayInch: fltP(15.6), Resolution: "fhd"},

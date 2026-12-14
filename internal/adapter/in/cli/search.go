@@ -341,7 +341,11 @@ func (c *SearchCmd) Run(ctx context.Context, gateway port.PikGateway, out io.Wri
 			})
 		}
 		if removed := beforeDedupe - len(ads); removed > 0 && !c.Quiet {
-			fmt.Fprintf(c.errOut(), "deduped %d -> %d ads (%d duplicates removed)\n", beforeDedupe, len(ads), removed)
+			dupWord := "duplicates"
+			if removed == 1 {
+				dupWord = "duplicate"
+			}
+			fmt.Fprintf(c.errOut(), "deduped %d -> %d ads (%d %s removed)\n", beforeDedupe, len(ads), removed, dupWord)
 		}
 	}
 
