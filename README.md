@@ -5,7 +5,7 @@ Search, track, compare, and manage [PIK](https://pik.ba) listings from a plain s
 ## Features
 
 - **Plain scripting CLI (`pik <command>`):** Unauthenticated search, discovery, public reviews (`dojmovi`), PIK Shops directory search, seller phone reveal (`Prikaži broj`), public listing Q&A (`pitanja`), side-by-side comparison, deal hunting, derived car/real-estate/tech filters, saved watches with price history & background service, direct messaging, native favorites & followed sellers, account notifications, OLX Delivery (`Brza dostava`) orders, BH Post Express shipment tracking, price offers (`Ponude`), auctions (`Aukcije`: browse, bid history, your bids, binding bids), promotion history (`Promocije`), per-listing analytics, credit history, and full seller management (CRUD, bulk ops, CSV/JSON catalog sync, quota-aware auto-refresh).
-- **MCP Server (`pik mcp`):** 51 read/discovery/watch/account tools enabled by default + 39 write/mutation tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
+- **MCP Server (`pik mcp`):** 54 read/discovery/watch/auction/account tools enabled by default + 40 write/mutation tools behind explicit opt-in (`--enable-writes`), over `stdio` or streamable HTTP with OAuth 2.0 PKCE, Cloudflare tunnels, and JSONL audit logging.
 - **Machine-first output:** Every command supports `--json` (schema v1, stable field names, unformatted numbers), `--jsonl`, CSV/TSV export (`--out`), and `--fields` projection. Diagnostics go to `stderr` so `stdout` stays clean.
 
 ---
@@ -132,6 +132,7 @@ pik reviews <username> --rating positive
 pik shops search alati --city Bijeljina           # PIK Shops directory by name (+ city)
 pik show 80511083 --phone                          # seller's phone number (login; like 'Prikaži broj')
 pik questions list 79571154
+pik auctions list --has-bids --reserve-met         # auctions (Aukcije); pik auctions show <id> for the current bid and history
 
 # Category & location discovery
 pik categories --suggest "audi"
@@ -215,7 +216,7 @@ pik track <order-id|EE123456785BA>                      # shipment status; posta
 pik orders accept <order-id> --yes                       # or: pik orders cancel <order-id> --yes
 pik offers list <conversation-id>                       # price offers (Ponude) in a conversation
 pik offers send <conversation-id> --price 120 --yes     # binding; also: pik offers accept|decline <conversation-id> --yes
-pik auctions list --has-bids --reserve-met              # auctions (Aukcije); also: pik auctions show <id>, pik auctions my-bids
+pik auctions my-bids                                    # auctions you bid on (Aukcije)
 pik auctions bid <listing-id> --amount 125 --yes        # binding bid; the first bid reserves the participation fee in PIK credits
 pik listings stats 79571154                              # --json | --csv
 pik credits history                                      # --json | --jsonl | --csv
@@ -233,7 +234,7 @@ Expose PIK to Claude Code, Claude Desktop, Codex, Cursor, ChatGPT, and other MCP
 # Local stdio transport (default — 54 read/discovery/watch/auction/account tools)
 pik mcp
 
-# Enable 34 write/mutation tools (opt-in)
+# Enable 40 write/mutation tools (opt-in)
 pik mcp --enable-writes
 
 # Remote streamable HTTP with Cloudflare tunnel + OAuth 2.0 PKCE

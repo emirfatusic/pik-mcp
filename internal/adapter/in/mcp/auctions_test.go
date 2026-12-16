@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,10 +29,20 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 	t.Cleanup(func() { auctionNow = prev })
 
 	var bids atomic.Int32
+	var lastAuctionsQuery atomic.Value
+	var badBid atomic.Value
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/auctions":
+			lastAuctionsQuery.Store(r.URL.RawQuery)
 			_, _ = io.WriteString(w, `{"data":[{"id":55,"auction":{"current_bid":120}}]}`)
+		case r.URL.Path == "/listings/58" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"id":58,"auction":{"current_bid":120,"ends_at":"2026-12-18T09:00:00Z"}}`)
+		case r.URL.Path == "/listings/58/bids" && r.Method == http.MethodPost:
+			bids.Add(1)
+			hj, _ := w.(http.Hijacker)
+			conn, _, _ := hj.Hijack()
+			_ = conn.Close()
 		case r.URL.Path == "/listings/55" && r.Method == http.MethodGet:
 			_, _ = io.WriteString(w, `{"id":55,"auction":{"current_bid":120,"min_next_bid":125,"ends_at":"2026-12-18T09:00:00Z"}}`)
 		case r.URL.Path == "/listings/56" && r.Method == http.MethodGet:
@@ -44,6 +55,11 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 			_, _ = io.WriteString(w, `{"data":[]}`)
 		case r.Method == http.MethodPost:
 			bids.Add(1)
+			var body map[string]any
+			raw, _ := io.ReadAll(r.Body)
+			if r.URL.Path != "/listings/55/bids" || json.Unmarshal(raw, &body) != nil || body["amount"] != 125.0 || len(body) != 1 {
+				badBid.Store(r.URL.Path + " " + string(raw))
+			}
 			_, _ = io.WriteString(w, `{"message":"OK"}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -78,6 +94,12 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 	if !ok(ro, "list_auctions", map[string]any{"page": 1}) || !ok(ro, "list_my_bids", map[string]any{}) {
 		t.Fatal("read tools failed")
 	}
+	if !ok(ro, "list_auctions", map[string]any{"has_bids": false, "buy_now": true}) {
+		t.Fatal("list_auctions with filters failed")
+	}
+	if q, _ := lastAuctionsQuery.Load().(string); !strings.Contains(q, "has_bids=0") || !strings.Contains(q, "buy_now=1") {
+		t.Fatalf("list_auctions filters not passed through: %q", q)
+	}
 	if !ok(ro, "get_auction", map[string]any{"id_or_url": "https://olx.ba/artikal/55"}) {
 		t.Fatal("get_auction by URL failed")
 	}
@@ -98,6 +120,9 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 	}
 	if place == nil || place.Annotations == nil || place.Annotations.ReadOnlyHint {
 		t.Fatalf("write server must expose place_bid as a write tool: %+v", place)
+	}
+	if d := place.Annotations.DestructiveHint; d == nil || !*d || place.Annotations.IdempotentHint {
+		t.Fatalf("place_bid must be destructive and not idempotent: %+v", place.Annotations)
 	}
 
 	if ok(rw, "place_bid", map[string]any{"listing_id": 55, "amount": 130}) {
@@ -124,6 +149,13 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 	if bids.Load() != 1 {
 		t.Fatalf("want 1 bid, got %d", bids.Load())
 	}
+	if v := badBid.Load(); v != nil {
+		t.Fatalf("bid sent with wrong path or body: %v", v)
+	}
+	r, err := rw.CallTool(ctx, &mcpsdk.CallToolParams{Name: "place_bid", Arguments: map[string]any{"listing_id": 58, "amount": 130, "confirm": true}})
+	if err != nil || !r.IsError || !strings.Contains(toolText(r), "outcome is unknown") {
+		t.Fatalf("a dropped bid request must report an unknown outcome: %v %+v", err, r)
+	}
 
 	f, err := os.Open(filepath.Join(cfgDir, "audit.jsonl"))
 	if err != nil {
@@ -131,6 +163,7 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 	}
 	defer f.Close()
 	var outcomes []string
+	var amounts []float64
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		var e AuditEntry
@@ -144,8 +177,14 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 			t.Fatalf("audit entry must name the listing: %+v", e)
 		}
 		outcomes = append(outcomes, e.Outcome)
+		if e.DryRunTotal != nil {
+			amounts = append(amounts, *e.DryRunTotal)
+		}
 	}
-	want := []string{"denied_confirm", "error", "denied_state", "denied_state", "denied_state", "success"}
+	want := []string{"denied_confirm", "error", "denied_state", "denied_state", "denied_state", "success", "unknown"}
+	if len(amounts) != len(want) || amounts[0] != 130 || amounts[5] != 125 {
+		t.Fatalf("audit must record each bid amount: %v", amounts)
+	}
 	if len(outcomes) != len(want) {
 		t.Fatalf("audit outcomes = %v, want %v", outcomes, want)
 	}
@@ -154,4 +193,14 @@ func TestMCPAuctionsGatingConfirmStateAndAudit(t *testing.T) {
 			t.Fatalf("audit outcomes = %v, want %v", outcomes, want)
 		}
 	}
+}
+
+func toolText(r *mcpsdk.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range r.Content {
+		if tc, ok := c.(*mcpsdk.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
 }

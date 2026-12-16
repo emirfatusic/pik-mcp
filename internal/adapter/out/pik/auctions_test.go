@@ -3,6 +3,7 @@ package pik
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mustafaGlobal/pik-mcp/internal/core/domain"
+	"github.com/mustafaGlobal/pik-mcp/internal/core/port"
 )
 
 func TestSearchAuctionsSendsFiltersAndDecodes(t *testing.T) {
@@ -174,5 +176,157 @@ func TestListMyBidsAndPlaceBid(t *testing.T) {
 	}
 	if res.ListingID != 55 || res.Amount != 160 || res.Message != "Ponuda uspješno dodana." || res.Auction == nil || res.Auction.BidCount == nil || *res.Auction.BidCount != 14 {
 		t.Fatalf("bid result: %+v", res)
+	}
+}
+
+func TestDecodeAuctionFlagIsStrict(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string // "yes", "no" or "nil"
+	}{
+		{"discounted plain listing", `{"id":56,"price":100,"current_price":90}`, "nil"},
+		{"listing expiry date", `{"id":56,"price":100,"end_date":"2026-12-30 10:00:00"}`, "nil"},
+		{"empty nested auction", `{"id":56,"status":"finished","auction":{}}`, "nil"},
+		{"disabled nested auction", `{"id":56,"auction":{"enabled":false,"current_bid":10}}`, "no"},
+		{"non-auction type", `{"id":56,"type":"non_auction","current_bid":10}`, "yes"},
+		{"explicit flag", `{"id":56,"is_auction":false,"current_bid":10}`, "no"},
+		{"auction false", `{"id":56,"auction":false}`, "no"},
+		{"strong flat key", `{"id":56,"current_bid":10}`, "yes"},
+		{"nested with value", `{"id":56,"auction":{"ends_at":"2026-12-30 10:00:00"}}`, "yes"},
+	} {
+		a, _ := decodeAuction(json.RawMessage(tc.body), 0)
+		got := "nil"
+		if a.IsAuction != nil {
+			got = map[bool]string{true: "yes", false: "no"}[*a.IsAuction]
+		}
+		if got != tc.want {
+			t.Fatalf("%s: is_auction = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestDecodeAuctionEdgeShapes(t *testing.T) {
+	// A stray "data" key on an item must not wipe it.
+	a, ok := decodeAuction(json.RawMessage(`{"id":56,"data":{"foo":1},"auction":{"current_bid":3}}`), 0)
+	if !ok || a.ListingID != 56 || a.CurrentBid == nil || *a.CurrentBid != 3 {
+		t.Fatalf("stray data key: %+v", a)
+	}
+	// "bids" as the history array counts its entries.
+	a, _ = decodeAuction(json.RawMessage(`{"id":5,"auction":{"bids":[{"amount":1},{"amount":2}]}}`), 0)
+	if a.BidCount == nil || *a.BidCount != 2 {
+		t.Fatalf("bids array count: %+v", a.BidCount)
+	}
+	// The listing's own status and availability are kept to veto a bid.
+	a, _ = decodeAuction(json.RawMessage(`{"id":5,"status":"finished","available":false,"current_bid":10}`), 0)
+	if a.ListingStatus != "finished" || a.Available == nil || *a.Available || a.Status != "" {
+		t.Fatalf("listing status: %+v", a)
+	}
+}
+
+func TestDecodeMyBidIDsAndAmounts(t *testing.T) {
+	for _, tc := range []struct {
+		body      string
+		listingID int
+		myBid     *float64
+		status    string
+		ok        bool
+	}{
+		{`{"id":900,"amount":150,"auction":{"listing_id":55,"current_bid":150}}`, 55, fp(150), "", true},
+		{`{"id":900,"amount":150,"auction_id":12}`, 0, fp(150), "", false},
+		{`{"id":55,"price":300,"current_bid":150,"title":"Sat"}`, 55, nil, "", true},
+		{`{"id":900,"listing_id":55,"amount":10,"status":"pending"}`, 55, fp(10), "", true},
+		{`{"id":900,"amount":10,"status":"Završena","listing":{"id":55,"title":"Sat"}}`, 55, fp(10), "", true},
+	} {
+		b, ok := decodeMyBid(json.RawMessage(tc.body))
+		if ok != tc.ok || b.ListingID != tc.listingID || (tc.myBid == nil) != (b.MyBid == nil) || (tc.myBid != nil && *b.MyBid != *tc.myBid) || b.Status != tc.status {
+			t.Fatalf("%s: got ok=%v %+v", tc.body, ok, b)
+		}
+	}
+}
+
+func TestDecodeBidsNeedsAList(t *testing.T) {
+	if _, err := decodeBids([]byte(`{"id":55,"price":300}`)); err == nil {
+		t.Fatal("a bare listing object must not decode as a bid history")
+	}
+	bids, err := decodeBids([]byte(`{"data":[{"id":1,"amount":"1,234.50","username":"","bidder":"k***a"},{"id":55,"title":"listing","price":3}]}`))
+	if err != nil || len(bids) != 1 || bids[0].Amount == nil || *bids[0].Amount != 1234.5 || bids[0].Bidder != "k***a" {
+		t.Fatalf("bids: %+v %v", bids, err)
+	}
+	bids, err = decodeBids([]byte(`null`))
+	if err != nil || len(bids) != 0 {
+		t.Fatalf("null history: %+v %v", bids, err)
+	}
+}
+
+func TestAuctionPagesWithoutTotal(t *testing.T) {
+	c := newOffersTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("page") {
+		case "1":
+			_, _ = io.WriteString(w, `{"data":[{"id":1,"auction":{"current_bid":5}}],"meta":{"current_page":1,"per_page":20}}`)
+		case "9":
+			_, _ = io.WriteString(w, `{"data":[],"meta":{"current_page":9,"last_page":3,"total":41}}`)
+		default:
+			_, _ = io.WriteString(w, `[{"id":1,"auction":{"current_bid":5}}]`)
+		}
+	})
+	ctx := context.Background()
+	p, err := c.SearchAuctions(ctx, domain.AuctionSearchQuery{Page: 1})
+	if err != nil || p.Total != nil || len(p.Auctions) != 1 {
+		t.Fatalf("missing total must stay unknown: %+v %v", p, err)
+	}
+	p, err = c.SearchAuctions(ctx, domain.AuctionSearchQuery{Page: 9})
+	if err != nil || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "past last page 3") {
+		t.Fatalf("page past last: %+v %v", p, err)
+	}
+	p, err = c.SearchAuctions(ctx, domain.AuctionSearchQuery{Page: 2})
+	if err != nil || len(p.Auctions) != 0 || len(p.Warnings) != 1 {
+		t.Fatalf("no meta, page 2 must not repeat page 1: %+v %v", p, err)
+	}
+}
+
+func TestPlaceBidOutcomes(t *testing.T) {
+	var mode atomic.Value
+	mode.Store("ok")
+	c := newOffersTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/listings/55/bids" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch mode.Load() {
+		case "refused":
+			_, _ = io.WriteString(w, `{"success":false,"message":"Ponuda je preniska."}`)
+		case "drop":
+			hj, _ := w.(http.Hijacker)
+			conn, _, _ := hj.Hijack()
+			_ = conn.Close()
+		case "422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = io.WriteString(w, `{"message":"bad"}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":{"id":777,"amount":160,"current_bid":160}}`)
+		}
+	})
+	ctx := context.Background()
+	in := domain.PlaceBidInput{ListingID: 55, Amount: 160}
+	res, err := c.PlaceBid(ctx, in)
+	if err != nil || res.Auction == nil || res.Auction.ListingID != 55 || !strings.HasSuffix(res.Auction.URL, "/55") {
+		t.Fatalf("bid id must not become the listing id: %+v %v", res, err)
+	}
+	mode.Store("refused")
+	if _, err := c.PlaceBid(ctx, in); err == nil || !strings.Contains(err.Error(), "preniska") {
+		t.Fatalf("success:false must fail: %v", err)
+	}
+	mode.Store("drop")
+	if _, err := c.PlaceBid(ctx, in); !errors.Is(err, domain.ErrBidOutcomeUnknown) {
+		t.Fatalf("dropped connection must report an unknown outcome: %v", err)
+	}
+	mode.Store("422")
+	if _, err := c.PlaceBid(ctx, in); err == nil || errors.Is(err, domain.ErrBidOutcomeUnknown) {
+		t.Fatalf("an HTTP refusal is a known outcome: %v", err)
+	}
+	off := NewClientWithOptions(port.HTTPOptions{BaseURL: "http://127.0.0.1:1", CacheDir: t.TempDir(), Offline: true})
+	if _, err := off.PlaceBid(ctx, in); err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("offline bid must be refused: %v", err)
 	}
 }

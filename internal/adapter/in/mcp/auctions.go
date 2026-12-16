@@ -2,8 +2,10 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,6 +16,27 @@ import (
 
 // auctionNow is the clock place_bid checks an auction's end time against.
 var auctionNow = time.Now
+
+// bidLocks serialises place_bid per listing, so two parallel calls cannot
+// both pass the pre-check on the same state and both send a bid.
+var bidLocks sync.Map // listing ID -> *sync.Mutex
+
+func lockBid(listingID int) func() {
+	m, _ := bidLocks.LoadOrStore(listingID, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// bindingAnnotations mark a write that commits the user toward someone else
+// and spends credits: destructive (clients should ask the human) and not
+// idempotent (a repeated call is a second bid).
+func bindingAnnotations(title string) *mcpsdk.ToolAnnotations {
+	a := writeOnceAnnotations(title)
+	a.DestructiveHint = boolPtr(true)
+	a.IdempotentHint = false
+	return a
+}
 
 type listAuctionsArgs struct {
 	CategoryID int   `json:"category_id,omitempty" jsonschema:"optional category ID (from find_category or suggest_category)"`
@@ -49,8 +72,8 @@ type listMyBidsArgs struct {
 
 type placeBidArgs struct {
 	ListingID int     `json:"listing_id" jsonschema:"auction listing ID (run get_auction first)"`
-	Amount    float64 `json:"amount" jsonschema:"bid in KM; must be at least the auction's minimum next bid"`
-	Confirm   bool    `json:"confirm,omitempty" jsonschema:"must be true: a bid is binding toward the seller, and the first bid on an auction reserves the participation fee in PIK credits"`
+	Amount    float64 `json:"amount" jsonschema:"bid in KM, at most 2 decimals, exactly the amount the user approved; never choose or raise it yourself"`
+	Confirm   bool    `json:"confirm,omitempty" jsonschema:"set true only after the user explicitly approved this listing, this exact amount and the participation fee in this conversation: the bid is binding toward the seller"`
 }
 
 func auctionsGatewayFor(gateway port.PikGateway) (port.PikAuctionsGateway, error) {
@@ -133,10 +156,11 @@ func registerAuctionsWriteTools(server *mcpsdk.Server, gateway port.PikGateway) 
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:  "place_bid",
 		Title: "Place a binding bid on an auction",
-		Description: "Place a binding bid in KM on an OLX.ba auction. OLX.ba states every auction bid is binding toward the seller, and the first bid on an auction reserves the participation fee in PIK credits (20 credits in December 2026), refunded only if you do not win. " +
-			"Before sending, it re-reads the auction and refuses when the listing is not confirmed as an auction, the auction has ended or not started, or the amount is below the minimum next bid. " +
-			"The route is not verified yet. Run get_auction first and show the user the amount. Requires --enable-writes, OAuth write scope, and confirm=true; audited to audit.jsonl.",
-		Annotations: writeOnceAnnotations("Place a binding bid on an auction"),
+		Description: "Place a binding bid in KM on an OLX.ba auction. OLX.ba states every auction bid is binding toward the seller, and the first bid on an auction reserves the participation fee in PIK credits that get_auction shows, refunded only if the user does not win. " +
+			"Run get_auction first, show the user the listing, the amount and the fee, and call this only after the user approved that exact amount; never pick or raise the amount yourself. " +
+			"Before sending, it re-reads the auction and refuses unless the listing is confirmed as a running auction and the amount clears the minimum next bid, the current bid and the start price, stays below the buy-now price and is at most 3 times the current price. " +
+			"If the result says the outcome is unknown, check get_auction or list_my_bids before any retry. The route is not verified yet. Requires --enable-writes, OAuth write scope, and confirm=true; audited to audit.jsonl with the amount.",
+		Annotations: bindingAnnotations("Place a binding bid on an auction"),
 	}, func(ctx context.Context, req *mcpsdk.CallToolRequest, in placeBidArgs) (*mcpsdk.CallToolResult, domain.BidResult, error) {
 		ag, err := auctionsGatewayFor(gateway)
 		if err != nil {
@@ -145,6 +169,8 @@ func registerAuctionsWriteTools(server *mcpsdk.Server, gateway port.PikGateway) 
 		input := domain.PlaceBidInput{ListingID: in.ListingID, Amount: in.Amount}
 		return runWriteTool(ctx, gateway, req, "place_bid", in.ListingID, func(meta *writeAuditMeta) error {
 			meta.target = listingTarget(in.ListingID)
+			amount := in.Amount
+			meta.dryRunTotal = &amount
 			if err := input.Validate(); err != nil {
 				return err
 			}
@@ -154,6 +180,7 @@ func registerAuctionsWriteTools(server *mcpsdk.Server, gateway port.PikGateway) 
 			}
 			return nil
 		}, func(c context.Context, meta *writeAuditMeta) (domain.BidResult, error) {
+			defer lockBid(in.ListingID)()
 			state, err := ag.GetAuction(c, in.ListingID)
 			if err != nil {
 				return domain.BidResult{}, fmt.Errorf("checking auction #%d before bidding: %w", in.ListingID, err)
@@ -162,7 +189,11 @@ func registerAuctionsWriteTools(server *mcpsdk.Server, gateway port.PikGateway) 
 				meta.outcome = "denied_state"
 				return domain.BidResult{}, err
 			}
-			return ag.PlaceBid(c, input)
+			res, err := ag.PlaceBid(c, input)
+			if errors.Is(err, domain.ErrBidOutcomeUnknown) {
+				meta.outcome = "unknown"
+			}
+			return res, err
 		})
 	})
 }

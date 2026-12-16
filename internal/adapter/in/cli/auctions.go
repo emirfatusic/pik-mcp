@@ -17,7 +17,7 @@ var auctionNow = time.Now
 // AuctionsCmd groups OLX.ba auction ("Aukcije") subcommands
 // (`pik auctions list|show|my-bids|bid`).
 type AuctionsCmd struct {
-	List   AuctionsListCmd   `cmd:"" aliases:"ls" help:"List auctions with the olx.ba/aukcije filters."`
+	List   AuctionsListCmd   `cmd:"" aliases:"ls" default:"withargs" help:"List auctions with the olx.ba/aukcije filters."`
 	Show   AuctionsShowCmd   `cmd:"" aliases:"get" help:"Show one auction's current bid, end time and bid history."`
 	MyBids AuctionsMyBidsCmd `cmd:"" name:"my-bids" help:"List the auctions you have bid on (requires login)."`
 	Bid    AuctionsBidCmd    `cmd:"" help:"Place a binding bid on an auction (requires --yes)."`
@@ -34,7 +34,7 @@ func auctionsGateway(gateway port.PikGateway) (port.PikAuctionsGateway, error) {
 // AuctionsListCmd lists auctions.
 type AuctionsListCmd struct {
 	HTTPFlags  `embed:""`
-	CategoryID int  `name:"category" help:"Only auctions in this category ID."`
+	CategoryID int  `name:"category" short:"c" help:"Only auctions in this category ID."`
 	HasBids    bool `name:"has-bids" help:"Only auctions with at least one bid."`
 	NoBids     bool `name:"no-bids" help:"Only auctions without bids."`
 	ReserveMet bool `name:"reserve-met" help:"Only auctions whose hidden minimum price is reached."`
@@ -73,7 +73,7 @@ func (c *AuctionsListCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	if c.JSON {
 		return writeJSONLine(out, res)
 	}
-	printWarnings(out, res.Warnings)
+	printAuctionWarnings(out, res.Warnings)
 	if len(res.Auctions) == 0 {
 		fmt.Fprintln(out, "No auctions found.")
 		return nil
@@ -87,7 +87,7 @@ func (c *AuctionsListCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	return nil
 }
 
-func km(v *float64) string {
+func auctionKM(v *float64) string {
 	if v == nil {
 		return "?"
 	}
@@ -101,15 +101,15 @@ func formatAuctionLine(a domain.Auction) string {
 		fmt.Fprintf(&b, " %s", a.Title)
 	}
 	if a.CurrentBid != nil {
-		fmt.Fprintf(&b, "  current %s", km(a.CurrentBid))
+		fmt.Fprintf(&b, "  current %s", auctionKM(a.CurrentBid))
 	} else if a.StartPrice != nil {
-		fmt.Fprintf(&b, "  starts at %s", km(a.StartPrice))
+		fmt.Fprintf(&b, "  starts at %s", auctionKM(a.StartPrice))
 	}
 	if a.BidCount != nil {
 		fmt.Fprintf(&b, "  %d bids", *a.BidCount)
 	}
 	if a.BuyNowPrice != nil {
-		fmt.Fprintf(&b, "  buy now %s", km(a.BuyNowPrice))
+		fmt.Fprintf(&b, "  buy now %s", auctionKM(a.BuyNowPrice))
 	}
 	if a.ReserveMet != nil && *a.ReserveMet {
 		b.WriteString("  reserve met")
@@ -123,7 +123,7 @@ func formatAuctionLine(a domain.Auction) string {
 	return b.String()
 }
 
-func printWarnings(out io.Writer, warnings []string) {
+func printAuctionWarnings(out io.Writer, warnings []string) {
 	for _, w := range warnings {
 		fmt.Fprintf(out, "Warning: %s\n", w)
 	}
@@ -153,13 +153,13 @@ func (c *AuctionsShowCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	if c.JSON {
 		return writeJSONLine(out, a)
 	}
-	printWarnings(out, a.Warnings)
+	printAuctionWarnings(out, a.Warnings)
 	fmt.Fprintln(out, formatAuctionLine(a))
 	if a.MinNextBid != nil {
-		fmt.Fprintf(out, "  minimum next bid: %s\n", km(a.MinNextBid))
+		fmt.Fprintf(out, "  minimum next bid: %s\n", auctionKM(a.MinNextBid))
 	}
 	if a.BidderCount != nil || a.WatcherCount != nil {
-		fmt.Fprintf(out, "  bidders: %s, watching: %s\n", countOrUnknown(a.BidderCount), countOrUnknown(a.WatcherCount))
+		fmt.Fprintf(out, "  bidders: %s, watching: %s\n", auctionCount(a.BidderCount), auctionCount(a.WatcherCount))
 	}
 	if a.ParticipationCredits != nil {
 		fmt.Fprintf(out, "  participation fee: %d credits (reserved by your first bid, refunded if you do not win)\n", *a.ParticipationCredits)
@@ -167,7 +167,7 @@ func (c *AuctionsShowCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	if len(a.Bids) > 0 {
 		fmt.Fprintln(out, "  bid history:")
 		for _, bid := range a.Bids {
-			line := "    " + km(bid.Amount)
+			line := "    " + auctionKM(bid.Amount)
 			if bid.Bidder != "" {
 				line += "  " + bid.Bidder
 			}
@@ -183,7 +183,7 @@ func (c *AuctionsShowCmd) Run(ctx context.Context, gateway port.PikGateway, out 
 	return nil
 }
 
-func countOrUnknown(n *int) string {
+func auctionCount(n *int) string {
 	if n == nil {
 		return "?"
 	}
@@ -217,7 +217,7 @@ func (c *AuctionsMyBidsCmd) Run(ctx context.Context, gateway port.PikGateway, ou
 	if c.JSON {
 		return writeJSONLine(out, res)
 	}
-	printWarnings(out, res.Warnings)
+	printAuctionWarnings(out, res.Warnings)
 	if len(res.Bids) == 0 {
 		fmt.Fprintln(out, "You have no auction bids.")
 		return nil
@@ -227,7 +227,7 @@ func (c *AuctionsMyBidsCmd) Run(ctx context.Context, gateway port.PikGateway, ou
 		if b.Title != "" {
 			line += " " + b.Title
 		}
-		line += fmt.Sprintf("  your bid %s  current %s", km(b.MyBid), km(b.CurrentBid))
+		line += fmt.Sprintf("  your bid %s  current %s", auctionKM(b.MyBid), auctionKM(b.CurrentBid))
 		if b.Leading != nil {
 			if *b.Leading {
 				line += "  leading"

@@ -63,6 +63,13 @@ func TestCLIAuctionsReads(t *testing.T) {
 	if gw.lastQuery.HasBids == nil || !*gw.lastQuery.HasBids || !gw.lastQuery.ReserveMet || gw.lastQuery.CategoryID != 17 {
 		t.Fatalf("filters not passed: %+v", gw.lastQuery)
 	}
+	code, _ = runCLI(t, gw, "auctions", "-c", "9", "--no-bids", "--buy-now", "--upcoming", "--newest", "--page", "2")
+	if q := gw.lastQuery; code != 0 || q.HasBids == nil || *q.HasBids || !q.BuyNow || !q.Upcoming || !q.Newest || q.Page != 2 || q.CategoryID != 9 {
+		t.Fatalf("bare `auctions` must list with the filters passed: exit=%d %+v", code, q)
+	}
+	if code, _ := runCLI(t, gw, "auctions", "my-bids", "--page=-1"); code == 0 {
+		t.Fatal("negative my-bids page must fail")
+	}
 	if code, _ := runCLI(t, gw, "auctions", "list", "--has-bids", "--no-bids"); code == 0 {
 		t.Fatal("--has-bids with --no-bids must fail")
 	}

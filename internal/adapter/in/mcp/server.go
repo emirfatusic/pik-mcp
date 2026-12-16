@@ -1772,9 +1772,9 @@ func newServerWithHub(gateway port.PikGateway, opts ServerOptions) (*mcpsdk.Serv
 			"- CRITICAL PIK API QUIRK: the first update_listing (PUT /listings/:id) on a DRAFT listing automatically publishes it to active (same as publish_listing). Warn the user before updating a draft!\n" +
 			"- Safety guards: delete_listing, delete_listing_image, delete_notification, clear_read_notifications, and sponsor_listing (spends real PIK credits) are destructive and require confirm=true.\n" +
 			"- Price offers: send_offer, accept_offer, and decline_offer are binding toward another OLX user and require confirm=true; always run list_offers first.\n" +
-			"- Auction bids: place_bid is binding toward the seller and the first bid on an auction reserves a participation fee in PIK credits; it requires confirm=true. Always run get_auction first and show the user the amount and the fee.\n"
+			"- Auction bids: place_bid is binding toward the seller and the first bid on an auction reserves a participation fee in PIK credits; it requires confirm=true. Always run get_auction first, show the user the listing, the amount and the fee, and bid only the exact amount the user approved. If a bid's outcome is unknown, check get_auction or list_my_bids before any retry.\n"
 	} else {
-		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or PIK_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, and sponsorship.\n"
+		instructions += "- Write/mutation tools are disabled by default; start the server with `pik mcp --enable-writes` (or PIK_MCP_ENABLE_WRITES=1) to enable seller CRUD, image uploads, discounts, sponsorship, messaging, price offers, and auction bids.\n"
 	}
 	instructions += "\nAuthentication guidance:\n" +
 		"- Public search and discovery tools work anonymously with zero setup.\n" +
