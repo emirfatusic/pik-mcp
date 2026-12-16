@@ -120,6 +120,7 @@ Clients pass either `Authorization: Bearer my-secret` or `X-MCP-Token: my-secret
 | **Saved Watches & History (7)** | `watch_list`, `watch_add`, `watch_update`, `watch_run`, `watch_remove`, `watch_history`, `watch_prune` |
 | **Account Reads (6, authenticated)** | `get_me`, `get_account_overview`, `list_my_listings`, `get_listing_limits`, `get_refresh_limits`, `get_sponsor_price` |
 | **Price Offers (1, authenticated)** | `list_offers` (offers of one conversation; `status` is normalized, the OLX label stays in `raw_status`) |
+| **Auctions (3)** | `list_auctions` (public; the olx.ba/aukcije filters `category_id`, `has_bids`, `reserve_met`, `buy_now`, `upcoming`, `newest`), `get_auction` (public, never cached; current bid, `min_next_bid`, start/buy-now prices, `reserve_met`, counts, `ends_at`, participation fee, bid history; `listing_id` or `id_or_url`), `list_my_bids` (authenticated). API routes are not verified yet; check `warnings` |
 | **Promotion History (1, authenticated)** | `list_promotions` (`state` active/scheduled/finished; read-only, spends no credits) |
 | **Shipment Tracking (1, authenticated)** | `track_shipment` (`order_id` or BH Post Express `tracking_number`; `source` is `posta.ba` or `olx_order`; posta.ba scans need `PIK_BHPOSTA_TRACKING=1` on the server and posta.ba currently shows a reCAPTCHA check) |
 
@@ -178,6 +179,7 @@ Requires `--enable-writes` or `PIK_MCP_ENABLE_WRITES=1` (and `read write` scope 
 - **Images:** `upload_listing_images`, `delete_listing_image`, `set_main_listing_image`
 - **Discounts & Sponsorships:** `set_discount` (`confirm=true`), `finish_discount`, `sponsor_listing` (`confirm=true` + live price check)
 - **Price Offers (`Ponude`):** `send_offer` (binding, `confirm=true`), `accept_offer` (binding, `confirm=true`), `decline_offer` (destructive, `confirm=true`); keyed by `conversation_id` and audited with `target: "conversation:<id>"`
+- **Auction bids (`Aukcije`):** `place_bid` (binding toward the seller, `confirm=true`; the first bid on an auction reserves the participation fee in PIK credits). Before sending it re-reads the auction and refuses when the listing is not confirmed as an auction, the auction ended or has not started, or the amount is below the minimum next bid (audited as `denied_state`, `target: "listing:<id>"`). Buy-now (`Kupi odmah`) and watching an auction (`Prati aukciju`) are not covered.
 - **Saved Conversations (`Spasi razgovor`):** `save_conversation`, `unsave_conversation` (idempotent; read the saved state before and after, audited with `target: "conversation:<id>"`). `list_conversations` also takes `filter: "unread"` (scans up to 10 inbox pages) and `filter: "questions"` (Q&A inbox in `questions[]`).
 
 ---
